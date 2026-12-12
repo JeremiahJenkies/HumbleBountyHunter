@@ -1,0 +1,428 @@
+//! # SONORA audio engine
+//!
+//! A self-contained playback engine, independent of any UI:
+//!
+//! * streaming decode (MP3, WAV, FLAC, AAC/M4A, OGG Vorbis, Opus, ALAC, AIFF) on a background thread
+//! * pitch-preserving time stretching and independent pitch shifting with Signalsmith Stretch
+//!   (a phase-vocoder design, not a playback-rate change), 0.5x – 2.0x, changed live with no restart
+//! * bass/treble shelves, 10-band EQ, reverb, pre-amp, loudness normalisation, balance, limiter
+//! * gapless queued next track, click-free fades on play/pause/seek
+//! * FFT/waveform/beat analysis for visualisers
+//! * output through the normal system mixer, with device selection
+//!
+//! The UI talks to [`Engine`]; tests drive an [`OfflinePlayer`] with no audio device.
+
+mod analysis;
+mod decoder;
+pub mod dsp;
+mod output;
+pub mod params;
+mod renderer;
+pub mod source;
+
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicU8, Ordering::Relaxed};
+use std::sync::Arc;
+use std::thread;
+use std::time::Duration;
+
+use crossbeam_channel::{bounded, unbounded, Receiver, Sender};
+use parking_lot::Mutex;
+
+pub use analysis::{Analyzer, VizFrame, BANDS, WAVE_POINTS};
+pub use output::list_devices;
+pub use params::{Params, EQ_FREQS, MAX_SPEED, MIN_SPEED};
+pub use renderer::Renderer;
+pub use source::{is_supported, waveform_overview, SUPPORTED_EXTENSIONS};
+
+use decoder::{Chunk, DecCmd};
+use renderer::Ctl;
+
+#[derive(Debug, thiserror::Error)]
+pub enum EngineError {
+    #[error("could not open file: {0}")]
+    Open(String),
+    #[error("unsupported or corrupt audio: {0}")]
+    Unsupported(String),
+    #[error("decode error: {0}")]
+    Decode(String),
+    #[error("seek failed: {0}")]
+    Seek(String),
+    #[error("audio device: {0}")]
+    Device(String),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(u8)]
+pub enum PlayState {
+    Stopped = 0,
+    Playing = 1,
+    Paused = 2,
+}
+
+#[derive(Clone, Debug)]
+pub enum EngineEvent {
+    /// The queued next track started (gapless hand-over).
+    TrackChanged { track: u64 },
+    /// Playback reached the end and nothing was queued.
+    Ended { track: u64 },
+    Error { track: Option<u64>, message: String },
+    DeviceChanged { name: String, rate: u32 },
+}
+
+/// Values the audio thread publishes for the UI.
+#[derive(Default)]
+pub struct Shared {
+    pos_bits: AtomicU64,
+    dur_bits: AtomicU64,
+    pub(crate) state: AtomicU8,
+    pub(crate) track: AtomicU64,
+    pub(crate) buffering: AtomicBool,
+    pub(crate) out_rate: AtomicU32,
+}
+
+impl Shared {
+    pub(crate) fn set_pos(&self, s: f64) {
+        self.pos_bits.store(s.to_bits(), Relaxed)
+    }
+    pub fn pos(&self) -> f64 {
+        f64::from_bits(self.pos_bits.load(Relaxed))
+    }
+    pub(crate) fn set_duration(&self, s: f64) {
+        self.dur_bits.store(s.to_bits(), Relaxed)
+    }
+    pub fn duration(&self) -> Option<f64> {
+        let d = f64::from_bits(self.dur_bits.load(Relaxed));
+        (d > 0.0).then_some(d)
+    }
+}
+
+pub use analysis::VizRing;
+
+#[derive(Clone, Debug)]
+pub struct Status {
+    pub state: PlayState,
+    pub position: f64,
+    pub duration: Option<f64>,
+    pub track: u64,
+    pub buffering: bool,
+    pub out_rate: u32,
+}
+
+/// What to play.
+#[derive(Clone, Debug)]
+pub struct LoadRequest {
+    pub path: PathBuf,
+    /// Caller-chosen id reported back in events.
+    pub track: u64,
+    pub start_secs: f64,
+    /// Content whose licence forbids modification: speed, pitch and effects are bypassed.
+    pub locked: bool,
+    pub autoplay: bool,
+}
+
+/// Cloneable handle that drives playback. Shared by [`Engine`] and [`OfflinePlayer`].
+#[derive(Clone)]
+pub struct Controller {
+    pub params: Arc<Params>,
+    pub shared: Arc<Shared>,
+    ctl_tx: Sender<Ctl>,
+    dec_tx: Sender<DecCmd>,
+    gen: Arc<AtomicU64>,
+}
+
+impl Controller {
+    fn next_gen(&self) -> u64 {
+        self.gen.fetch_add(1, Relaxed) + 1
+    }
+
+    pub fn load(&self, req: LoadRequest) {
+        let gen = self.next_gen();
+        self.shared.dur_bits.store(0, Relaxed);
+        let _ = self.ctl_tx.send(Ctl::Load {
+            gen,
+            track: req.track,
+            locked: req.locked,
+            start_secs: req.start_secs,
+            autoplay: req.autoplay,
+        });
+        let _ = self.dec_tx.send(DecCmd::Load {
+            gen,
+            track: req.track,
+            path: req.path,
+            start_secs: req.start_secs,
+        });
+    }
+
+    /// Queue the track to continue into gaplessly (or clear it).
+    pub fn set_next(&self, next: Option<(u64, PathBuf)>) {
+        let _ = self.dec_tx.send(DecCmd::SetNext(next));
+    }
+
+    pub fn seek(&self, secs: f64) {
+        let gen = self.next_gen();
+        let secs = secs.max(0.0);
+        let _ = self.ctl_tx.send(Ctl::Seek { gen, secs });
+        let _ = self.dec_tx.send(DecCmd::Seek { gen, secs });
+    }
+
+    pub fn play(&self) {
+        let _ = self.ctl_tx.send(Ctl::Play);
+    }
+
+    pub fn pause(&self) {
+        let _ = self.ctl_tx.send(Ctl::Pause);
+    }
+
+    pub fn stop(&self) {
+        let gen = self.next_gen();
+        let _ = self.ctl_tx.send(Ctl::Stop { gen });
+        let _ = self.dec_tx.send(DecCmd::Stop { gen });
+    }
+
+    pub fn set_locked(&self, locked: bool) {
+        let _ = self.ctl_tx.send(Ctl::SetLocked(locked));
+    }
+
+    pub fn status(&self) -> Status {
+        let state = match self.shared.state.load(Relaxed) {
+            1 => PlayState::Playing,
+            2 => PlayState::Paused,
+            _ => PlayState::Stopped,
+        };
+        Status {
+            state,
+            position: self.shared.pos(),
+            duration: self.shared.duration(),
+            track: self.shared.track.load(Relaxed),
+            buffering: self.shared.buffering.load(Relaxed),
+            out_rate: self.shared.out_rate.load(Relaxed),
+        }
+    }
+}
+
+struct Core {
+    controller: Controller,
+    renderer: Renderer,
+    events_rx: Receiver<EngineEvent>,
+    events_tx: Sender<EngineEvent>,
+    viz: Arc<VizRing>,
+    dec_handle: thread::JoinHandle<()>,
+}
+
+fn build_core(out_rate: u32) -> Core {
+    let params = Arc::new(Params::default());
+    let shared = Arc::new(Shared::default());
+    let (ctl_tx, ctl_rx) = unbounded();
+    let (dec_tx, dec_rx) = unbounded();
+    let (chunk_tx, chunk_rx) = bounded::<Chunk>(decoder::QUEUE_CHUNKS);
+    let (recycle_tx, recycle_rx) = bounded(decoder::QUEUE_CHUNKS * 2);
+    let (events_tx, events_rx) = bounded(256);
+    let viz = Arc::new(VizRing::default());
+    let dec_handle = decoder::spawn(dec_rx, chunk_tx, recycle_rx, events_tx.clone());
+    let renderer = Renderer::new(
+        out_rate,
+        params.clone(),
+        shared.clone(),
+        ctl_rx,
+        chunk_rx,
+        recycle_tx,
+        events_tx.clone(),
+        viz.clone(),
+    );
+    Core {
+        controller: Controller { params, shared, ctl_tx, dec_tx, gen: Arc::new(AtomicU64::new(0)) },
+        renderer,
+        events_rx,
+        events_tx,
+        viz,
+        dec_handle,
+    }
+}
+
+/// The live engine: renderer on the device's audio thread plus decoder, analysis and event threads.
+pub struct Engine {
+    controller: Controller,
+    renderer: Arc<Mutex<Renderer>>,
+    output: Arc<Mutex<Option<output::Output>>>,
+    device_pref: Arc<Mutex<Option<String>>>,
+    lost_tx: Sender<()>,
+    events_tx: Sender<EngineEvent>,
+    viz_enabled: Arc<AtomicBool>,
+    viz_fps: Arc<AtomicU32>,
+    running: Arc<AtomicBool>,
+}
+
+impl Engine {
+    /// Starts the engine. `on_event` and `on_viz` are called from engine threads.
+    pub fn new(
+        on_event: impl Fn(EngineEvent) + Send + Sync + 'static,
+        on_viz: impl Fn(VizFrame) + Send + Sync + 'static,
+    ) -> Self {
+        let core = build_core(48_000);
+        let renderer = Arc::new(Mutex::new(core.renderer));
+        let running = Arc::new(AtomicBool::new(true));
+        let viz_enabled = Arc::new(AtomicBool::new(true));
+        let viz_fps = Arc::new(AtomicU32::new(60));
+        let (lost_tx, lost_rx) = bounded::<()>(4);
+        let output: Arc<Mutex<Option<output::Output>>> = Arc::new(Mutex::new(None));
+        let device_pref: Arc<Mutex<Option<String>>> = Arc::new(Mutex::new(None));
+        drop(core.dec_handle);
+
+        // Event pump.
+        let ev_rx = core.events_rx;
+        thread::Builder::new()
+            .name("sonora-events".into())
+            .spawn(move || {
+                while let Ok(e) = ev_rx.recv() {
+                    on_event(e);
+                }
+            })
+            .expect("spawn event thread");
+
+        analysis::spawn(
+            core.viz,
+            core.controller.shared.clone(),
+            viz_enabled.clone(),
+            running.clone(),
+            viz_fps.clone(),
+            Box::new(on_viz),
+        );
+
+        // Device supervisor: reopen when a device disappears (unplugged headset, driver reset).
+        {
+            let renderer = renderer.clone();
+            let output = output.clone();
+            let pref = device_pref.clone();
+            let lost_tx2 = lost_tx.clone();
+            let events = core.events_tx.clone();
+            let running = running.clone();
+            thread::Builder::new()
+                .name("sonora-device".into())
+                .spawn(move || {
+                    while running.load(Relaxed) {
+                        if lost_rx.recv_timeout(Duration::from_millis(500)).is_ok() {
+                            thread::sleep(Duration::from_millis(400));
+                            while lost_rx.try_recv().is_ok() {}
+                            *output.lock() = None;
+                            let want = pref.lock().clone();
+                            let res = output::open(want.as_deref(), renderer.clone(), lost_tx2.clone())
+                                .or_else(|_| output::open(None, renderer.clone(), lost_tx2.clone()));
+                            match res {
+                                Ok(o) => {
+                                    let _ = events.try_send(EngineEvent::DeviceChanged {
+                                        name: o.device_name.clone(),
+                                        rate: o.rate,
+                                    });
+                                    *output.lock() = Some(o);
+                                }
+                                Err(e) => {
+                                    let _ = events.try_send(EngineEvent::Error { track: None, message: e.to_string() });
+                                }
+                            }
+                        }
+                    }
+                })
+                .expect("spawn device thread");
+        }
+
+        let engine = Self {
+            controller: core.controller,
+            renderer,
+            output,
+            device_pref,
+            lost_tx,
+            events_tx: core.events_tx,
+            viz_enabled,
+            viz_fps,
+            running,
+        };
+        if let Err(e) = engine.set_output_device(None) {
+            let _ = engine.events_tx.try_send(EngineEvent::Error { track: None, message: e.to_string() });
+        }
+        engine
+    }
+
+    pub fn controller(&self) -> &Controller {
+        &self.controller
+    }
+
+    pub fn params(&self) -> &Params {
+        &self.controller.params
+    }
+
+    /// Open a named output device (`None` = system default). Playback continues where it was.
+    pub fn set_output_device(&self, name: Option<String>) -> Result<String, EngineError> {
+        *self.device_pref.lock() = name.clone();
+        // Drop the old stream first so exclusive drivers release the device.
+        *self.output.lock() = None;
+        let o = output::open(name.as_deref(), self.renderer.clone(), self.lost_tx.clone())?;
+        let dname = o.device_name.clone();
+        let _ = self.events_tx.try_send(EngineEvent::DeviceChanged { name: dname.clone(), rate: o.rate });
+        *self.output.lock() = Some(o);
+        Ok(dname)
+    }
+
+    pub fn current_device(&self) -> Option<String> {
+        self.output.lock().as_ref().map(|o| o.device_name.clone())
+    }
+
+    /// Turn analysis on/off (off when hidden / in Gaming Mode to save CPU) and set its frame rate.
+    pub fn set_visualiser(&self, enabled: bool, fps: u32) {
+        self.viz_enabled.store(enabled, Relaxed);
+        self.viz_fps.store(fps.clamp(10, 120), Relaxed);
+    }
+}
+
+impl std::ops::Deref for Engine {
+    type Target = Controller;
+    fn deref(&self) -> &Controller {
+        &self.controller
+    }
+}
+
+impl Drop for Engine {
+    fn drop(&mut self) {
+        self.running.store(false, Relaxed);
+        let _ = self.controller.dec_tx.send(DecCmd::Shutdown);
+        *self.output.lock() = None;
+    }
+}
+
+/// Drives the engine without an audio device: call [`OfflinePlayer::render`] to pull audio.
+/// Used by the test-suite and for offline rendering.
+pub struct OfflinePlayer {
+    pub controller: Controller,
+    renderer: Renderer,
+    events: Receiver<EngineEvent>,
+    viz: Arc<VizRing>,
+}
+
+impl OfflinePlayer {
+    pub fn new(out_rate: u32) -> Self {
+        let mut core = build_core(out_rate);
+        core.renderer.blocking = true;
+        Self { controller: core.controller, renderer: core.renderer, events: core.events_rx, viz: core.viz }
+    }
+
+    /// Render interleaved stereo. Offline rendering waits for the decoder instead of
+    /// producing underrun silence, so results are deterministic.
+    pub fn render(&mut self, out: &mut [f32]) {
+        self.renderer.render(out);
+    }
+
+    pub fn events(&self) -> Vec<EngineEvent> {
+        self.events.try_iter().collect()
+    }
+
+    pub fn viz(&self) -> &VizRing {
+        &self.viz
+    }
+}
+
+impl std::ops::Deref for OfflinePlayer {
+    type Target = Controller;
+    fn deref(&self) -> &Controller {
+        &self.controller
+    }
+}

@@ -1,0 +1,157 @@
+// Window title bar and navigation sidebar.
+import { getCurrentWindow } from "@tauri-apps/api/window";
+import {
+  Clock, Cloud, Compass, Gamepad2, Heart, Home, Library, ListMusic, Minus, PictureInPicture2, Search, Settings, SlidersHorizontal, Square, X,
+} from "lucide-react";
+import { useEffect, useRef, useState } from "react";
+import { api, isTauri, type Playlist } from "../lib/api";
+import { usePlayer } from "../store/player";
+import { useUi, type Route } from "../store/ui";
+import { Artwork } from "./ui";
+
+export function TitleBar() {
+  const { search, route, go, gaming, setGaming, settings } = useUi();
+  const ref = useRef<HTMLInputElement>(null);
+  const win = isTauri ? getCurrentWindow() : null;
+
+  useEffect(() => {
+    const k = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "f") {
+        e.preventDefault();
+        ref.current?.focus();
+        ref.current?.select();
+      }
+    };
+    window.addEventListener("keydown", k);
+    return () => window.removeEventListener("keydown", k);
+  }, []);
+
+  return (
+    <header className="drag relative z-30 flex h-14 shrink-0 items-center gap-4 pl-5 pr-2" onDoubleClick={() => win?.toggleMaximize()}>
+      <div className="flex w-[212px] items-center gap-2.5">
+        <Logo />
+        <span className="font-display text-[15px] font-semibold tracking-[0.22em] text-white/90">SONORA</span>
+      </div>
+      <div className="no-drag relative w-full max-w-[520px]">
+        <Search className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-white/35" />
+        <input
+          ref={ref}
+          value={search}
+          onChange={(e) => {
+            useUi.setState({ search: e.target.value });
+            if (route.name !== "library" && route.name !== "soundcloud") go({ name: "library", tab: "tracks" });
+          }}
+          onKeyDown={(e) => e.key === "Escape" && useUi.setState({ search: "" })}
+          placeholder="Search title, artist, album or genre    Ctrl+F"
+          className="input h-9 rounded-full pl-10 text-[13px]"
+          aria-label="Search library"
+        />
+      </div>
+      <div className="flex-1" />
+      <div className="no-drag flex items-center gap-1">
+        <button
+          className={`chip h-8 ${gaming ? "chip-on" : ""}`}
+          onClick={() => setGaming(!gaming)}
+          title="Gaming Mode: background playback, global shortcuts, low CPU"
+        >
+          <Gamepad2 className="h-3.5 w-3.5" /> Gaming Mode
+        </button>
+        <button className="icon-btn" title="Mini player" onClick={() => api.miniOpen(settings.miniOnTop)}><PictureInPicture2 className="h-4 w-4" /></button>
+        <div className="mx-1 h-5 w-px bg-white/10" />
+        <button className="icon-btn rounded-lg" aria-label="Minimise" onClick={() => win?.minimize()}><Minus className="h-4 w-4" /></button>
+        <button className="icon-btn rounded-lg" aria-label="Maximise" onClick={() => win?.toggleMaximize()}><Square className="h-3.5 w-3.5" /></button>
+        <button className="icon-btn rounded-lg hover:!bg-rose-500/80" aria-label="Close" onClick={() => win?.close()}><X className="h-4 w-4" /></button>
+      </div>
+    </header>
+  );
+}
+
+export function Logo({ size = 26 }: { size?: number }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 32 32" aria-hidden>
+      <defs>
+        <linearGradient id="lg" x1="0" y1="0" x2="1" y2="1">
+          <stop offset="0" stopColor="rgb(var(--accent))" />
+          <stop offset="1" stopColor="rgb(var(--accent2))" />
+        </linearGradient>
+      </defs>
+      <rect width="32" height="32" rx="9" fill="url(#lg)" opacity="0.18" />
+      {[7, 11, 15, 19, 23].map((x, i) => {
+        const h = [8, 14, 20, 14, 8][i];
+        return <rect key={x} x={x - 1.4} y={16 - h / 2} width="2.8" height={h} rx="1.4" fill="url(#lg)" />;
+      })}
+    </svg>
+  );
+}
+
+const NAV: { route: Route; label: string; icon: typeof Home }[] = [
+  { route: { name: "home" }, label: "Home", icon: Home },
+  { route: { name: "discover" }, label: "Discover", icon: Compass },
+  { route: { name: "library" }, label: "Local Library", icon: Library },
+  { route: { name: "soundcloud" }, label: "SoundCloud", icon: Cloud },
+  { route: { name: "playlists" }, label: "Playlists", icon: ListMusic },
+  { route: { name: "favourites" }, label: "Favourites", icon: Heart },
+  { route: { name: "recent" }, label: "Recently Played", icon: Clock },
+  { route: { name: "equalizer" }, label: "Equalizer", icon: SlidersHorizontal },
+  { route: { name: "settings" }, label: "Settings", icon: Settings },
+];
+
+export function Sidebar() {
+  const { route, go, libraryVersion } = useUi();
+  const [playlists, setPlaylists] = useState<Playlist[]>([]);
+  const current = usePlayer((s) => s.current);
+
+  useEffect(() => {
+    api.playlists().then(setPlaylists).catch(() => {});
+  }, [libraryVersion]);
+
+  const active = (r: Route) => r.name === route.name || (r.name === "playlists" && route.name === "playlist");
+
+  return (
+    <nav className="flex w-[232px] shrink-0 flex-col gap-0.5 overflow-hidden px-3 pb-3" aria-label="Main">
+      {NAV.map(({ route: r, label, icon: Icon }) => (
+        <button
+          key={label}
+          onClick={() => go(r)}
+          className={`group relative flex h-10 items-center gap-3 rounded-xl px-3 text-[13.5px] font-medium transition ${
+            active(r) ? "bg-white/[0.07] text-white" : "text-white/55 hover:bg-white/[0.04] hover:text-white/90"
+          }`}
+          aria-current={active(r) ? "page" : undefined}
+        >
+          {active(r) && <span className="absolute left-0 top-2.5 h-5 w-[3px] rounded-full bg-gradient-to-b from-accent to-accent2" />}
+          <Icon className={`h-[18px] w-[18px] ${active(r) ? "text-accent2" : ""}`} />
+          {label}
+        </button>
+      ))}
+      <div className="mb-2 mt-5 flex items-center justify-between px-3">
+        <span className="label">Your playlists</span>
+        <button className="text-[11.5px] text-white/40 hover:text-white" onClick={() => useUi.setState({ dialog: { kind: "newPlaylist" } })}>+ New</button>
+      </div>
+      <div className="-mx-1 flex-1 space-y-0.5 overflow-y-auto px-1">
+        {playlists.map((p) => (
+          <button
+            key={p.id}
+            onClick={() => go({ name: "playlist", id: p.id })}
+            className={`flex w-full items-center gap-2.5 rounded-xl px-2 py-1.5 text-left transition ${route.name === "playlist" && route.id === p.id ? "bg-white/[0.07]" : "hover:bg-white/[0.04]"}`}
+          >
+            <Artwork src={p.artworks[0]} title={p.name} size={30} rounded="rounded-md" />
+            <span className="min-w-0 flex-1">
+              <span className="block truncate text-[13px] text-white/85">{p.name}</span>
+              <span className="block text-[11px] text-white/35">{p.trackCount} tracks</span>
+            </span>
+          </button>
+        ))}
+        {!playlists.length && <p className="px-3 text-[12px] leading-relaxed text-white/35">Create a playlist to collect tracks from your library and SoundCloud.</p>}
+      </div>
+      {current && (
+        <button onClick={() => go({ name: "nowplaying" })} className="glass mt-3 flex items-center gap-3 rounded-2xl p-2.5 text-left">
+          <Artwork src={current.artwork} title={current.title} size={42} />
+          <span className="min-w-0">
+            <span className="label block">Now playing</span>
+            <span className="block truncate text-[12.5px] font-medium">{current.title}</span>
+          </span>
+        </button>
+      )}
+    </nav>
+  );
+}

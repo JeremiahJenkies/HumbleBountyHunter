@@ -1,0 +1,53 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "SONORA",
+  "version": "0.1.0",
+  "identifier": "app.sonora.player",
+  "build": {
+    "beforeDevCommand": "npm run dev",
+    "devUrl": "http://localhost:1420",
+    "beforeBuildCommand": "npm run build",
+    "frontendDist": "../dist"
+  },
+  "app": {
+    "withGlobalTauri": false,
+    "windows": [
+      {
+        "label": "main",
+        "title": "SONORA",
+        "width": 1320,
+        "height": 840,
+        "minWidth": 980,
+        "minHeight": 640,
+        "decorations": false,
+        "transparent": false,
+        "center": true,
+        "backgroundColor": "#0b0c12"
+      }
+    ],
+    "security": {
+      "csp": "default-src 'self'; img-src 'self' asset: http://asset.localhost https://*.sndcdn.com https://i1.sndcdn.com data: blob:; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com data:; connect-src 'self' ipc: http://ipc.localhost",
+      "assetProtocol": {
+        "enable": true,
+        "scope": ["$APPCACHE/**", "$APPDATA/**", "$HOME/**", "$AUDIO/**", "$PICTURE/**", "$DOWNLOAD/**", "$DOCUMENT/**", "$DESKTOP/**", "**/*.jpg", "**/*.jpeg", "**/*.png", "**/*.webp"]
+      }
+    }
+  },
+  "bundle": {
+    "active": true,
+    "targets": ["nsis", "msi"],
+    "publisher": "SONORA",
+    "copyright": "SONORA",
+    "category": "Music",
+    "shortDescription": "Music player with pitch-preserving speed control",
+    "longDescription": "SONORA is a desktop music player with real-time, pitch-preserving speed and pitch control, a large local library, SoundCloud discovery, an equaliser, visualisers and a Gaming Mode with global shortcuts.",
+    "resources": {
+      "resources/starter/*": "resources/starter/"
+    },
+    "icon": ["icons/32x32.png", "icons/128x128.png", "icons/128x128@2x.png", "icons/icon.icns", "icons/icon.ico"],
+    "windows": {
+      "nsis": { "installMode": "currentUser", "displayLanguageSelector": false },
+      "webviewInstallMode": { "type": "downloadBootstrapper" }
+    }
+  }
+}

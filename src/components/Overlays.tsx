@@ -1,0 +1,249 @@
+// Queue drawer, dialogs (add to playlist, new playlist, edit track) and the mini player window.
+import { AnimatePresence, motion } from "framer-motion";
+import { getCurrentWindow } from "@tauri-apps/api/window";
+import { GripVertical, Maximize2, Pause, Pin, PinOff, Play, Plus, SkipBack, SkipForward, Volume2, X } from "lucide-react";
+import { useEffect, useState } from "react";
+import { api, emit, on, type AudioParams, type Playlist, type Status, type Track } from "../lib/api";
+import { fmtSpeed, fmtTime } from "../lib/format";
+import { usePlayer } from "../store/player";
+import { toast, useUi } from "../store/ui";
+import { Artwork, Modal, Slider, Toggle } from "./ui";
+
+export function QueuePanel() {
+  const open = useUi((s) => s.queueOpen);
+  const { queue, order, pos, tracks, jumpTo, removeAt, moveInQueue, clearQueue } = usePlayer();
+  const [dragFrom, setDragFrom] = useState<number | null>(null);
+  const current = usePlayer((s) => s.current);
+  const upcoming = order.slice(pos + 1, pos + 300).map((qi, k) => ({ t: tracks[queue[qi]], oi: pos + 1 + k }));
+  return (
+    <AnimatePresence>
+      {open && (
+        <motion.aside
+          initial={{ x: 380, opacity: 0 }}
+          animate={{ x: 0, opacity: 1 }}
+          exit={{ x: 380, opacity: 0 }}
+          transition={{ type: "spring", stiffness: 380, damping: 36 }}
+          className="glass-strong absolute bottom-3 right-3 top-3 z-40 flex w-[360px] flex-col rounded-3xl p-4 shadow-glass"
+          aria-label="Queue"
+        >
+          <div className="mb-3 flex items-center justify-between">
+            <h2 className="font-display text-[16px] font-semibold">Queue</h2>
+            <div className="flex items-center gap-1">
+              <button className="chip" onClick={clearQueue}>Clear</button>
+              <button className="icon-btn" aria-label="Close queue" onClick={() => useUi.setState({ queueOpen: false })}><X className="h-4 w-4" /></button>
+            </div>
+          </div>
+          {current && (
+            <>
+              <div className="label mb-2">Now playing</div>
+              <div className="mb-4 flex items-center gap-3 rounded-2xl bg-white/[0.05] p-2.5">
+                <Artwork src={current.artwork} title={current.title} size={44} />
+                <div className="min-w-0">
+                  <div className="truncate text-[13px] font-semibold text-accent2">{current.title}</div>
+                  <div className="truncate text-[12px] text-white/45">{current.artist ?? current.scUser}</div>
+                </div>
+              </div>
+            </>
+          )}
+          <div className="label mb-2">Up next · {Math.max(0, order.length - pos - 1)}</div>
+          <div className="-mx-1 flex-1 space-y-0.5 overflow-y-auto px-1">
+            {upcoming.map(({ t, oi }) =>
+              t ? (
+                <div
+                  key={`${oi}-${t.id}`}
+                  draggable
+                  onDragStart={() => setDragFrom(oi)}
+                  onDragOver={(e) => e.preventDefault()}
+                  onDrop={() => { if (dragFrom != null) moveInQueue(dragFrom, oi); setDragFrom(null); }}
+                  onDoubleClick={() => jumpTo(oi)}
+                  className="group flex items-center gap-2.5 rounded-xl px-1.5 py-1.5 hover:bg-white/[0.05]"
+                >
+                  <GripVertical className="h-4 w-4 shrink-0 cursor-grab text-white/20 group-hover:text-white/50" />
+                  <Artwork src={t.artwork} title={t.title} size={34} rounded="rounded-md" />
+                  <div className="min-w-0 flex-1">
+                    <div className="truncate text-[12.5px] font-medium">{t.title}</div>
+                    <div className="truncate text-[11.5px] text-white/40">{t.artist ?? t.scUser}</div>
+                  </div>
+                  <span className="text-[11px] tabular-nums text-white/35 group-hover:hidden">{fmtTime(t.duration)}</span>
+                  <button className="icon-btn hidden h-7 w-7 group-hover:inline-flex" aria-label="Remove from queue" onClick={() => removeAt(oi)}><X className="h-3.5 w-3.5" /></button>
+                </div>
+              ) : null,
+            )}
+            {!upcoming.length && <p className="px-2 py-6 text-center text-[12.5px] text-white/35">Nothing queued. Right-click any track and choose “Add to queue”.</p>}
+          </div>
+        </motion.aside>
+      )}
+    </AnimatePresence>
+  );
+}
+
+export function Dialogs() {
+  const dialog = useUi((s) => s.dialog);
+  const close = () => useUi.setState({ dialog: null });
+  return (
+    <>
+      <AddToPlaylist open={dialog?.kind === "addToPlaylist"} ids={dialog?.kind === "addToPlaylist" ? dialog.trackIds : []} onClose={close} />
+      <NewPlaylist open={dialog?.kind === "newPlaylist"} ids={dialog?.kind === "newPlaylist" ? dialog.trackIds : undefined} onClose={close} />
+      <EditTrack open={dialog?.kind === "editTrack"} id={dialog?.kind === "editTrack" ? dialog.trackId : null} onClose={close} />
+    </>
+  );
+}
+
+function AddToPlaylist({ open, ids, onClose }: { open: boolean; ids: number[]; onClose: () => void }) {
+  const [lists, setLists] = useState<Playlist[]>([]);
+  useEffect(() => { if (open) api.playlists().then(setLists); }, [open]);
+  return (
+    <Modal open={open} onClose={onClose} title={`Add ${ids.length} track${ids.length > 1 ? "s" : ""} to playlist`}>
+      <div className="max-h-[340px] space-y-1 overflow-y-auto">
+        <button className="flex w-full items-center gap-3 rounded-xl p-2 text-left hover:bg-white/[0.06]" onClick={() => useUi.setState({ dialog: { kind: "newPlaylist", trackIds: ids } })}>
+          <span className="grid h-10 w-10 place-items-center rounded-lg bg-gradient-to-br from-accent to-accent2"><Plus className="h-5 w-5" /></span>
+          <span className="font-medium">New playlist</span>
+        </button>
+        {lists.map((p) => (
+          <button
+            key={p.id}
+            className="flex w-full items-center gap-3 rounded-xl p-2 text-left hover:bg-white/[0.06]"
+            onClick={async () => {
+              await api.addToPlaylist(p.id, ids);
+              toast(`Added to ${p.name}`, "success");
+              useUi.getState().bumpLibrary();
+              onClose();
+            }}
+          >
+            <Artwork src={p.artworks[0]} title={p.name} size={40} />
+            <span className="min-w-0">
+              <span className="block truncate font-medium">{p.name}</span>
+              <span className="block text-[12px] text-white/40">{p.trackCount} tracks</span>
+            </span>
+          </button>
+        ))}
+      </div>
+    </Modal>
+  );
+}
+
+function NewPlaylist({ open, ids, onClose }: { open: boolean; ids?: number[]; onClose: () => void }) {
+  const [name, setName] = useState("");
+  const [desc, setDesc] = useState("");
+  useEffect(() => { if (open) { setName(""); setDesc(""); } }, [open]);
+  const create = async () => {
+    const id = await api.createPlaylist(name.trim() || "New playlist", ids, desc || undefined);
+    useUi.getState().bumpLibrary();
+    toast(`Created “${name.trim() || "New playlist"}”${ids?.length ? ` with ${ids.length} tracks` : ""}`, "success");
+    onClose();
+    useUi.getState().go({ name: "playlist", id });
+  };
+  return (
+    <Modal open={open} onClose={onClose} title="New playlist">
+      <div className="space-y-3">
+        <label className="block"><span className="label">Name</span><input autoFocus className="input mt-1" value={name} onChange={(e) => setName(e.target.value)} onKeyDown={(e) => e.key === "Enter" && create()} placeholder="Late-night ranked" /></label>
+        <label className="block"><span className="label">Description (optional)</span><input className="input mt-1" value={desc} onChange={(e) => setDesc(e.target.value)} /></label>
+        <div className="flex justify-end gap-2 pt-2"><button className="btn" onClick={onClose}>Cancel</button><button className="btn-primary" onClick={create}>Create</button></div>
+      </div>
+    </Modal>
+  );
+}
+
+function EditTrack({ open, id, onClose }: { open: boolean; id: number | null; onClose: () => void }) {
+  const [t, setT] = useState<Track | null>(null);
+  const [f, setF] = useState({ title: "", artist: "", album: "", genre: "", year: "", trackNo: "" });
+  const writeDefault = useUi((s) => s.settings.writeTagsToFiles);
+  const [write, setWrite] = useState(writeDefault);
+  useEffect(() => {
+    if (!open || id == null) return;
+    setWrite(writeDefault);
+    api.track(id).then((x) => {
+      setT(x);
+      if (x) setF({ title: x.title, artist: x.artist ?? "", album: x.album ?? "", genre: x.genre ?? "", year: x.year ? String(x.year) : "", trackNo: x.trackNo ? String(x.trackNo) : "" });
+    });
+  }, [open, id, writeDefault]);
+  const save = async () => {
+    if (!t) return;
+    try {
+      await api.editTrack(t.id, {
+        title: f.title, artist: f.artist, album: f.album, genre: f.genre,
+        year: f.year ? parseInt(f.year) : undefined, trackNo: f.trackNo ? parseInt(f.trackNo) : undefined,
+      }, write);
+      await usePlayer.getState().refreshTrack(t.id);
+      useUi.getState().bumpLibrary();
+      toast(write ? "Saved to library and file tags" : "Saved to library", "success");
+      onClose();
+    } catch (e) {
+      toast(`Couldn't save: ${e}`, "error");
+    }
+  };
+  const field = (k: keyof typeof f, label: string, cls = "") => (
+    <label className={`block ${cls}`}><span className="label">{label}</span><input className="input mt-1" value={f[k]} onChange={(e) => setF({ ...f, [k]: e.target.value })} /></label>
+  );
+  return (
+    <Modal open={open} onClose={onClose} title="Edit track details" width={520}>
+      {t && (
+        <div className="space-y-3">
+          <div className="flex items-center gap-3 rounded-2xl bg-white/[0.04] p-3">
+            <Artwork src={t.artwork} title={t.title} size={48} />
+            <div className="min-w-0 text-[12px] text-white/45"><div className="truncate">{t.path}</div><div>{t.bitrate ? `${t.bitrate} kbps · ` : ""}{fmtTime(t.duration)}</div></div>
+          </div>
+          {field("title", "Title")}
+          <div className="grid grid-cols-2 gap-3">{field("artist", "Artist")}{field("album", "Album")}</div>
+          <div className="grid grid-cols-3 gap-3">{field("genre", "Genre")}{field("year", "Year")}{field("trackNo", "Track #")}</div>
+          <div className="flex items-center justify-between rounded-2xl bg-white/[0.04] p-3">
+            <div><div className="text-[13px] font-medium">Also write tags into the file</div><div className="text-[11.5px] text-white/45">Off: only SONORA's library changes</div></div>
+            <Toggle label="Write tags to file" on={write} onChange={setWrite} />
+          </div>
+          <div className="flex justify-end gap-2 pt-1"><button className="btn" onClick={onClose}>Cancel</button><button className="btn-primary" onClick={save}>Save</button></div>
+        </div>
+      )}
+    </Modal>
+  );
+}
+
+/** Compact always-on-top player shown in its own window (index.html#mini). */
+export function MiniPlayer() {
+  const [track, setTrack] = useState<Track | null>(null);
+  const [status, setStatus] = useState<Status | null>(null);
+  const [params, setParams] = useState<AudioParams | null>(null);
+  const [onTop, setOnTop] = useState(true);
+  useEffect(() => {
+    document.body.style.background = "transparent";
+    const subs = [
+      on<{ track: Track | null; params: AudioParams }>("now-playing", (p) => { setTrack(p.track); setParams(p.params); }),
+      on<Status>("player-status", setStatus),
+      on<AudioParams>("params-changed", setParams),
+    ];
+    api.getParams().then(setParams);
+    api.status().then(setStatus);
+    emit("mini-action", "hello");
+    return () => { subs.forEach((p) => p.then((u) => u())); };
+  }, []);
+  const playing = status?.state === "playing";
+  const prog = status?.duration ? status.position / status.duration : 0;
+  return (
+    <div className="drag group flex h-screen w-screen items-center gap-3 overflow-hidden rounded-2xl border border-white/10 bg-ink-900/90 p-3 backdrop-blur-xl">
+      <Artwork src={track?.artwork} title={track?.title} size={72} rounded="rounded-xl" className="shadow-lg" />
+      <div className="min-w-0 flex-1">
+        <div className="truncate text-[13.5px] font-semibold">{track?.title ?? "SONORA"}</div>
+        <div className="truncate text-[12px] text-white/50">{track ? track.artist ?? track.scUser ?? "Unknown artist" : "Nothing playing"}</div>
+        <div className="no-drag mt-2 flex items-center gap-1">
+          <button className="icon-btn h-8 w-8" aria-label="Previous" onClick={() => emit("mini-action", "previous")}><SkipBack className="h-4 w-4" fill="currentColor" /></button>
+          <button className="grid h-9 w-9 place-items-center rounded-full bg-white text-ink-900" aria-label={playing ? "Pause" : "Play"} onClick={() => emit("mini-action", "toggle")}>
+            {playing ? <Pause className="h-4 w-4" fill="currentColor" /> : <Play className="ml-0.5 h-4 w-4" fill="currentColor" />}
+          </button>
+          <button className="icon-btn h-8 w-8" aria-label="Next" onClick={() => emit("mini-action", "next")}><SkipForward className="h-4 w-4" fill="currentColor" /></button>
+          <span className="ml-1 rounded-full bg-accent/20 px-2 py-0.5 font-display text-[11.5px] font-semibold tabular-nums text-accent2" title="Playback speed">{fmtSpeed(params?.speed ?? 1)}</span>
+          <div className="ml-2 flex min-w-[70px] flex-1 items-center gap-1.5">
+            <Volume2 className="h-3.5 w-3.5 shrink-0 text-white/45" />
+            <Slider label="Volume" min={0} max={1} value={params?.volume ?? 0.8} onChange={(v) => { setParams((p) => (p ? { ...p, volume: v } : p)); api.setParams({ volume: v, muted: false }); }} />
+          </div>
+        </div>
+      </div>
+      <div className="no-drag flex flex-col gap-1 self-start opacity-0 transition group-hover:opacity-100">
+        <button className="icon-btn h-7 w-7" aria-label="Close mini player" onClick={() => getCurrentWindow().close()}><X className="h-3.5 w-3.5" /></button>
+        <button className="icon-btn h-7 w-7" aria-label={onTop ? "Stop keeping on top" : "Keep on top"} onClick={() => { api.miniOnTop(!onTop); setOnTop(!onTop); }}>
+          {onTop ? <PinOff className="h-3.5 w-3.5" /> : <Pin className="h-3.5 w-3.5" />}
+        </button>
+        <button className="icon-btn h-7 w-7" aria-label="Open SONORA" onClick={() => api.showMain()}><Maximize2 className="h-3.5 w-3.5" /></button>
+      </div>
+      <div className="absolute bottom-0 left-0 h-[3px] bg-gradient-to-r from-accent to-accent2" style={{ width: `${prog * 100}%` }} />
+    </div>
+  );
+}

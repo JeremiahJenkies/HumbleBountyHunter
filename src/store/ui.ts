@@ -1,0 +1,137 @@
+// Navigation, toasts, dialogs and app-wide settings.
+import { create } from "zustand";
+import { api } from "../lib/api";
+
+export type Route =
+  | { name: "home" }
+  | { name: "discover" }
+  | { name: "library"; tab?: "tracks" | "artists" | "albums" | "genres"; artistId?: number; albumId?: number; genre?: string }
+  | { name: "soundcloud" }
+  | { name: "playlists" }
+  | { name: "playlist"; id: number }
+  | { name: "favourites" }
+  | { name: "recent" }
+  | { name: "equalizer" }
+  | { name: "settings"; section?: string }
+  | { name: "nowplaying" };
+
+export interface Toast { id: number; text: string; kind: "info" | "success" | "error"; }
+
+export interface Settings {
+  accent: string;
+  theme: "dark" | "midnight";
+  animations: boolean;
+  compact: boolean;
+  ambientArtwork: boolean;
+  visualiserMode: "bars" | "wave" | "radial" | "spectrum";
+  visualiserEnabled: boolean;
+  closeToTray: boolean;
+  startMinimized: boolean;
+  gamingHideWindow: boolean;
+  gamingMiniPlayer: boolean;
+  miniOnTop: boolean;
+  writeTagsToFiles: boolean;
+  autoScan: boolean;
+  defaultSpeed: number;
+}
+
+const DEFAULTS: Settings = {
+  accent: "violet",
+  theme: "dark",
+  animations: true,
+  compact: false,
+  ambientArtwork: true,
+  visualiserMode: "bars",
+  visualiserEnabled: true,
+  closeToTray: true,
+  startMinimized: false,
+  gamingHideWindow: true,
+  gamingMiniPlayer: false,
+  miniOnTop: true,
+  writeTagsToFiles: false,
+  autoScan: true,
+  defaultSpeed: 1,
+};
+
+interface UiState {
+  route: Route;
+  history: Route[];
+  toasts: Toast[];
+  settings: Settings;
+  gaming: boolean;
+  queueOpen: boolean;
+  search: string;
+  libraryVersion: number;
+  dialog: null | { kind: "addToPlaylist"; trackIds: number[] } | { kind: "editTrack"; trackId: number } | { kind: "newPlaylist"; trackIds?: number[] };
+  go(r: Route): void;
+  back(): void;
+  setSetting<K extends keyof Settings>(k: K, v: Settings[K]): void;
+  loadSettings(): Promise<void>;
+  setGaming(on: boolean): void;
+  bumpLibrary(): void;
+}
+
+let toastId = 1;
+
+export const useUi = create<UiState>((set, get) => ({
+  route: { name: "home" },
+  history: [],
+  toasts: [],
+  settings: DEFAULTS,
+  gaming: false,
+  queueOpen: false,
+  search: "",
+  libraryVersion: 0,
+  dialog: null,
+  go(r) {
+    const cur = get().route;
+    if (JSON.stringify(cur) === JSON.stringify(r)) return;
+    set((s) => ({ route: r, history: [...s.history.slice(-30), cur] }));
+  },
+  back() {
+    const h = get().history;
+    if (!h.length) return;
+    set({ route: h[h.length - 1], history: h.slice(0, -1) });
+  },
+  setSetting(k, v) {
+    set((s) => ({ settings: { ...s.settings, [k]: v } }));
+    applyAppearance(get().settings);
+    api.setSetting(k, v).catch(() => {});
+  },
+  async loadSettings() {
+    try {
+      const all = await api.settings();
+      const merged = { ...DEFAULTS } as Settings;
+      for (const k of Object.keys(DEFAULTS) as (keyof Settings)[]) {
+        if (all[k] !== undefined && all[k] !== null) (merged as unknown as Record<string, unknown>)[k] = all[k];
+      }
+      set({ settings: merged, gaming: !!all["gamingMode"] });
+      applyAppearance(merged);
+    } catch {
+      applyAppearance(DEFAULTS);
+    }
+  },
+  setGaming(on) {
+    set({ gaming: on });
+    api.gamingSet(on).catch(() => {});
+  },
+  bumpLibrary() {
+    set((s) => ({ libraryVersion: s.libraryVersion + 1 }));
+  },
+}));
+
+export function applyAppearance(s: Settings) {
+  const r = document.documentElement;
+  r.dataset.accent = s.accent;
+  r.dataset.theme = s.theme;
+  r.dataset.animations = s.animations && !useUi.getState().gaming ? "on" : "off";
+  r.dataset.compact = s.compact ? "on" : "off";
+}
+
+export function toast(text: string, kind: Toast["kind"] = "info", ms = 3200) {
+  const id = toastId++;
+  useUi.setState((s) => ({ toasts: [...s.toasts.slice(-3), { id, text, kind }] }));
+  setTimeout(() => useUi.setState((s) => ({ toasts: s.toasts.filter((t) => t.id !== id) })), ms);
+}
+
+window.addEventListener("sonora:library-changed", () => useUi.getState().bumpLibrary());

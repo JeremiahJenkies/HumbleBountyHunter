@@ -1,0 +1,307 @@
+// Settings: audio, appearance, gaming & shortcuts, library, SoundCloud, about.
+import { openUrl } from "@tauri-apps/plugin-opener";
+import { disable as autostartOff, enable as autostartOn, isEnabled as autostartIs } from "@tauri-apps/plugin-autostart";
+import { Check, Cloud, ExternalLink, FolderOpen, Gamepad2, Info, Keyboard, Library, LogOut, Palette, RefreshCw, Speaker, Trash2 } from "lucide-react";
+import { useEffect, useState, type ReactNode } from "react";
+import { api, type Folder, type ScAccount, type ScStatus, type ShortcutConfig } from "../lib/api";
+import { fmtAgo, fmtSpeed, SPEED_PRESETS } from "../lib/format";
+import { usePlayer } from "../store/player";
+import { toast, useUi } from "../store/ui";
+import { Logo } from "../components/Chrome";
+import { Artwork, PageHeader, Slider, Toggle } from "../components/ui";
+import { pickFolders } from "./Home";
+
+const SECTIONS = [
+  { id: "audio", label: "Audio", icon: Speaker },
+  { id: "appearance", label: "Appearance", icon: Palette },
+  { id: "gaming", label: "Gaming & shortcuts", icon: Gamepad2 },
+  { id: "library", label: "Library", icon: Library },
+  { id: "soundcloud", label: "SoundCloud", icon: Cloud },
+  { id: "about", label: "About", icon: Info },
+];
+
+function Card({ title, children, desc }: { title: string; desc?: string; children: ReactNode }) {
+  return (
+    <section className="glass mb-5 rounded-3xl p-6">
+      <h2 className="section-title">{title}</h2>
+      {desc && <p className="mt-1 text-[12.5px] text-white/45">{desc}</p>}
+      <div className="mt-4 divide-y divide-white/[0.06]">{children}</div>
+    </section>
+  );
+}
+
+function Line({ label, desc, children }: { label: string; desc?: ReactNode; children: ReactNode }) {
+  return (
+    <div className="flex items-center justify-between gap-6 py-3.5">
+      <div className="min-w-0"><div className="text-[13.5px] font-medium">{label}</div>{desc && <div className="mt-0.5 text-[12px] text-white/45">{desc}</div>}</div>
+      <div className="shrink-0">{children}</div>
+    </div>
+  );
+}
+
+export function SettingsPage() {
+  const route = useUi((s) => s.route);
+  const [section, setSection] = useState(route.name === "settings" && route.section ? route.section : "audio");
+  return (
+    <div className="flex h-full min-h-0 gap-6">
+      <nav className="w-[200px] shrink-0 space-y-0.5">
+        <PageHeader title="Settings" />
+        {SECTIONS.map(({ id, label, icon: Icon }) => (
+          <button key={id} onClick={() => setSection(id)} className={`flex h-10 w-full items-center gap-3 rounded-xl px-3 text-[13.5px] transition ${section === id ? "bg-white/[0.07] text-white" : "text-white/55 hover:bg-white/[0.04] hover:text-white"}`}>
+            <Icon className={`h-4 w-4 ${section === id ? "text-accent2" : ""}`} /> {label}
+          </button>
+        ))}
+      </nav>
+      <div className="min-w-0 flex-1 overflow-y-auto pr-2 pt-[76px]">
+        {section === "audio" && <AudioSettings />}
+        {section === "appearance" && <AppearanceSettings />}
+        {section === "gaming" && <GamingSettings />}
+        {section === "library" && <LibrarySettings />}
+        {section === "soundcloud" && <SoundCloudSettings />}
+        {section === "about" && <About />}
+      </div>
+    </div>
+  );
+}
+
+function AudioSettings() {
+  const [devs, setDevs] = useState<{ devices: string[]; current: string | null }>({ devices: [], current: null });
+  const p = usePlayer();
+  const { settings, setSetting } = useUi();
+  useEffect(() => { api.devices().then(setDevs); }, []);
+  return (
+    <>
+      <Card title="Output" desc="SONORA plays through the normal Windows audio mixer (WASAPI shared mode), so other apps and recorders hear exactly what you hear.">
+        <Line label="Output device" desc={`Currently: ${devs.current ?? "System default"} · ${(p.status.outRate / 1000).toFixed(1)} kHz`}>
+          <select className="input w-[300px]" value={devs.current ?? ""} onChange={async (e) => { try { const n = await api.setDevice(e.target.value || null); toast(`Output: ${n}`, "success"); setDevs(await api.devices()); } catch (err) { toast(String(err), "error"); } }} aria-label="Output device">
+            <option value="">System default</option>
+            {devs.devices.map((d) => <option key={d} value={d}>{d}</option>)}
+          </select>
+        </Line>
+        <Line label="Refresh devices" desc="Use after plugging in a headset or interface."><button className="btn" onClick={() => api.devices().then(setDevs)}><RefreshCw className="h-4 w-4" /> Refresh</button></Line>
+      </Card>
+      <Card title="Speed & pitch">
+        <Line label="Preserve pitch by default" desc="Time-stretching keeps the key when you change speed."><Toggle label="Preserve pitch" on={p.params.preservePitch} onChange={(v) => p.setParams({ preservePitch: v })} /></Line>
+        <Line label="Default speed when SONORA starts" desc="Your current speed is remembered between tracks; this applies at launch.">
+          <select className="input w-[140px]" value={settings.defaultSpeed} onChange={(e) => setSetting("defaultSpeed", parseFloat(e.target.value))} aria-label="Default speed">
+            {SPEED_PRESETS.map((s) => <option key={s} value={s}>{fmtSpeed(s)}</option>)}
+          </select>
+        </Line>
+        <Line label="Engine" desc="Signalsmith Stretch phase-vocoder time-stretching, rendered in Rust in 256-sample blocks with smoothed parameter changes. Speed changes never restart or reposition the track.">
+          <span className="text-[12px] text-white/40">0.50x – 2.00x</span>
+        </Line>
+      </Card>
+      <Card title="Quality & level">
+        <Line label="Volume normalisation" desc="Gradually evens out level differences between tracks."><Toggle label="Normalisation" on={p.params.normalize} onChange={(v) => p.setParams({ normalize: v })} /></Line>
+        <Line label="Pre-amp gain" desc={`${p.params.gainDb.toFixed(1)} dB — a soft limiter prevents clipping.`}><div className="w-[220px]"><Slider label="Pre-amp" min={-12} max={12} step={0.5} value={p.params.gainDb} onChange={(v) => p.setParams({ gainDb: v })} /></div></Line>
+        <Line label="Equalizer preferences" desc="Bands, presets, bass, treble and reverb."><button className="btn" onClick={() => useUi.getState().go({ name: "equalizer" })}>Open equalizer</button></Line>
+      </Card>
+    </>
+  );
+}
+
+function AppearanceSettings() {
+  const { settings: s, setSetting } = useUi();
+  const accents = [["violet", "#8b5cf6", "#38bdf8"], ["blue", "#3b82f6", "#22d3ee"], ["teal", "#14b8a6", "#7dd3fc"], ["rose", "#ec4899", "#a78bfa"], ["amber", "#f59e0b", "#f472b6"]];
+  return (
+    <Card title="Appearance">
+      <Line label="Theme" desc="Midnight uses true black for OLED screens.">
+        <div className="flex gap-1.5">{(["dark", "midnight"] as const).map((t) => <button key={t} className={`chip capitalize ${s.theme === t ? "chip-on" : ""}`} onClick={() => setSetting("theme", t)}>{t}</button>)}</div>
+      </Line>
+      <Line label="Accent colour">
+        <div className="flex gap-2">
+          {accents.map(([id, a, b]) => (
+            <button key={id} aria-label={id} onClick={() => setSetting("accent", id)} className={`grid h-8 w-8 place-items-center rounded-full ring-offset-2 ring-offset-ink-900 transition ${s.accent === id ? "ring-2 ring-white" : ""}`} style={{ background: `linear-gradient(135deg, ${a}, ${b})` }}>
+              {s.accent === id && <Check className="h-4 w-4" />}
+            </button>
+          ))}
+        </div>
+      </Line>
+      <Line label="Interface animations" desc="Turned off automatically in Gaming Mode."><Toggle label="Animations" on={s.animations} onChange={(v) => setSetting("animations", v)} /></Line>
+      <Line label="Compact mode" desc="Denser track lists."><Toggle label="Compact" on={s.compact} onChange={(v) => setSetting("compact", v)} /></Line>
+      <Line label="Ambient artwork glow" desc="Blurred album art behind Now Playing."><Toggle label="Ambient artwork" on={s.ambientArtwork} onChange={(v) => setSetting("ambientArtwork", v)} /></Line>
+      <Line label="Visualiser" desc="Analysis only runs while it's on screen."><Toggle label="Visualiser" on={s.visualiserEnabled} onChange={(v) => setSetting("visualiserEnabled", v)} /></Line>
+    </Card>
+  );
+}
+
+const ACTION_LABELS: Record<string, string> = {
+  playPause: "Play / pause", next: "Next track", previous: "Previous track", volumeUp: "Volume up", volumeDown: "Volume down",
+  mute: "Mute", speedUp: "Speed up", slowDown: "Slow down", resetSpeed: "Normal speed (1.00x)", gamingMode: "Toggle Gaming Mode",
+};
+
+function keyToAccel(e: React.KeyboardEvent): string | null {
+  const mods = [e.ctrlKey && "Ctrl", e.altKey && "Alt", e.shiftKey && "Shift", e.metaKey && "Super"].filter(Boolean) as string[];
+  const code = e.code;
+  if (["ControlLeft", "ControlRight", "AltLeft", "AltRight", "ShiftLeft", "ShiftRight", "MetaLeft", "MetaRight"].includes(code)) return null;
+  if (!mods.length && !/^F\d+$|^Media/.test(code)) return null;
+  const key = code.startsWith("Key") ? code.slice(3) : code.replace("Arrow", "");
+  return [...mods, key].join("+");
+}
+
+function GamingSettings() {
+  const { settings: s, setSetting, gaming, setGaming } = useUi();
+  const [cfg, setCfg] = useState<ShortcutConfig | null>(null);
+  const [errors, setErrors] = useState<Record<string, string>>({});
+  const [capturing, setCapturing] = useState<string | null>(null);
+  const [auto, setAuto] = useState(false);
+  useEffect(() => { api.shortcuts().then(setCfg); autostartIs().then(setAuto).catch(() => {}); }, []);
+  const apply = async (c: ShortcutConfig) => { setCfg(c); const e = await api.applyShortcuts(c.enabled, c.bindings); setErrors(e); if (!Object.keys(e).length) toast("Shortcuts saved", "success", 1800); };
+  return (
+    <>
+      <Card title="Gaming Mode" desc="Keeps music running smoothly behind your game: the window goes to the tray, the visualiser and animations stop to save CPU, and global shortcuts stay active.">
+        <Line label="Gaming Mode" desc="Also toggled with its shortcut or from the tray icon."><Toggle label="Gaming Mode" on={gaming} onChange={setGaming} /></Line>
+        <Line label="Hide window when Gaming Mode starts"><Toggle label="Hide window" on={s.gamingHideWindow} onChange={(v) => setSetting("gamingHideWindow", v)} /></Line>
+        <Line label="Open the mini player in Gaming Mode" desc="Handy on a second monitor."><Toggle label="Mini player" on={s.gamingMiniPlayer} onChange={(v) => setSetting("gamingMiniPlayer", v)} /></Line>
+        <Line label="Mini player stays on top"><Toggle label="Always on top" on={s.miniOnTop} onChange={(v) => setSetting("miniOnTop", v)} /></Line>
+      </Card>
+      <Card title="Background & startup">
+        <Line label="Close button minimises to tray" desc="Music keeps playing; quit from the tray menu."><Toggle label="Close to tray" on={s.closeToTray} onChange={(v) => setSetting("closeToTray", v)} /></Line>
+        <Line label="Start minimised to tray"><Toggle label="Start minimised" on={s.startMinimized} onChange={(v) => setSetting("startMinimized", v)} /></Line>
+        <Line label="Launch when Windows starts"><Toggle label="Launch at startup" on={auto} onChange={async (v) => { try { v ? await autostartOn() : await autostartOff(); setAuto(v); } catch (e) { toast(String(e), "error"); } }} /></Line>
+      </Card>
+      {cfg && (
+        <Card title="Global shortcuts" desc="Work everywhere, even while a game has focus. Click a shortcut, then press the new key combination (with Ctrl, Alt or Shift).">
+          <Line label="Enable global shortcuts"><Toggle label="Global shortcuts" on={cfg.enabled} onChange={(v) => apply({ ...cfg, enabled: v })} /></Line>
+          {Object.keys(ACTION_LABELS).map((a) => (
+            <Line key={a} label={ACTION_LABELS[a]} desc={errors[a] && <span className="text-rose-300">{errors[a]}</span>}>
+              <div className="flex items-center gap-2">
+                <button
+                  className={`flex h-9 min-w-[200px] items-center justify-center gap-2 rounded-xl border px-3 font-mono text-[12.5px] ${capturing === a ? "border-accent bg-accent/15 text-white" : "border-white/[0.08] bg-white/[0.05] text-white/80"}`}
+                  onClick={() => setCapturing(a)}
+                  onKeyDown={(e) => {
+                    if (capturing !== a) return;
+                    e.preventDefault();
+                    if (e.key === "Escape") return setCapturing(null);
+                    if (e.key === "Backspace") { setCapturing(null); return apply({ ...cfg, bindings: { ...cfg.bindings, [a]: "" } }); }
+                    const acc = keyToAccel(e);
+                    if (acc) { setCapturing(null); apply({ ...cfg, bindings: { ...cfg.bindings, [a]: acc } }); }
+                  }}
+                  onBlur={() => setCapturing(null)}
+                >
+                  <Keyboard className="h-3.5 w-3.5 text-white/40" />
+                  {capturing === a ? "Press keys…" : cfg.bindings[a] || "Not set"}
+                </button>
+                <button className="chip" onClick={() => apply({ ...cfg, bindings: { ...cfg.bindings, [a]: cfg.defaults[a] } })}>Default</button>
+              </div>
+            </Line>
+          ))}
+        </Card>
+      )}
+      <Card title="NVIDIA ShadowPlay / Instant Replay" desc="SONORA's processed audio (speed, pitch, EQ) is mixed by Windows like any other app, so recorders capture what you hear.">
+        <div className="space-y-2 py-3 text-[12.5px] leading-relaxed text-white/60">
+          <p>1. Open the NVIDIA app (or GeForce Experience) → Settings → Capture → Audio.</p>
+          <p>2. Use <b className="text-white/80">System sounds</b> capture (or “Separate both tracks” and include system audio). SONORA plays on your default output unless you picked another device above — record that device.</p>
+          <p>3. If music is missing from clips: make sure SONORA and the game output to the same device, and that Windows Sound settings haven't muted SONORA in the volume mixer.</p>
+          <p className="text-white/40">SONORA never hooks into or changes recorders — it only plays normal audio.</p>
+        </div>
+      </Card>
+    </>
+  );
+}
+
+function LibrarySettings() {
+  const [folders, setFolders] = useState<Folder[]>([]);
+  const [dups, setDups] = useState<number | null>(null);
+  const { settings: s, setSetting, libraryVersion } = useUi();
+  useEffect(() => { api.folders().then(setFolders); }, [libraryVersion]);
+  return (
+    <>
+      <Card title="Music folders" desc="Scanned recursively. Only changed files are re-read on rescans.">
+        {folders.map((f) => (
+          <Line key={f.id} label={f.path} desc={`${f.trackCount} tracks · scanned ${fmtAgo(f.lastScan)}`}>
+            <button className="btn hover:!bg-rose-500/20" onClick={async () => { await api.removeFolder(f.id, true); useUi.getState().bumpLibrary(); toast("Folder removed from library (files untouched)"); }}><Trash2 className="h-4 w-4" /> Remove</button>
+          </Line>
+        ))}
+        <div className="flex gap-2 pt-4">
+          <button className="btn-primary" onClick={pickFolders}><FolderOpen className="h-4 w-4" /> Add folder</button>
+          <button className="btn" onClick={() => api.rescan(false)}><RefreshCw className="h-4 w-4" /> Rescan changes</button>
+          <button className="btn" onClick={() => api.rescan(true)}>Full rescan</button>
+        </div>
+      </Card>
+      <Card title="Maintenance">
+        <Line label="Scan folders when SONORA starts"><Toggle label="Auto scan" on={s.autoScan} onChange={(v) => setSetting("autoScan", v)} /></Line>
+        <Line label="Write edited tags into files by default" desc="Otherwise edits change only SONORA's database."><Toggle label="Write tags" on={s.writeTagsToFiles} onChange={(v) => setSetting("writeTagsToFiles", v)} /></Line>
+        <Line label="Duplicate files" desc={dups == null ? "Finds identical audio files by content fingerprint." : `${dups} duplicate group${dups === 1 ? "" : "s"} found`}>
+          <button className="btn" onClick={async () => setDups((await api.duplicates()).length)}>Check</button>
+        </Line>
+        <Line label="Missing files" desc="Remove entries for files that were deleted or moved.">
+          <button className="btn" onClick={async () => { const n = await api.missing(true); useUi.getState().bumpLibrary(); toast(n ? `Removed ${n} missing entries` : "No missing files", "success"); }}>Clean up</button>
+        </Line>
+      </Card>
+    </>
+  );
+}
+
+function SoundCloudSettings() {
+  const [st, setSt] = useState<ScStatus | null>(null);
+  const [acc, setAcc] = useState<ScAccount | null>(null);
+  const [id, setId] = useState("");
+  const [secret, setSecret] = useState("");
+  const [busy, setBusy] = useState(false);
+  useEffect(() => { api.scStatus().then(setSt); api.scAccount().then(setAcc); }, []);
+  return (
+    <>
+      <Card title="App credentials" desc="SoundCloud requires every client to use its own registered app. Credentials are stored in Windows Credential Manager and only used by SONORA's Rust backend — never in the interface or database.">
+        <div className="space-y-3 py-3">
+          <ol className="list-decimal space-y-1 pl-5 text-[12.5px] text-white/55">
+            <li>Register an app at <button className="text-accent2 hover:underline" onClick={() => openUrl("https://soundcloud.com/you/apps")}>soundcloud.com/you/apps <ExternalLink className="inline h-3 w-3" /></button>.</li>
+            <li>Set its redirect URI to <code className="rounded bg-white/[0.07] px-1.5 py-0.5 text-white/80">{st?.redirectUri ?? "http://127.0.0.1:8746/callback"}</code></li>
+            <li>Paste the client ID and secret below.</li>
+          </ol>
+          <div className="grid grid-cols-2 gap-3">
+            <label><span className="label">Client ID {st?.clientIdHint && <span className="text-white/30">(saved: {st.clientIdHint})</span>}</span><input className="input mt-1" value={id} onChange={(e) => setId(e.target.value)} placeholder="Client ID" autoComplete="off" /></label>
+            <label><span className="label">Client secret</span><input className="input mt-1" type="password" value={secret} onChange={(e) => setSecret(e.target.value)} placeholder="Client secret" autoComplete="off" /></label>
+          </div>
+          <div className="flex gap-2">
+            <button className="btn-primary" disabled={!id || !secret} onClick={async () => { setSt(await api.scSetCredentials(id, secret)); setId(""); setSecret(""); toast("Credentials saved", "success"); }}>Save credentials</button>
+            {st?.hasCredentials && <button className="btn" onClick={async () => { await api.scDisconnect(); setSt(await api.scSetCredentials(null, null)); setAcc(null); toast("Credentials removed"); }}>Remove</button>}
+          </div>
+        </div>
+      </Card>
+      <Card title="Account" desc="Optional. Public search and playback work without signing in; signing in uses OAuth 2.1 with PKCE in your browser.">
+        {acc ? (
+          <Line label={acc.username} desc={`Connected ${fmtAgo(acc.connectedAt)}`}>
+            <div className="flex items-center gap-3">
+              <Artwork src={acc.avatarUrl} title={acc.username} size={36} rounded="rounded-full" />
+              <button className="btn" onClick={async () => { await api.scDisconnect(); setAcc(null); setSt(await api.scStatus()); toast("Disconnected from SoundCloud"); }}><LogOut className="h-4 w-4" /> Disconnect</button>
+            </div>
+          </Line>
+        ) : (
+          <Line label="Not connected" desc={st?.hasCredentials ? "A browser window opens for you to approve access." : "Save app credentials first."}>
+            <button className="btn-primary" disabled={!st?.hasCredentials || busy} onClick={async () => { setBusy(true); try { setAcc(await api.scConnect()); setSt(await api.scStatus()); toast("Connected to SoundCloud", "success"); } catch (e) { toast(String(e), "error", 7000); } finally { setBusy(false); } }}>
+              {busy ? "Waiting for browser…" : "Connect SoundCloud"}
+            </button>
+          </Line>
+        )}
+      </Card>
+      <Card title="Playback rules">
+        <div className="space-y-2 py-3 text-[12.5px] leading-relaxed text-white/60">
+          <p><b className="text-white/80">Speed/pitch/effects</b> apply only to tracks whose Creative Commons licence allows adaptations (CC BY, BY-SA, BY-NC, BY-NC-SA, CC0). Other tracks play unmodified at 1.00x — SoundCloud's API Terms don't allow altering uploads without the creator's consent.</p>
+          <p><b className="text-white/80">Previews</b> (30 s) and <b className="text-white/80">blocked / region-restricted</b> tracks are labelled in results and never bypassed.</p>
+          <p>Every SoundCloud track shows its uploader and links back to SoundCloud.</p>
+        </div>
+      </Card>
+    </>
+  );
+}
+
+function About() {
+  const [info, setInfo] = useState<{ version: string; dataDir: string; formats: string[] } | null>(null);
+  useEffect(() => { api.info().then(setInfo); }, []);
+  return (
+    <Card title="About SONORA">
+      <div className="flex items-center gap-4 py-4">
+        <Logo size={56} />
+        <div>
+          <div className="font-display text-[20px] font-semibold tracking-[0.18em]">SONORA</div>
+          <div className="text-[12.5px] text-white/45">Version {info?.version} · Rust audio engine · Tauri 2</div>
+        </div>
+      </div>
+      <Line label="Supported formats" desc={info?.formats.join(", ")}><span /></Line>
+      <Line label="Data folder" desc={info?.dataDir}><span /></Line>
+      <Line label="Starter collection" desc="Four original tracks synthesised for SONORA, CC0 public domain."><span /></Line>
+      <Line label="Quit SONORA" desc="Stops playback and closes the tray icon."><button className="btn hover:!bg-rose-500/20" onClick={() => api.quit()}>Quit</button></Line>
+    </Card>
+  );
+}

@@ -1,0 +1,182 @@
+// Typed bridge to the Rust backend.
+import { convertFileSrc, invoke } from "@tauri-apps/api/core";
+import { emit, listen, type UnlistenFn } from "@tauri-apps/api/event";
+
+export interface Track {
+  id: number;
+  source: "local" | "soundcloud";
+  path: string | null;
+  title: string;
+  artist: string | null;
+  artistId: number | null;
+  album: string | null;
+  albumId: number | null;
+  genre: string | null;
+  year: number | null;
+  trackNo: number | null;
+  duration: number;
+  bitrate: number | null;
+  artwork: string | null;
+  addedAt: number;
+  playCount: number;
+  lastPlayed: number | null;
+  favourite: boolean;
+  scUrn: string | null;
+  scPermalink: string | null;
+  scLicense: string | null;
+  scAccess: string | null;
+  scUser: string | null;
+  scUserUrl: string | null;
+}
+
+export interface TrackQuery {
+  search?: string;
+  artistId?: number;
+  albumId?: number;
+  genre?: string;
+  minDuration?: number;
+  maxDuration?: number;
+  favouritesOnly?: boolean;
+  source?: string;
+  sort?: "title" | "artist" | "album" | "added" | "duration" | "plays" | "recent" | "genre";
+  desc?: boolean;
+  offset?: number;
+  limit?: number;
+}
+
+export interface Stats { tracks: number; artists: number; albums: number; duration: number; folders: number; favourites: number; playlists: number }
+export interface Playlist { id: number; name: string; description: string | null; pinned: boolean; trackCount: number; duration: number; artworks: string[]; updatedAt: number }
+export interface PlaylistEntry { entryId: number; position: number; track: Track }
+export interface Artist { id: number; name: string; trackCount: number; artwork: string | null }
+export interface Album { id: number; title: string; artist: string | null; year: number | null; artwork: string | null; trackCount: number }
+export interface Genre { genre: string; count: number }
+export interface Folder { id: number; path: string; addedAt: number; lastScan: number | null; trackCount: number }
+export interface HistoryEntry { id: number; playedAt: number; seconds: number; speed: number; track: Track }
+export interface HomeData {
+  recentlyPlayed: Track[]; mostPlayed: Track[]; recentlyAdded: Track[]; recommended: Track[]; favourites: Track[]; playlists: Playlist[]; stats: Stats;
+}
+export interface ScanProgress {
+  phase: string; found: number; processed: number; added: number; updated: number; skipped: number; failed: number; current?: string | null; done: boolean; error?: string;
+}
+export interface Status {
+  state: "playing" | "paused" | "stopped"; position: number; duration: number | null; track: number; buffering: boolean; speed: number; outRate: number;
+}
+export interface AudioParams {
+  speed: number; semitones: number; preservePitch: boolean; volume: number; muted: boolean; gainDb: number; balance: number;
+  normalize: boolean; eqEnabled: boolean; eq: number[]; bassDb: number; trebleDb: number; reverbMix: number; reverbSize: number;
+}
+export interface LoadInfo { trackId: number; locked: boolean; lockReason: string | null; preview: boolean; licence: string | null }
+export interface VizFrame { bands: number[]; wave: number[]; bass: number; mid: number; treble: number; level: number; beat: boolean }
+export type EngineEvent =
+  | { type: "trackChanged"; track: number }
+  | { type: "ended"; track: number }
+  | { type: "error"; track: number | null; message: string }
+  | { type: "deviceChanged"; name: string; rate: number };
+
+export type ScAvailability = "playable" | "preview" | "blocked" | "unavailable";
+export interface ScTrack {
+  urn: string; title: string; user: string | null; userUrl: string | null; userUrn: string | null; permalink: string | null;
+  artwork: string | null; genre: string | null; duration: number; createdAt: string | null; plays: number | null; likes: number | null;
+  license: string | null; licenseLabel: string; access: string | null; availability: ScAvailability; modifiable: boolean;
+}
+export interface ScUser { urn: string; username: string; avatar: string | null; permalink: string | null; followers: number | null; tracks: number | null; city: string | null; country: string | null }
+export interface ScPlaylist { urn: string; title: string; user: string | null; userUrl: string | null; permalink: string | null; artwork: string | null; trackCount: number | null; duration: number }
+export interface ScStatus { hasCredentials: boolean; clientIdHint: string | null; redirectUri: string; signedIn: boolean }
+export interface ScAccount { userUrn: string; username: string; avatarUrl: string | null; permalinkUrl: string | null; connectedAt: number }
+export interface ShortcutConfig { enabled: boolean; bindings: Record<string, string>; defaults: Record<string, string> }
+
+export const isTauri = typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
+
+export const api = {
+  tracks: (query: TrackQuery) => invoke<{ total: number; rows: Track[] }>("library_tracks", { query }),
+  trackIds: (query: TrackQuery) => invoke<number[]>("library_track_ids", { query }),
+  tracksByIds: (ids: number[]) => invoke<Track[]>("library_tracks_by_ids", { ids }),
+  track: (id: number) => invoke<Track | null>("library_track", { id }),
+  artists: () => invoke<Artist[]>("library_artists"),
+  albums: () => invoke<Album[]>("library_albums"),
+  genres: () => invoke<Genre[]>("library_genres"),
+  stats: () => invoke<Stats>("library_stats"),
+  home: () => invoke<HomeData>("library_home"),
+  history: (limit = 200, offset = 0) => invoke<HistoryEntry[]>("library_history", { limit, offset }),
+  clearHistory: () => invoke<void>("library_clear_history"),
+  recordPlay: (trackId: number, seconds: number, speed: number) => invoke<void>("library_record_play", { trackId, seconds, speed }),
+  setFavourite: (trackId: number, favourite: boolean) => invoke<void>("library_set_favourite", { trackId, favourite }),
+  editTrack: (id: number, edit: Partial<{ title: string; artist: string; album: string; genre: string; year: number; trackNo: number }>, writeToFile: boolean) =>
+    invoke<void>("library_edit_track", { id, edit, writeToFile }),
+  removeTracks: (ids: number[]) => invoke<void>("library_remove_tracks", { ids }),
+  duplicates: () => invoke<{ hash: string; tracks: Track[] }[]>("library_duplicates"),
+  missing: (remove: boolean) => invoke<number>("library_missing", { remove }),
+  folders: () => invoke<Folder[]>("library_folders"),
+  addFolders: (paths: string[]) => invoke<void>("library_add_folders", { paths }),
+  removeFolder: (id: number, removeTracks: boolean) => invoke<void>("library_remove_folder", { id, removeTracks }),
+  importFiles: (paths: string[]) => invoke<void>("library_import_files", { paths }),
+  rescan: (force = false) => invoke<void>("library_rescan", { force }),
+  cancelScan: () => invoke<void>("library_cancel_scan"),
+
+  playlists: () => invoke<Playlist[]>("playlists_list"),
+  createPlaylist: (name: string, trackIds?: number[], description?: string) => invoke<number>("playlist_create", { name, description, trackIds }),
+  updatePlaylist: (id: number, p: { name?: string; description?: string; pinned?: boolean }) => invoke<void>("playlist_update", { id, ...p }),
+  deletePlaylist: (id: number) => invoke<void>("playlist_delete", { id }),
+  playlistTracks: (id: number) => invoke<PlaylistEntry[]>("playlist_tracks", { id }),
+  addToPlaylist: (id: number, trackIds: number[]) => invoke<number>("playlist_add", { id, trackIds }),
+  removeFromPlaylist: (id: number, entryIds: number[]) => invoke<void>("playlist_remove", { id, entryIds }),
+  movePlaylistEntry: (id: number, from: number, to: number) => invoke<void>("playlist_move", { id, from, to }),
+  sortPlaylist: (id: number, by: string, desc: boolean) => invoke<void>("playlist_sort", { id, by, desc }),
+
+  settings: () => invoke<Record<string, unknown>>("settings_get_all"),
+  setSetting: (key: string, value: unknown) => invoke<void>("settings_set", { key, value }),
+
+  load: (trackId: number, startSecs = 0, autoplay = true) => invoke<LoadInfo>("player_load", { trackId, startSecs, autoplay }),
+  play: () => invoke<void>("player_play"),
+  pause: () => invoke<void>("player_pause"),
+  toggle: () => invoke<boolean>("player_toggle"),
+  stop: () => invoke<void>("player_stop"),
+  seek: (secs: number) => invoke<void>("player_seek", { secs }),
+  setNext: (trackId: number | null) => invoke<boolean>("player_set_next", { trackId }),
+  status: () => invoke<Status>("player_status"),
+  setParams: (params: Partial<AudioParams>) => invoke<AudioParams>("player_set_params", { params }),
+  getParams: () => invoke<AudioParams>("player_get_params"),
+  waveform: (trackId: number, points = 600) => invoke<number[]>("player_waveform", { trackId, points }),
+  devices: () => invoke<{ devices: string[]; current: string | null }>("audio_devices"),
+  setDevice: (name: string | null) => invoke<string>("audio_set_device", { name }),
+  visualiser: (enabled: boolean) => invoke<void>("visualiser_set", { enabled }),
+
+  scStatus: () => invoke<ScStatus>("sc_status"),
+  scSetCredentials: (clientId: string | null, clientSecret: string | null) => invoke<ScStatus>("sc_set_credentials", { clientId, clientSecret }),
+  scConnect: () => invoke<ScAccount>("sc_connect"),
+  scDisconnect: () => invoke<void>("sc_disconnect"),
+  scAccount: () => invoke<ScAccount | null>("sc_account"),
+  scSearch: <T>(kind: "tracks" | "users" | "playlists", q: string, genre?: string, next?: string) =>
+    invoke<{ items: T[]; next: string | null }>("sc_search", { kind, q, genre, next }),
+  scPlaylistTracks: (urn: string) => invoke<ScTrack[]>("sc_playlist_tracks", { urn }),
+  scUserTracks: (urn: string) => invoke<ScTrack[]>("sc_user_tracks", { urn }),
+  scRemember: (tracks: ScTrack[]) => invoke<number[]>("sc_remember", { tracks }),
+
+  gamingSet: (on: boolean) => invoke<void>("gaming_set", { on }),
+  gamingGet: () => invoke<boolean>("gaming_get"),
+  miniOpen: (onTop = true) => invoke<void>("mini_open", { onTop }),
+  miniClose: () => invoke<void>("mini_close"),
+  miniOnTop: (onTop: boolean) => invoke<void>("mini_set_on_top", { onTop }),
+  showMain: () => invoke<void>("window_show_main"),
+  quit: () => invoke<void>("app_quit"),
+  info: () => invoke<{ version: string; dataDir: string; cacheDir: string; formats: string[] }>("app_info"),
+  trayNowPlaying: (text: string) => invoke<void>("tray_now_playing", { text }),
+  shortcuts: () => invoke<ShortcutConfig>("shortcuts_get"),
+  applyShortcuts: (enabled: boolean, bindings: Record<string, string>) => invoke<Record<string, string>>("shortcuts_apply", { enabled, bindings }),
+};
+
+export function on<T>(event: string, cb: (payload: T) => void): Promise<UnlistenFn> {
+  return listen<T>(event, (e) => cb(e.payload));
+}
+export { emit };
+
+/** Local artwork paths go through Tauri's asset protocol; remote URLs pass through. */
+export function artSrc(p: string | null | undefined): string | null {
+  if (!p) return null;
+  if (/^https?:/.test(p) || p.startsWith("data:")) return p;
+  try {
+    return convertFileSrc(p);
+  } catch {
+    return null;
+  }
+}

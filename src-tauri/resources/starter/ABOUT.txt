@@ -1,0 +1,5 @@
+SONORA Starter Collection
+
+These tracks were composed and synthesised specifically for SONORA by a script in this
+repository (scripts/make_starter.py). They contain no samples or third-party recordings.
+They are dedicated to the public domain under CC0 1.0 — use them however you like.

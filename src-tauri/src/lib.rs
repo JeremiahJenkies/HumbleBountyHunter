@@ -1,0 +1,330 @@
+//! SONORA desktop shell: window, tray, global shortcuts, and the commands the UI calls.
+
+mod commands;
+mod db;
+mod error;
+mod library;
+mod shortcuts;
+mod soundcloud;
+mod tray;
+
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, AtomicI64, Ordering::Relaxed};
+use std::sync::Arc;
+use std::time::Duration;
+
+use parking_lot::Mutex;
+use serde::Serialize;
+use sonora_engine::{Engine, EngineEvent, PlayState, VizFrame};
+use tauri::{Emitter, Manager, WindowEvent};
+
+pub struct AppState {
+    pub db: Mutex<rusqlite::Connection>,
+    pub db_path: PathBuf,
+    pub art_dir: PathBuf,
+    pub cache_dir: PathBuf,
+    pub data_dir: PathBuf,
+    pub engine: Engine,
+    pub sc: soundcloud::SoundCloud,
+    pub scan_cancel: Mutex<Option<Arc<AtomicBool>>>,
+    pub current_track: AtomicI64,
+    pub gaming: AtomicBool,
+    pub main_visible: AtomicBool,
+    pub viz_wanted: AtomicBool,
+    pub quitting: AtomicBool,
+    pub shortcut_map: Mutex<std::collections::HashMap<u32, String>>,
+}
+
+impl AppState {
+    pub fn setting_bool(&self, key: &str, default: bool) -> bool {
+        db::setting_get(&self.db.lock(), key).ok().flatten().and_then(|v| v.as_bool()).unwrap_or(default)
+    }
+
+    /// Analysis only runs while someone can see it, and never in Gaming Mode.
+    pub fn refresh_visualiser(&self) {
+        let on = self.viz_wanted.load(Relaxed) && self.main_visible.load(Relaxed) && !self.gaming.load(Relaxed);
+        self.engine.set_visualiser(on, 60);
+    }
+}
+
+#[derive(Serialize, Clone)]
+#[serde(rename_all = "camelCase")]
+struct VizPayload {
+    bands: Vec<f32>,
+    wave: Vec<f32>,
+    bass: f32,
+    mid: f32,
+    treble: f32,
+    level: f32,
+    beat: bool,
+}
+
+impl From<VizFrame> for VizPayload {
+    fn from(f: VizFrame) -> Self {
+        let r = |v: f32| (v * 1000.0).round() / 1000.0;
+        Self {
+            bands: f.bands.into_iter().map(r).collect(),
+            wave: f.wave.into_iter().map(r).collect(),
+            bass: r(f.bass),
+            mid: r(f.mid),
+            treble: r(f.treble),
+            level: r(f.level),
+            beat: f.beat,
+        }
+    }
+}
+
+#[derive(Serialize, Clone)]
+#[serde(tag = "type", rename_all = "camelCase")]
+enum EnginePayload {
+    TrackChanged { track: u64 },
+    Ended { track: u64 },
+    Error { track: Option<u64>, message: String },
+    DeviceChanged { name: String, rate: u32 },
+}
+
+pub fn show_main(app: &tauri::AppHandle) {
+    if let Some(w) = app.get_webview_window("main") {
+        let _ = w.unminimize();
+        let _ = w.show();
+        let _ = w.set_focus();
+    }
+    if let Some(s) = app.try_state::<AppState>() {
+        s.main_visible.store(true, Relaxed);
+        s.refresh_visualiser();
+    }
+}
+
+pub fn hide_main(app: &tauri::AppHandle) {
+    if let Some(w) = app.get_webview_window("main") {
+        let _ = w.hide();
+    }
+    if let Some(s) = app.try_state::<AppState>() {
+        s.main_visible.store(false, Relaxed);
+        s.refresh_visualiser();
+    }
+}
+
+#[cfg_attr(mobile, tauri::mobile_entry_point)]
+pub fn run() {
+    let _ = env_logger_lite();
+    tauri::Builder::default()
+        .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| show_main(app)))
+        .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_opener::init())
+        .plugin(tauri_plugin_autostart::init(
+            tauri_plugin_autostart::MacosLauncher::LaunchAgent,
+            Some(vec!["--minimized"]),
+        ))
+        .plugin(
+            tauri_plugin_global_shortcut::Builder::new()
+                .with_handler(|app, shortcut, event| {
+                    if event.state == tauri_plugin_global_shortcut::ShortcutState::Pressed {
+                        shortcuts::on_shortcut(app, shortcut.id());
+                    }
+                })
+                .build(),
+        )
+        .setup(|app| {
+            let handle = app.handle().clone();
+            let data_dir = app.path().app_data_dir()?;
+            let cache_dir = app.path().app_cache_dir()?;
+            std::fs::create_dir_all(&data_dir)?;
+            std::fs::create_dir_all(&cache_dir)?;
+            let db_path = data_dir.join("sonora.db");
+            let conn = db::open(&db_path).map_err(|e| e.to_string())?;
+
+            let ev_handle = handle.clone();
+            let viz_handle = handle.clone();
+            let engine = Engine::new(
+                move |e| {
+                    let p = match e {
+                        EngineEvent::TrackChanged { track } => {
+                            if let Some(s) = ev_handle.try_state::<AppState>() {
+                                s.current_track.store(track as i64, Relaxed);
+                            }
+                            EnginePayload::TrackChanged { track }
+                        }
+                        EngineEvent::Ended { track } => EnginePayload::Ended { track },
+                        EngineEvent::Error { track, message } => EnginePayload::Error { track, message },
+                        EngineEvent::DeviceChanged { name, rate } => EnginePayload::DeviceChanged { name, rate },
+                    };
+                    let _ = ev_handle.emit("engine-event", p);
+                },
+                move |f| {
+                    let _ = viz_handle.emit_to("main", "viz", VizPayload::from(f));
+                },
+            );
+
+            let state = AppState {
+                db: Mutex::new(conn),
+                db_path,
+                art_dir: cache_dir.join("artwork"),
+                sc: soundcloud::SoundCloud::new(cache_dir.clone()),
+                cache_dir,
+                data_dir,
+                engine,
+                scan_cancel: Mutex::new(None),
+                current_track: AtomicI64::new(0),
+                gaming: AtomicBool::new(false),
+                main_visible: AtomicBool::new(true),
+                viz_wanted: AtomicBool::new(true),
+                quitting: AtomicBool::new(false),
+                shortcut_map: Mutex::new(Default::default()),
+            };
+            commands::restore_audio_settings(&state);
+            app.manage(state);
+
+            tray::build(&handle)?;
+            shortcuts::apply_saved(&handle);
+            commands::import_starter_collection(&handle);
+
+            // Status ticker: 20 Hz while playing, idle otherwise.
+            let tick = handle.clone();
+            std::thread::Builder::new()
+                .name("sonora-status".into())
+                .spawn(move || {
+                    let mut last_state = 255u8;
+                    loop {
+                        let Some(s) = tick.try_state::<AppState>() else { break };
+                        if s.quitting.load(Relaxed) {
+                            break;
+                        }
+                        let st = s.engine.status();
+                        let code = st.state as u8;
+                        let playing = st.state == PlayState::Playing;
+                        if playing || code != last_state {
+                            let _ = tick.emit("player-status", commands::StatusPayload::from_status(&st, &s));
+                            last_state = code;
+                        }
+                        drop(s);
+                        std::thread::sleep(Duration::from_millis(if playing { 50 } else { 200 }));
+                    }
+                })?;
+
+            let minimized = std::env::args().any(|a| a == "--minimized")
+                || handle.state::<AppState>().setting_bool("startMinimized", false);
+            if minimized {
+                hide_main(&handle);
+            }
+            Ok(())
+        })
+        .on_window_event(|window, event| {
+            let app = window.app_handle();
+            match event {
+                WindowEvent::CloseRequested { api, .. } if window.label() == "main" => {
+                    let s = app.state::<AppState>();
+                    if !s.quitting.load(Relaxed) && s.setting_bool("closeToTray", true) {
+                        api.prevent_close();
+                        hide_main(app);
+                    } else {
+                        s.quitting.store(true, Relaxed);
+                        app.exit(0);
+                    }
+                }
+                WindowEvent::Focused(true) if window.label() == "main" => {
+                    let s = app.state::<AppState>();
+                    s.main_visible.store(true, Relaxed);
+                    s.refresh_visualiser();
+                }
+                WindowEvent::Resized(size) if window.label() == "main" => {
+                    // Minimised windows report a 0x0 size on Windows.
+                    let s = app.state::<AppState>();
+                    let visible = size.width > 0 && size.height > 0 && window.is_visible().unwrap_or(true);
+                    s.main_visible.store(visible, Relaxed);
+                    s.refresh_visualiser();
+                }
+                _ => {}
+            }
+        })
+        .invoke_handler(tauri::generate_handler![
+            commands::library_tracks,
+            commands::library_track_ids,
+            commands::library_tracks_by_ids,
+            commands::library_track,
+            commands::library_artists,
+            commands::library_albums,
+            commands::library_genres,
+            commands::library_stats,
+            commands::library_home,
+            commands::library_history,
+            commands::library_clear_history,
+            commands::library_record_play,
+            commands::library_set_favourite,
+            commands::library_edit_track,
+            commands::library_remove_tracks,
+            commands::library_duplicates,
+            commands::library_missing,
+            commands::library_folders,
+            commands::library_add_folders,
+            commands::library_remove_folder,
+            commands::library_import_files,
+            commands::library_rescan,
+            commands::library_cancel_scan,
+            commands::playlists_list,
+            commands::playlist_create,
+            commands::playlist_update,
+            commands::playlist_delete,
+            commands::playlist_tracks,
+            commands::playlist_add,
+            commands::playlist_remove,
+            commands::playlist_move,
+            commands::playlist_sort,
+            commands::settings_get_all,
+            commands::settings_set,
+            commands::player_load,
+            commands::player_play,
+            commands::player_pause,
+            commands::player_toggle,
+            commands::player_stop,
+            commands::player_seek,
+            commands::player_set_next,
+            commands::player_status,
+            commands::player_set_params,
+            commands::player_get_params,
+            commands::player_waveform,
+            commands::audio_devices,
+            commands::audio_set_device,
+            commands::visualiser_set,
+            commands::sc_status,
+            commands::sc_set_credentials,
+            commands::sc_connect,
+            commands::sc_disconnect,
+            commands::sc_account,
+            commands::sc_search,
+            commands::sc_playlist_tracks,
+            commands::sc_user_tracks,
+            commands::sc_remember,
+            commands::gaming_set,
+            commands::gaming_get,
+            commands::mini_open,
+            commands::mini_close,
+            commands::mini_set_on_top,
+            commands::window_show_main,
+            commands::app_quit,
+            commands::app_info,
+            commands::tray_now_playing,
+            shortcuts::shortcuts_get,
+            shortcuts::shortcuts_apply,
+        ])
+        .run(tauri::generate_context!())
+        .expect("error while running SONORA");
+}
+
+/// Minimal stderr logger (warnings and errors) without pulling in a logging framework.
+fn env_logger_lite() -> Result<(), log::SetLoggerError> {
+    struct L;
+    impl log::Log for L {
+        fn enabled(&self, m: &log::Metadata) -> bool {
+            m.level() <= log::Level::Warn
+        }
+        fn log(&self, r: &log::Record) {
+            if self.enabled(r.metadata()) {
+                eprintln!("[{}] {}", r.level(), r.args());
+            }
+        }
+        fn flush(&self) {}
+    }
+    static LOGGER: L = L;
+    log::set_logger(&LOGGER).map(|()| log::set_max_level(log::LevelFilter::Warn))
+}

@@ -1,0 +1,181 @@
+// Now Playing and Equalizer.
+import { openUrl } from "@tauri-apps/plugin-opener";
+import { ExternalLink, Heart, ListPlus, Pause, Play, Repeat, Repeat1, Shuffle, SkipBack, SkipForward, SlidersHorizontal, Volume2 } from "lucide-react";
+import { artSrc } from "../lib/api";
+import { EQ_LABELS, EQ_PRESETS, fmtTime } from "../lib/format";
+import { usePlayer } from "../store/player";
+import { useUi } from "../store/ui";
+import { useLivePosition } from "../components/PlayerBar";
+import { SpeedControl } from "../components/SpeedControl";
+import { BandMeters, Visualiser, WaveSeek, type VizMode } from "../components/Visual";
+import { Artwork, Badge, Empty, PageHeader, Slider, Toggle } from "../components/ui";
+
+export function NowPlayingPage() {
+  const p = usePlayer();
+  const { settings, setSetting, go } = useUi();
+  const t = p.current;
+  const pos = useLivePosition(30);
+  if (!t) return <Empty icon={<Play className="h-7 w-7" />} title="Nothing playing" body="Pick a track from your library or SoundCloud." />;
+  const playing = p.status.state === "playing";
+  const dur = p.status.duration ?? t.duration;
+  return (
+    <div className="relative">
+      {settings.ambientArtwork && artSrc(t.artwork) && (
+        <div className="ambient -z-10" style={{ backgroundImage: `url("${artSrc(t.artwork)}")`, backgroundSize: "cover", backgroundPosition: "center" }} />
+      )}
+      <div className="grid grid-cols-[minmax(300px,420px)_minmax(0,1fr)] gap-8">
+        <div>
+          <div className="relative">
+            <Artwork src={t.artwork} title={t.album ?? t.title} size="100%" rounded="rounded-[28px]" className="aspect-square shadow-[0_40px_80px_-30px_rgba(0,0,0,0.9)]" />
+            {t.source === "soundcloud" && (
+              <button onClick={() => t.scPermalink && openUrl(t.scPermalink)} className="absolute bottom-3 left-3 flex items-center gap-1.5 rounded-full bg-black/60 px-3 py-1.5 text-[11.5px] font-medium text-orange-200 backdrop-blur">
+                <ExternalLink className="h-3.5 w-3.5" /> Listen on SoundCloud
+              </button>
+            )}
+          </div>
+          <div className="mt-6">
+            <div className="flex items-start justify-between gap-3">
+              <div className="min-w-0">
+                <h1 className="font-display text-[28px] font-semibold leading-tight tracking-tight">{t.title}</h1>
+                <button className="mt-1 text-[15px] text-white/60 hover:text-white hover:underline" onClick={() => (t.artistId ? go({ name: "library", tab: "tracks", artistId: t.artistId }) : t.scUserUrl && openUrl(t.scUserUrl))}>
+                  {t.artist ?? t.scUser ?? "Unknown artist"}
+                </button>
+                {t.album && <div className="mt-0.5 text-[13px] text-white/40">{t.album}{t.year ? ` · ${t.year}` : ""}</div>}
+              </div>
+              <button className={`icon-btn h-11 w-11 ${t.favourite ? "text-rose-400" : ""}`} aria-label="Favourite" onClick={() => p.toggleFavourite(t.id)}><Heart className="h-5 w-5" fill={t.favourite ? "currentColor" : "none"} /></button>
+            </div>
+            <div className="mt-3 flex flex-wrap gap-1.5">
+              {t.source === "soundcloud" ? <Badge tone="sc">SoundCloud · {t.scUser}</Badge> : <Badge>Local file</Badge>}
+              {p.info?.licence && <Badge tone={p.info.locked ? "neutral" : "accent"}>{p.info.licence}</Badge>}
+              {p.info?.preview && <Badge tone="warn">30-second preview</Badge>}
+              {t.bitrate && <Badge>{t.bitrate} kbps</Badge>}
+              {t.genre && <Badge>{t.genre}</Badge>}
+            </div>
+          </div>
+        </div>
+
+        <div className="min-w-0 space-y-5">
+          <div className="glass rounded-3xl p-5">
+            <WaveSeek trackId={t.id} height={84} />
+            <div className="mt-2 flex justify-between text-[12px] tabular-nums text-white/45"><span>{fmtTime(pos)}</span><span>{fmtTime(dur)}</span></div>
+            <div className="mt-3 flex items-center justify-between">
+              <div className="flex items-center gap-1">
+                <button className={`icon-btn ${p.shuffle ? "text-accent2" : ""}`} aria-label="Shuffle" onClick={p.toggleShuffle}><Shuffle className="h-4 w-4" /></button>
+                <button className={`icon-btn ${p.repeat !== "off" ? "text-accent2" : ""}`} aria-label="Repeat" onClick={p.cycleRepeat}>{p.repeat === "one" ? <Repeat1 className="h-4 w-4" /> : <Repeat className="h-4 w-4" />}</button>
+              </div>
+              <div className="flex items-center gap-3">
+                <button className="icon-btn h-11 w-11" aria-label="Previous" onClick={p.previous}><SkipBack className="h-5 w-5" fill="currentColor" /></button>
+                <button className="grid h-14 w-14 place-items-center rounded-full bg-gradient-to-br from-accent to-accent2 shadow-glow transition hover:scale-105 active:scale-95" aria-label={playing ? "Pause" : "Play"} onClick={p.toggle}>
+                  {playing ? <Pause className="h-6 w-6" fill="currentColor" /> : <Play className="ml-1 h-6 w-6" fill="currentColor" />}
+                </button>
+                <button className="icon-btn h-11 w-11" aria-label="Next" onClick={() => p.next()}><SkipForward className="h-5 w-5" fill="currentColor" /></button>
+              </div>
+              <div className="flex items-center gap-1">
+                <button className="icon-btn" aria-label="Add to playlist" onClick={() => useUi.setState({ dialog: { kind: "addToPlaylist", trackIds: [t.id] } })}><ListPlus className="h-4 w-4" /></button>
+                <button className="icon-btn" aria-label="Equalizer" onClick={() => go({ name: "equalizer" })}><SlidersHorizontal className="h-4 w-4" /></button>
+              </div>
+            </div>
+            <div className="mt-3 flex items-center gap-3">
+              <Volume2 className="h-4 w-4 text-white/45" />
+              <Slider label="Volume" min={0} max={1} value={p.params.muted ? 0 : p.params.volume} onChange={(v) => p.setParams({ volume: v, muted: false })} />
+              <span className="w-10 text-right text-[12px] tabular-nums text-white/45">{Math.round((p.params.muted ? 0 : p.params.volume) * 100)}%</span>
+            </div>
+          </div>
+
+          <SpeedControl />
+
+          <div className="glass rounded-3xl p-5">
+            <div className="mb-3 flex items-center justify-between">
+              <div className="label">Visualiser</div>
+              <div className="flex gap-1">
+                {(["bars", "wave", "radial", "spectrum"] as VizMode[]).map((m) => (
+                  <button key={m} className={`chip h-6 px-2.5 text-[11.5px] capitalize ${settings.visualiserMode === m ? "chip-on" : ""}`} onClick={() => setSetting("visualiserMode", m)}>{m}</button>
+                ))}
+              </div>
+            </div>
+            <div className="grid grid-cols-[minmax(0,1fr)_200px] items-center gap-6">
+              {settings.visualiserEnabled ? <Visualiser mode={settings.visualiserMode} height={170} /> : <div className="grid h-[170px] place-items-center text-[12.5px] text-white/35">Visualiser off (Settings → Appearance)</div>}
+              <BandMeters />
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+export function EqualizerPage() {
+  const p = usePlayer();
+  const params = p.params;
+  const locked = !!p.info?.locked;
+  const setBand = (i: number, v: number) => {
+    const eq = [...params.eq];
+    eq[i] = v;
+    p.setParams({ eq });
+  };
+  const activePreset = Object.entries(EQ_PRESETS).find(([, v]) => v.every((x, i) => x === params.eq[i]))?.[0];
+  return (
+    <div className="h-full overflow-y-auto">
+      <PageHeader title="Equalizer" subtitle="Shape the sound in real time. Applied after time-stretching, so it works at any speed.">
+        <div className="flex items-center gap-3 rounded-full border border-white/[0.08] bg-white/[0.04] py-1 pl-4 pr-1">
+          <span className="text-[13px]">Equalizer</span>
+          <Toggle label="Enable equalizer" on={params.eqEnabled} onChange={(v) => p.setParams({ eqEnabled: v })} />
+        </div>
+      </PageHeader>
+      {locked && <div className="mb-4 rounded-2xl bg-white/[0.04] p-3 text-[12.5px] text-white/55">{p.info?.lockReason} Effects are bypassed for this track.</div>}
+      <div className="glass mb-5 rounded-3xl p-6">
+        <div className="mb-5 flex flex-wrap gap-1.5">
+          {Object.keys(EQ_PRESETS).map((name) => (
+            <button key={name} className={`chip ${activePreset === name ? "chip-on" : ""}`} onClick={() => p.setParams({ eq: EQ_PRESETS[name], eqEnabled: true })}>{name}</button>
+          ))}
+        </div>
+        <div className={`grid grid-cols-10 gap-2 ${params.eqEnabled ? "" : "opacity-40"}`}>
+          {params.eq.map((v, i) => (
+            <div key={i} className="flex flex-col items-center gap-2">
+              <span className={`text-[12px] font-semibold tabular-nums ${v ? "text-accent2" : "text-white/40"}`}>{v > 0 ? "+" : ""}{v.toFixed(1)}</span>
+              <div className="relative h-[220px] w-9 rounded-full bg-white/[0.03]">
+                <div className="absolute left-1/2 top-1/2 h-px w-5 -translate-x-1/2 bg-white/15" />
+                <div className="absolute left-1/2 top-1/2 w-[196px] -translate-x-1/2 -translate-y-1/2 -rotate-90">
+                  <Slider label={`${EQ_LABELS[i]} Hz`} min={-12} max={12} step={0.5} value={v} onChange={(x) => setBand(i, x)} />
+                </div>
+              </div>
+              <span className="text-[11.5px] text-white/45">{EQ_LABELS[i]}</span>
+            </div>
+          ))}
+        </div>
+      </div>
+      <div className="grid grid-cols-2 gap-5">
+        <div className="glass space-y-5 rounded-3xl p-6">
+          <h2 className="section-title">Tone</h2>
+          <Row label="Bass" value={`${params.bassDb > 0 ? "+" : ""}${params.bassDb.toFixed(1)} dB`}><Slider label="Bass" min={-12} max={12} step={0.5} value={params.bassDb} onChange={(v) => p.setParams({ bassDb: v })} /></Row>
+          <Row label="Treble" value={`${params.trebleDb > 0 ? "+" : ""}${params.trebleDb.toFixed(1)} dB`}><Slider label="Treble" min={-12} max={12} step={0.5} value={params.trebleDb} onChange={(v) => p.setParams({ trebleDb: v })} /></Row>
+          <Row label="Pre-amp gain" value={`${params.gainDb > 0 ? "+" : ""}${params.gainDb.toFixed(1)} dB`}><Slider label="Gain" min={-12} max={12} step={0.5} value={params.gainDb} onChange={(v) => p.setParams({ gainDb: v })} /></Row>
+          <Row label="Balance" value={params.balance === 0 ? "Centre" : params.balance < 0 ? `L ${Math.round(-params.balance * 100)}` : `R ${Math.round(params.balance * 100)}`}><Slider label="Balance" min={-1} max={1} step={0.05} value={params.balance} onChange={(v) => p.setParams({ balance: Math.abs(v) < 0.04 ? 0 : v })} /></Row>
+        </div>
+        <div className="glass space-y-5 rounded-3xl p-6">
+          <h2 className="section-title">Space & level</h2>
+          <Row label="Reverb" value={`${Math.round(params.reverbMix * 100)}%`}><Slider label="Reverb amount" min={0} max={1} step={0.01} value={params.reverbMix} onChange={(v) => p.setParams({ reverbMix: v })} /></Row>
+          <Row label="Room size" value={`${Math.round(params.reverbSize * 100)}%`}><Slider label="Room size" min={0} max={1} step={0.01} value={params.reverbSize} onChange={(v) => p.setParams({ reverbSize: v })} /></Row>
+          <div className="flex items-center justify-between">
+            <div><div className="text-[13px] font-medium">Volume normalisation</div><div className="text-[11.5px] text-white/45">Evens out loud and quiet tracks gradually</div></div>
+            <Toggle label="Normalisation" on={params.normalize} onChange={(v) => p.setParams({ normalize: v })} />
+          </div>
+          <div className="flex items-center justify-between">
+            <div><div className="text-[13px] font-medium">“Slowed + reverb” preset</div><div className="text-[11.5px] text-white/45">0.80x, pitch follows speed, 35% reverb</div></div>
+            <button className="btn" onClick={() => p.setParams({ speed: 0.8, preservePitch: false, reverbMix: 0.35, reverbSize: 0.75 })}>Apply</button>
+          </div>
+          <button className="btn w-full" onClick={() => p.setParams({ eq: EQ_PRESETS.Flat, bassDb: 0, trebleDb: 0, gainDb: 0, balance: 0, reverbMix: 0, normalize: false })}>Reset all effects</button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function Row({ label, value, children }: { label: string; value: string; children: React.ReactNode }) {
+  return (
+    <div>
+      <div className="mb-1 flex justify-between text-[13px]"><span className="font-medium">{label}</span><span className="tabular-nums text-white/50">{value}</span></div>
+      {children}
+    </div>
+  );
+}

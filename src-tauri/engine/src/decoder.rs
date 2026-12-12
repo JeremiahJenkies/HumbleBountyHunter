@@ -1,0 +1,226 @@
+//! Background decoder thread. Keeps a few seconds of decoded audio queued ahead of the
+//! renderer so the real-time thread never touches the disk or the codec.
+
+use std::path::PathBuf;
+use std::thread;
+use std::time::Duration;
+
+use crossbeam_channel::{Receiver, RecvTimeoutError, Sender, TrySendError};
+
+use crate::source::{Read, Source};
+use crate::EngineEvent;
+
+/// Frames per chunk sent to the renderer.
+const CHUNK_FRAMES: usize = 4096;
+/// Chunks queued ahead (~4 s at 48 kHz).
+pub(crate) const QUEUE_CHUNKS: usize = 48;
+
+pub(crate) struct Chunk {
+    pub gen: u64,
+    pub track: u64,
+    pub rate: u32,
+    /// Interleaved stereo.
+    pub data: Vec<f32>,
+    /// Last chunk of the stream (no queued next track).
+    pub eof: bool,
+    /// Duration of the track this chunk belongs to, when known.
+    pub duration: Option<f64>,
+}
+
+pub(crate) enum DecCmd {
+    Load { gen: u64, track: u64, path: PathBuf, start_secs: f64 },
+    SetNext(Option<(u64, PathBuf)>),
+    Seek { gen: u64, secs: f64 },
+    Stop { gen: u64 },
+    Shutdown,
+}
+
+struct Active {
+    src: Source,
+    track: u64,
+    path: PathBuf,
+}
+
+pub(crate) fn spawn(
+    cmd_rx: Receiver<DecCmd>,
+    chunk_tx: Sender<Chunk>,
+    recycle_rx: Receiver<Vec<f32>>,
+    events: Sender<EngineEvent>,
+) -> thread::JoinHandle<()> {
+    thread::Builder::new()
+        .name("sonora-decoder".into())
+        .spawn(move || run(cmd_rx, chunk_tx, recycle_rx, events))
+        .expect("spawn decoder thread")
+}
+
+fn run(
+    cmd_rx: Receiver<DecCmd>,
+    chunk_tx: Sender<Chunk>,
+    recycle_rx: Receiver<Vec<f32>>,
+    events: Sender<EngineEvent>,
+) {
+    let mut gen = 0u64;
+    let mut active: Option<Active> = None;
+    // Remembered so a seek after the end of a track can reopen it.
+    let mut last: Option<(u64, PathBuf)> = None;
+    let mut next: Option<(u64, PathBuf)> = None;
+    let mut pending: Option<Chunk> = None;
+
+    let take_buf = |rx: &Receiver<Vec<f32>>| {
+        let mut v = rx.try_recv().unwrap_or_else(|_| Vec::with_capacity(CHUNK_FRAMES * 2 + 8192));
+        v.clear();
+        v
+    };
+
+    loop {
+        // 1. Produce a chunk if we have room for one.
+        if pending.is_none() {
+            if let Some(a) = active.as_mut() {
+                let mut data = take_buf(&recycle_rx);
+                let mut eof = false;
+                let mut failed = None;
+                while data.len() < CHUNK_FRAMES * 2 {
+                    match a.src.read(&mut data) {
+                        Ok(Read::Data) => {}
+                        Ok(Read::Eof) => {
+                            eof = true;
+                            break;
+                        }
+                        Err(e) => {
+                            failed = Some(e);
+                            eof = true;
+                            break;
+                        }
+                    }
+                }
+                if let Some(e) = failed {
+                    let _ = events.try_send(EngineEvent::Error {
+                        track: Some(a.track),
+                        message: e.to_string(),
+                    });
+                }
+                let rate = a.src.rate;
+                let track = a.track;
+                let duration = a.src.duration_secs();
+                if eof {
+                    // Gapless hand-over to the queued next track.
+                    let mut handed = false;
+                    if let Some((nt, np)) = next.take() {
+                        match Source::open(&np) {
+                            Ok(src) => {
+                                last = Some((nt, np.clone()));
+                                *a = Active { src, track: nt, path: np };
+                                handed = true;
+                            }
+                            Err(e) => {
+                                let _ = events.try_send(EngineEvent::Error {
+                                    track: Some(nt),
+                                    message: e.to_string(),
+                                });
+                            }
+                        }
+                    }
+                    pending = Some(Chunk { gen, track, rate, data, eof: !handed, duration });
+                    if !handed {
+                        active = None;
+                    }
+                } else {
+                    pending = Some(Chunk { gen, track, rate, data, eof: false, duration });
+                }
+            }
+        }
+
+        // 2. Hand it over, or wait for room / commands.
+        let cmd = if let Some(chunk) = pending.take() {
+            match chunk_tx.try_send(chunk) {
+                Ok(()) => match cmd_rx.try_recv() {
+                    Ok(c) => Some(c),
+                    Err(_) => continue,
+                },
+                Err(TrySendError::Full(chunk)) => {
+                    pending = Some(chunk);
+                    match cmd_rx.recv_timeout(Duration::from_millis(15)) {
+                        Ok(c) => Some(c),
+                        Err(RecvTimeoutError::Timeout) => continue,
+                        Err(RecvTimeoutError::Disconnected) => return,
+                    }
+                }
+                Err(TrySendError::Disconnected(_)) => return,
+            }
+        } else if active.is_some() {
+            match cmd_rx.try_recv() {
+                Ok(c) => Some(c),
+                Err(_) => continue,
+            }
+        } else {
+            match cmd_rx.recv() {
+                Ok(c) => Some(c),
+                Err(_) => return,
+            }
+        };
+
+        let Some(cmd) = cmd else { continue };
+        match cmd {
+            DecCmd::Load { gen: g, track, path, start_secs } => {
+                gen = g;
+                pending = None;
+                active = None;
+                match Source::open(&path) {
+                    Ok(mut src) => {
+                        if start_secs > 0.0 {
+                            let f = (start_secs * src.rate as f64) as u64;
+                            let _ = src.seek(f);
+                        }
+                        last = Some((track, path.clone()));
+                        active = Some(Active { src, track, path });
+                    }
+                    Err(e) => {
+                        let _ = events.try_send(EngineEvent::Error {
+                            track: Some(track),
+                            message: e.to_string(),
+                        });
+                        // Tell the renderer this load produced nothing.
+                        pending = Some(Chunk { gen, track, rate: 48_000, data: Vec::new(), eof: true, duration: None });
+                    }
+                }
+            }
+            DecCmd::SetNext(n) => next = n,
+            DecCmd::Seek { gen: g, secs } => {
+                gen = g;
+                pending = None;
+                if active.is_none() {
+                    if let Some((t, p)) = last.clone() {
+                        if let Ok(src) = Source::open(&p) {
+                            active = Some(Active { src, track: t, path: p });
+                        }
+                    }
+                }
+                if let Some(a) = active.as_mut() {
+                    let f = (secs.max(0.0) * a.src.rate as f64) as u64;
+                    if let Err(e) = a.src.seek(f) {
+                        // Some streams can't seek: reopen and decode forward instead.
+                        log::warn!("seek failed ({e}), reopening");
+                        if let Ok(mut src) = Source::open(&a.path) {
+                            let mut skip = Vec::new();
+                            let mut done = 0u64;
+                            while done < f {
+                                skip.clear();
+                                match src.read(&mut skip) {
+                                    Ok(Read::Data) => done += (skip.len() / 2) as u64,
+                                    _ => break,
+                                }
+                            }
+                            a.src = src;
+                        }
+                    }
+                }
+            }
+            DecCmd::Stop { gen: g } => {
+                gen = g;
+                pending = None;
+                active = None;
+            }
+            DecCmd::Shutdown => return,
+        }
+    }
+}

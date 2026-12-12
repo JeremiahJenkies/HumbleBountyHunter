@@ -1,0 +1,18 @@
+[package]
+name = "sonora-engine"
+version = "0.1.0"
+edition = "2021"
+description = "SONORA audio engine: decoding, pitch-preserving time stretching, DSP, analysis and Windows audio output"
+
+[dependencies]
+symphonia = { version = "0.6.1", features = ["all-codecs", "all-formats"] }
+symphonia-opus = "0.1.3"
+signalsmith-stretch = "0.1.3"
+cpal = "0.18"
+crossbeam-channel = "0.5"
+parking_lot = "0.12"
+rustfft = "6"
+log = "0.4"
+thiserror = "2"
+
+[dev-dependencies]
