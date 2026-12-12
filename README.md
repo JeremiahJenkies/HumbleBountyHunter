@@ -10,11 +10,11 @@ A Windows desktop music player built around one feature: **changing the speed of
 
 ## Install (Windows 11)
 
-1. Open the repository's **Actions** tab and pick the latest **Build Windows installer** run.
+1. Open the repository's **Releases** section (or the **Actions** tab → latest **Build Windows installer** run).
 2. Download the **SONORA-windows** artifact.
 3. Unzip it and run `SONORA_x.y.z_x64-setup.exe` (the per-user installer, no admin rights needed). There is also an `.msi`.
 
-Pushing a tag like `v0.1.0` also attaches both installers to a GitHub Release.
+Every build of `main` also publishes both installers to the **Releases** section (tagged with the version in `tauri.conf.json`).
 
 The installer is not code-signed, so Windows SmartScreen may warn you the first time. Click **More info → Run anyway**. If WebView2 is missing, the installer downloads it.
 
