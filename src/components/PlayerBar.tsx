@@ -4,7 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import { fmtSpeed, fmtTime } from "../lib/format";
 import { livePosition, usePlayer } from "../store/player";
 import { useUi } from "../store/ui";
-import { Artwork, Badge, Slider } from "./ui";
+import { Artwork, Badge, Slider, Toggle } from "./ui";
 
 export function useLivePosition(fps = 30): number {
   const [p, setP] = useState(0);
@@ -143,22 +143,71 @@ export function PlayerBar() {
   );
 }
 
-/** Speed shown everywhere; click to open the Now Playing speed panel, wheel to adjust. */
+/** Speed pill in the player bar. Click opens a quick panel: speed slider, Preserve Pitch, 1x reset. */
 function SpeedPill() {
   const speed = usePlayer((s) => s.params.speed);
+  const preserve = usePlayer((s) => s.params.preservePitch);
   const locked = usePlayer((s) => !!s.info?.locked);
+  const lockReason = usePlayer((s) => s.info?.lockReason);
+  const setParams = usePlayer((s) => s.setParams);
   const step = usePlayer((s) => s.speedStep);
   const go = useUi((s) => s.go);
+  const [open, setOpen] = useState(false);
+  const ref = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!open) return;
+    const close = (e: MouseEvent) => { if (!ref.current?.contains(e.target as Node)) setOpen(false); };
+    const esc = (e: KeyboardEvent) => e.key === "Escape" && setOpen(false);
+    window.addEventListener("mousedown", close);
+    window.addEventListener("keydown", esc);
+    return () => { window.removeEventListener("mousedown", close); window.removeEventListener("keydown", esc); };
+  }, [open]);
+
   return (
-    <button
-      onClick={() => go({ name: "nowplaying" })}
-      onWheel={(e) => !locked && step(e.deltaY < 0)}
-      title={locked ? "Speed locked for this SoundCloud track" : "Playback speed — scroll to adjust, [ and ] keys"}
-      className={`h-8 rounded-full border px-3 font-display text-[12.5px] font-semibold tabular-nums transition ${
-        locked ? "border-white/10 text-white/35" : speed !== 1 ? "border-accent/40 bg-accent/15 text-white shadow-glow" : "border-white/10 text-white/70 hover:text-white"
-      }`}
-    >
-      {locked ? "1.00x" : fmtSpeed(speed)}
-    </button>
+    <div ref={ref} className="relative">
+      <button
+        onClick={() => setOpen((o) => !o)}
+        onWheel={(e) => !locked && step(e.deltaY < 0)}
+        aria-expanded={open}
+        title={locked ? "Speed locked for this SoundCloud track" : "Playback speed: click for options, scroll to adjust"}
+        className={`flex h-8 items-center gap-1.5 rounded-full border px-3 font-display text-[12.5px] font-semibold tabular-nums transition ${
+          locked ? "border-white/10 text-white/35" : speed !== 1 ? "border-accent/40 bg-accent/15 text-white shadow-glow" : "border-white/10 text-white/70 hover:text-white"
+        }`}
+      >
+        {locked ? "1.00x" : fmtSpeed(speed)}
+        {!locked && !preserve && <span className="h-1.5 w-1.5 rounded-full bg-amber-300" title="Pitch follows speed" />}
+      </button>
+      {open && (
+        <div className="glass-strong absolute bottom-12 right-0 z-50 w-[300px] rounded-2xl p-4 shadow-glass" role="dialog" aria-label="Playback speed">
+          <div className="mb-3 flex items-center justify-between">
+            <span className="font-display text-[14px] font-semibold">Playback Speed</span>
+            <button className="rounded-md bg-white/[0.08] px-2 py-1 text-[10.5px] font-semibold uppercase tracking-wide text-white/70 hover:text-white"
+              onClick={() => { setOpen(false); go({ name: "nowplaying" }); }}>Settings</button>
+          </div>
+          {locked ? (
+            <p className="text-[12px] leading-relaxed text-white/55">{lockReason}</p>
+          ) : (
+            <>
+              <div className="flex items-center gap-3">
+                <span className="text-[12px] tabular-nums text-white/50">0.5x</span>
+                <Slider label="Playback speed" min={0.5} max={2} step={0.05} value={speed} onChange={(v) => setParams({ speed: v })} />
+                <span className="text-[12px] tabular-nums text-white/50">2x</span>
+              </div>
+              <div className="mt-1 text-center font-display text-[20px] font-semibold tabular-nums grad-text">{fmtSpeed(speed)}</div>
+              <div className="mt-3 flex items-center justify-between border-t border-white/[0.07] pt-3">
+                <label className="flex cursor-pointer items-center gap-2.5 text-[13px] text-white/80">
+                  <Toggle label="Preserve Pitch" on={preserve} onChange={(v) => setParams({ preservePitch: v })} />
+                  Preserve Pitch
+                </label>
+                <button className="rounded-md bg-white/[0.08] px-2 py-1 text-[11px] font-semibold text-white/70 hover:text-white disabled:opacity-40"
+                  disabled={speed === 1} onClick={() => setParams({ speed: 1 })} title="Reset to 1x">1x</button>
+              </div>
+              <p className="mt-2 text-[11px] text-white/40">{preserve ? "Key stays the same at any speed." : "Off: pitch rises and falls with speed, like a record."}</p>
+            </>
+          )}
+        </div>
+      )}
+    </div>
   );
 }
