@@ -345,3 +345,31 @@ fn effects_change_the_signal_and_stay_bounded() {
     assert!(rms(steady(&b)) > rms(steady(&a)) * 1.3, "bass boost had no effect");
     assert!(b.iter().all(|v| v.abs() <= 1.0), "limiter let a sample through above 0 dBFS");
 }
+
+#[test]
+fn lowpass_muffles_and_autopan_moves_sound() {
+    let file = sine_file(6000.0, 48_000, 4.0);
+    let mut dry = OfflinePlayer::new(OUT_RATE);
+    load(&dry, &file);
+    let a = render_secs(&mut dry, 2.0);
+    let mut muffled = OfflinePlayer::new(OUT_RATE);
+    muffled.params.set_lowpass_hz(600.0);
+    load(&muffled, &file);
+    let b = render_secs(&mut muffled, 2.0);
+    assert!(rms(steady(&b)) < rms(steady(&a)) * 0.1, "low-pass did not muffle");
+
+    // 8D: left-channel level rises and falls over a 2 s cycle.
+    let file = sine_file(440.0, 48_000, 6.0);
+    let mut p = OfflinePlayer::new(OUT_RATE);
+    p.params.set_autopan_rate(0.5);
+    load(&p, &file);
+    let mut buf = vec![0f32; 4800 * 2];
+    let mut levels = vec![];
+    for _ in 0..40 {
+        p.render(&mut buf);
+        let l: Vec<f32> = buf.chunks_exact(2).map(|f| f[0]).collect();
+        levels.push(rms(&l));
+    }
+    let (lo, hi) = levels[10..].iter().fold((f32::MAX, 0f32), |(a, b), &v| (a.min(v), b.max(v)));
+    assert!(hi > lo * 3.0, "auto-pan did not move the sound ({lo}..{hi})");
+}

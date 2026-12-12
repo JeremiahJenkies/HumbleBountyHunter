@@ -71,3 +71,44 @@ export const EQ_PRESETS: Record<string, number[]> = {
   "Night": [-2, -1, 0, 0, 1, 1, 0, -1, -3, -4],
   "Electronic": [5, 4, 1, 0, -2, 1, 0, 2, 4, 5],
 };
+
+import type { AudioParams } from "./api";
+
+export interface SoundPreset { id: string; name: string; desc: string; params: Partial<AudioParams> }
+
+/** Everything a preset resets before applying its own values. */
+export const PRESET_BASE: Partial<AudioParams> = {
+  speed: 1, semitones: 0, preservePitch: true, reverbMix: 0, reverbSize: 0.5, bassDb: 0, trebleDb: 0,
+  autopanRate: 0, autopanDepth: 1, lowpassHz: 20000, highpassHz: 20,
+};
+
+/** Popular edit styles from TikTok and YouTube, set from commonly published settings. */
+export const SOUND_PRESETS: SoundPreset[] = [
+  { id: "normal", name: "Normal", desc: "Original song, no effects", params: {} },
+  { id: "tiktok-slowed", name: "Slowed + reverb", desc: "0.80x, pitch drops, hall reverb — the classic TikTok edit", params: { speed: 0.8, preservePitch: false, reverbMix: 0.4, reverbSize: 0.8 } },
+  { id: "late-night", name: "Late night", desc: "0.77x, −3 st, reverb and a little extra bass", params: { speed: 0.77, semitones: -3, reverbMix: 0.38, reverbSize: 0.75, bassDb: 3 } },
+  { id: "clean-slowed", name: "Clean slowed", desc: "0.92x, original key, light reverb — vocals stay clear", params: { speed: 0.92, reverbMix: 0.3, reverbSize: 0.6 } },
+  { id: "super-slowed", name: "Super slowed", desc: "0.65x, deep pitch drop, big reverb", params: { speed: 0.65, preservePitch: false, reverbMix: 0.6, reverbSize: 0.95 } },
+  { id: "sped-up", name: "Sped up", desc: "1.20x with the pitch rising — the viral TikTok sound", params: { speed: 1.2, preservePitch: false } },
+  { id: "nightcore", name: "Nightcore", desc: "1.30x, high pitch, high energy", params: { speed: 1.3, preservePitch: false, reverbMix: 0.05 } },
+  { id: "fast-same-key", name: "Sped up (same key)", desc: "1.25x faster, vocals keep their natural pitch", params: { speed: 1.25 } },
+  { id: "daycore", name: "Daycore", desc: "0.75x, pitch down, dark and heavy", params: { speed: 0.75, preservePitch: false, reverbMix: 0.12, reverbSize: 0.5 } },
+  { id: "vaporwave", name: "Vaporwave", desc: "0.70x, pitched down, hazy and soft", params: { speed: 0.7, preservePitch: false, reverbMix: 0.5, reverbSize: 0.85, lowpassHz: 9000 } },
+  { id: "screwed", name: "Screwed style", desc: "0.70x, pitched down with heavy low end", params: { speed: 0.7, preservePitch: false, bassDb: 5, reverbMix: 0.15 } },
+  { id: "8d", name: "8D audio", desc: "Music circles around your head — use headphones", params: { autopanRate: 0.12, autopanDepth: 1, reverbMix: 0.3, reverbSize: 0.7 } },
+  { id: "bass-boosted", name: "Bass boosted", desc: "Heavy low end, limiter keeps it clean", params: { bassDb: 9 } },
+  { id: "underwater", name: "Underwater", desc: "Muffled, like it's playing in another room", params: { lowpassHz: 600, reverbMix: 0.25, reverbSize: 0.6 } },
+  { id: "radio", name: "Old radio / phone", desc: "Thin, band-limited sound", params: { highpassHz: 450, lowpassHz: 3400 } },
+  { id: "lofi", name: "Lo-fi", desc: "Slightly slow, warm and soft", params: { speed: 0.9, preservePitch: false, lowpassHz: 5000, reverbMix: 0.18, bassDb: 2 } },
+];
+
+export function activePresetId(p: AudioParams): string | null {
+  for (const pr of SOUND_PRESETS) {
+    const want = { ...PRESET_BASE, ...pr.params } as Record<string, unknown>;
+    if (Object.entries(want).every(([k, v]) => {
+      const cur = (p as unknown as Record<string, unknown>)[k];
+      return typeof v === "number" ? Math.abs((cur as number) - v) < 0.011 : cur === v;
+    })) return pr.id;
+  }
+  return null;
+}

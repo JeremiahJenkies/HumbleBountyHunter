@@ -64,6 +64,7 @@ export interface Status {
 export interface AudioParams {
   speed: number; semitones: number; preservePitch: boolean; volume: number; muted: boolean; gainDb: number; balance: number;
   normalize: boolean; eqEnabled: boolean; eq: number[]; bassDb: number; trebleDb: number; reverbMix: number; reverbSize: number;
+  autopanRate: number; autopanDepth: number; lowpassHz: number; highpassHz: number;
 }
 export interface LoadInfo { trackId: number; locked: boolean; lockReason: string | null; preview: boolean; licence: string | null }
 export interface VizFrame { bands: number[]; wave: number[]; bass: number; mid: number; treble: number; level: number; beat: boolean }

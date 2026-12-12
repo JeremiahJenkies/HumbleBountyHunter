@@ -9,6 +9,7 @@ export type Repeat = "off" | "all" | "one";
 const DEFAULT_PARAMS: AudioParams = {
   speed: 1, semitones: 0, preservePitch: true, volume: 0.8, muted: false, gainDb: 0, balance: 0, normalize: false,
   eqEnabled: true, eq: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0], bassDb: 0, trebleDb: 0, reverbMix: 0, reverbSize: 0.5,
+  autopanRate: 0, autopanDepth: 1, lowpassHz: 20000, highpassHz: 20,
 };
 
 interface PlayerState {

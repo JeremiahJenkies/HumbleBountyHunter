@@ -48,6 +48,10 @@ pub struct Params {
     treble_db: AtomicF32,
     reverb_mix: AtomicF32,
     reverb_size: AtomicF32,
+    autopan_rate: AtomicF32,
+    autopan_depth: AtomicF32,
+    lowpass_hz: AtomicF32,
+    highpass_hz: AtomicF32,
     /// Bumped whenever a filter setting changes so the renderer recomputes coefficients only then.
     pub(crate) tone_version: AtomicU32,
 }
@@ -69,6 +73,10 @@ impl Default for Params {
             treble_db: AtomicF32::zero(),
             reverb_mix: AtomicF32::zero(),
             reverb_size: AtomicF32::new(0.5),
+            autopan_rate: AtomicF32::zero(),
+            autopan_depth: AtomicF32::new(1.0),
+            lowpass_hz: AtomicF32::new(20_000.0),
+            highpass_hz: AtomicF32::new(20.0),
             tone_version: AtomicU32::new(1),
         }
     }
@@ -101,6 +109,10 @@ impl Params {
     getter!(treble_db, f32);
     getter!(reverb_mix, f32);
     getter!(reverb_size, f32);
+    getter!(autopan_rate, f32);
+    getter!(autopan_depth, f32);
+    getter!(lowpass_hz, f32);
+    getter!(highpass_hz, f32);
 
     pub fn eq_band(&self, i: usize) -> f32 {
         self.eq[i].get()
@@ -179,6 +191,32 @@ impl Params {
     pub fn set_reverb_mix(&self, v: f32) {
         if v.is_finite() {
             self.reverb_mix.set(v.clamp(0.0, 1.0));
+        }
+    }
+    /// "8D" auto-pan speed in Hz (0 = off), up to 2 Hz.
+    pub fn set_autopan_rate(&self, v: f32) {
+        if v.is_finite() {
+            self.autopan_rate.set(v.clamp(0.0, 2.0));
+        }
+    }
+    /// Auto-pan width 0..1.
+    pub fn set_autopan_depth(&self, v: f32) {
+        if v.is_finite() {
+            self.autopan_depth.set(v.clamp(0.0, 1.0));
+        }
+    }
+    /// Low-pass ("muffled / underwater") cutoff; 20 kHz = off.
+    pub fn set_lowpass_hz(&self, v: f32) {
+        if v.is_finite() {
+            self.lowpass_hz.set(v.clamp(200.0, 20_000.0));
+            self.bump();
+        }
+    }
+    /// High-pass ("phone / radio") cutoff; 20 Hz = off.
+    pub fn set_highpass_hz(&self, v: f32) {
+        if v.is_finite() {
+            self.highpass_hz.set(v.clamp(20.0, 2_000.0));
+            self.bump();
         }
     }
     /// Reverb room size 0..1.

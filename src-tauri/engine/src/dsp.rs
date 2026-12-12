@@ -27,6 +27,8 @@ pub struct Biquad {
 
 pub enum Shape {
     Peak { q: f32 },
+    LowPass,
+    HighPass,
     LowShelf,
     HighShelf,
 }
@@ -49,6 +51,21 @@ impl Biquad {
                     a1: (-2.0 * cs) / a0,
                     a2: (1.0 - alpha / a) / a0,
                 }
+            }
+            Shape::LowPass | Shape::HighPass => {
+                // Butterworth (Q = 0.707). "Active" means the filter is audibly in range.
+                self.active = match shape {
+                    Shape::LowPass => freq < rate * 0.45 && gain_db > 0.5,
+                    _ => gain_db > 0.5,
+                };
+                let alpha = sn / (2.0 * std::f32::consts::FRAC_1_SQRT_2);
+                let a0 = 1.0 + alpha;
+                let (b0, b1, b2) = if matches!(shape, Shape::LowPass) {
+                    ((1.0 - cs) / 2.0, 1.0 - cs, (1.0 - cs) / 2.0)
+                } else {
+                    ((1.0 + cs) / 2.0, -(1.0 + cs), (1.0 + cs) / 2.0)
+                };
+                Coeffs { b0: b0 / a0, b1: b1 / a0, b2: b2 / a0, a1: -2.0 * cs / a0, a2: (1.0 - alpha) / a0 }
             }
             Shape::LowShelf | Shape::HighShelf => {
                 let s = 1.0f32; // shelf slope

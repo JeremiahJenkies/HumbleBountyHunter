@@ -5,6 +5,7 @@ import { fmtSpeed, fmtTime } from "../lib/format";
 import { livePosition, usePlayer } from "../store/player";
 import { useUi } from "../store/ui";
 import { Artwork, Badge, Slider, Toggle } from "./ui";
+import { SoundPresets } from "../pages/NowPlaying";
 
 export function useLivePosition(fps = 30): number {
   const [p, setP] = useState(0);
@@ -179,7 +180,7 @@ function SpeedPill() {
         {!locked && !preserve && <span className="h-1.5 w-1.5 rounded-full bg-amber-300" title="Pitch follows speed" />}
       </button>
       {open && (
-        <div className="glass-strong absolute bottom-12 right-0 z-50 w-[300px] rounded-2xl p-4 shadow-glass" role="dialog" aria-label="Playback speed">
+        <div className="glass-strong absolute bottom-12 right-0 z-50 w-[340px] rounded-2xl p-4 shadow-glass" role="dialog" aria-label="Playback speed">
           <div className="mb-3 flex items-center justify-between">
             <span className="font-display text-[14px] font-semibold">Playback Speed</span>
             <button className="rounded-md bg-white/[0.08] px-2 py-1 text-[10.5px] font-semibold uppercase tracking-wide text-white/70 hover:text-white"
@@ -204,6 +205,10 @@ function SpeedPill() {
                   disabled={speed === 1} onClick={() => setParams({ speed: 1 })} title="Reset to 1x">1x</button>
               </div>
               <p className="mt-2 text-[11px] text-white/40">{preserve ? "Key stays the same at any speed." : "Off: pitch rises and falls with speed, like a record."}</p>
+              <div className="mt-3 border-t border-white/[0.07] pt-3">
+                <div className="label mb-2">Presets</div>
+                <SoundPresets compact />
+              </div>
             </>
           )}
         </div>

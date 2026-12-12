@@ -460,6 +460,10 @@ pub fn apply_param(s: &AppState, key: &str, v: &Value) {
         "trebleDb" => p.set_treble_db(f()),
         "reverbMix" => p.set_reverb_mix(f()),
         "reverbSize" => p.set_reverb_size(f()),
+        "autopanRate" => p.set_autopan_rate(f()),
+        "autopanDepth" => p.set_autopan_depth(f()),
+        "lowpassHz" => p.set_lowpass_hz(f()),
+        "highpassHz" => p.set_highpass_hz(f()),
         "eq" => {
             if let Some(a) = v.as_array() {
                 for (i, x) in a.iter().take(10).enumerate() {
@@ -478,6 +482,7 @@ pub fn params_json(s: &AppState) -> Value {
         "volume": p.volume(), "muted": p.muted(), "gainDb": p.gain_db(), "balance": p.balance(),
         "normalize": p.normalize(), "eqEnabled": p.eq_enabled(), "eq": p.eq_bands(),
         "bassDb": p.bass_db(), "trebleDb": p.treble_db(), "reverbMix": p.reverb_mix(), "reverbSize": p.reverb_size(),
+        "autopanRate": p.autopan_rate(), "autopanDepth": p.autopan_depth(), "lowpassHz": p.lowpass_hz(), "highpassHz": p.highpass_hz(),
     })
 }
 

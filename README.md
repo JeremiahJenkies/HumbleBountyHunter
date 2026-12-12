@@ -24,7 +24,8 @@ The installer is not code-signed, so Windows SmartScreen may warn you the first 
 |---|---|
 | Speed | 0.50x – 2.00x. Presets for every value in the spec, plus a slider, a number box, a reset button, keyboard and mouse-wheel control, and global shortcuts. Changes apply live, with no restart and no jump in position. |
 | Pitch | Pitch is preserved by default (phase-vocoder time-stretching, not a `playbackRate` change). There is a separate ±12 semitone pitch control and a "vinyl" mode where pitch follows speed. |
-| Effects | 10-band EQ with presets, bass and treble shelves, reverb, pre-amp, loudness normalisation, stereo balance, soft limiter and output-device selection. |
+| Presets | 16 one-click edit styles based on settings commonly used on TikTok and YouTube: slowed + reverb, late night, clean slowed, super slowed, sped up, nightcore, sped up (same key), daycore, vaporwave, screwed style, 8D audio, bass boosted, underwater, old radio/phone and lo-fi. Several of them are also in the quick speed panel. |
+| Effects | 8D auto-panning, low-pass and high-pass filters, 10-band EQ with presets, bass and treble shelves, reverb, pre-amp, loudness normalisation, stereo balance, soft limiter and output-device selection. |
 | Smoothness | Rendering happens in 256-sample blocks. Speed and pitch changes glide over about 30 ms, play, pause and seek fade over 12 ms, the next track hands over gaplessly, and a decoder thread keeps about 4 s buffered so the audio thread never touches the disk. |
 | Library | Import files or whole folders (recursive, in the background, in batches). Reads tags and embedded or folder artwork, detects duplicates by content fingerprint, lets you edit tags (optionally written back to the file), and cleans up missing files. Search is instant (SQLite FTS5 prefix matching). Lists are virtualised and pages load on demand, so 5,000+ tracks stay fast. |
 | Formats | MP3, WAV, FLAC, AAC/M4A, OGG Vorbis, Opus, ALAC and AIFF. |

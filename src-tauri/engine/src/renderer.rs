@@ -91,6 +91,10 @@ pub struct Renderer {
     treble: Biquad,
     eq: [Biquad; 10],
     eq_on: bool,
+    lowpass: Biquad,
+    highpass: Biquad,
+    pan_phase: f32,
+    pan_depth: Smooth,
     reverb: Reverb,
     viz_scratch: Vec<f32>,
     /// Offline mode: wait for the decoder rather than output underrun silence.
@@ -153,6 +157,10 @@ impl Renderer {
             treble: Biquad::default(),
             eq: [Biquad::default(); 10],
             eq_on: true,
+            lowpass: Biquad::default(),
+            highpass: Biquad::default(),
+            pan_phase: 0.0,
+            pan_depth: Smooth::new(0.0, 300.0, out_rate),
             reverb: Reverb::new(out_rate),
             viz_scratch: Vec::with_capacity(BLOCK),
             blocking: false,
@@ -379,6 +387,11 @@ impl Renderer {
             b.design(Shape::Peak { q: 1.41 }, EQ_FREQS[i], self.params.eq_band(i), r);
         }
         self.eq_on = self.params.eq_enabled();
+        // gain_db doubles as an on/off flag for the cut filters.
+        let lp = self.params.lowpass_hz();
+        self.lowpass.design(Shape::LowPass, lp, if lp < 19_000.0 { 1.0 } else { 0.0 }, r);
+        let hp = self.params.highpass_hz();
+        self.highpass.design(Shape::HighPass, hp, if hp > 25.0 { 1.0 } else { 0.0 }, r);
         self.reverb.set_size(self.params.reverb_size());
     }
 
@@ -488,6 +501,11 @@ impl Renderer {
         let bass_on = tone && self.bass.active;
         let treble_on = tone && self.treble.active;
         let reverb_on = wet_t > 0.0 || self.wet.value > 1e-4;
+        let lp_on = tone && self.lowpass.active;
+        let hp_on = tone && self.highpass.active;
+        let pan_rate = if tone { p.autopan_rate() } else { 0.0 };
+        let pan_t = if pan_rate > 0.0 { p.autopan_depth() } else { 0.0 };
+        let pan_step = 2.0 * std::f32::consts::PI * pan_rate / self.out_rate as f32;
         let ms_coef = (-1.0 / (3.0 * self.out_rate as f32)).exp();
         self.viz_scratch.clear();
 
@@ -524,6 +542,26 @@ impl Renderer {
                         r = b.tick(1, r);
                     }
                 }
+            }
+            if hp_on {
+                l = self.highpass.tick(0, l);
+                r = self.highpass.tick(1, r);
+            }
+            if lp_on {
+                l = self.lowpass.tick(0, l);
+                r = self.lowpass.tick(1, r);
+            }
+            // "8D" auto-pan: equal-power sweep left <-> right, eased in and out.
+            let depth = self.pan_depth.next(pan_t);
+            if depth > 1e-4 {
+                self.pan_phase = (self.pan_phase + pan_step) % (2.0 * std::f32::consts::PI);
+                let pan = depth * self.pan_phase.sin();
+                let a = (pan + 1.0) * std::f32::consts::FRAC_PI_4;
+                let (gr, gl) = a.sin_cos();
+                let m = (l + r) * 0.5;
+                let side = (l - r) * 0.5 * (1.0 - depth);
+                l = (m * gl + side) * std::f32::consts::SQRT_2;
+                r = (m * gr - side) * std::f32::consts::SQRT_2;
             }
             if reverb_on {
                 let w = self.wet.next(wet_t);
