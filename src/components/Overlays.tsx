@@ -1,7 +1,7 @@
 // Queue drawer, dialogs (add to playlist, new playlist, edit track) and the mini player window.
 import { AnimatePresence, motion } from "framer-motion";
 import { getCurrentWindow } from "@tauri-apps/api/window";
-import { GripVertical, Maximize2, Pause, Pin, PinOff, Play, Plus, SkipBack, SkipForward, Volume2, X } from "lucide-react";
+import { Check, GripVertical, Heart, Maximize2, Minus, Search, Pause, Pin, PinOff, Play, Plus, SkipBack, SkipForward, Volume2, X } from "lucide-react";
 import { useEffect, useState } from "react";
 import { api, emit, on, type AudioParams, type Playlist, type Status, type Track } from "../lib/api";
 import { fmtSpeed, fmtTime } from "../lib/format";
@@ -89,37 +89,124 @@ export function Dialogs() {
   );
 }
 
+/** "Add to playlist": search, new playlist, Saved in (with checks) and Recently updated, staged
+ *  until Done — like the reference design. Works for one track or a whole selection. */
 function AddToPlaylist({ open, ids, onClose }: { open: boolean; ids: number[]; onClose: () => void }) {
   const [lists, setLists] = useState<Playlist[]>([]);
-  useEffect(() => { if (open) api.playlists().then(setLists); }, [open]);
+  const [initial, setInitial] = useState<Record<string, "all" | "some" | "none">>({});
+  const [want, setWant] = useState<Record<string, boolean>>({});
+  const [q, setQ] = useState("");
+  const [creating, setCreating] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+
+  const load = async () => {
+    const [pls, mem, tracks] = await Promise.all([api.playlists(), api.playlistMembership(ids), api.tracksByIds(ids)]);
+    const init: Record<string, "all" | "some" | "none"> = {};
+    const favCount = tracks.filter((t) => t.favourite).length;
+    init.fav = favCount === 0 ? "none" : favCount === ids.length ? "all" : "some";
+    for (const p of pls) {
+      const c = mem.find((m) => m.playlistId === p.id)?.count ?? 0;
+      init[String(p.id)] = c === 0 ? "none" : c >= ids.length ? "all" : "some";
+    }
+    setLists(pls);
+    setInitial(init);
+    setWant({});
+  };
+  useEffect(() => { if (open && ids.length) { setQ(""); setCreating(null); load(); } }, [open, ids.join(",")]);
+
+  const state = (k: string): "all" | "some" | "none" => (k in want ? (want[k] ? "all" : "none") : initial[k] ?? "none");
+  const toggle = (k: string) => setWant((w) => ({ ...w, [k]: state(k) !== "all" }));
+  const changed = Object.entries(want).filter(([k, v]) => (v ? "all" : "none") !== initial[k]);
+
+  const done = async () => {
+    if (!changed.length) return onClose();
+    setBusy(true);
+    try {
+      let added = 0, removed = 0;
+      for (const [k, on] of changed) {
+        if (k === "fav") for (const id of ids) await api.setFavourite(id, on);
+        else await api.playlistSetMembership(Number(k), ids, on);
+        on ? added++ : removed++;
+      }
+      for (const id of ids) await usePlayer.getState().refreshTrack(id);
+      useUi.getState().bumpLibrary();
+      toast(added && removed ? "Playlists updated" : added ? `Added to ${added} playlist${added > 1 ? "s" : ""}` : `Removed from ${removed} playlist${removed > 1 ? "s" : ""}`, "success");
+      onClose();
+    } catch (e) {
+      toast(String(e), "error");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const create = async () => {
+    const name = (creating ?? "").trim() || "New playlist";
+    const id = await api.createPlaylist(name);
+    await load();
+    setWant((w) => ({ ...w, [String(id)]: true }));
+    setCreating(null);
+  };
+
+  const match = (name: string) => name.toLowerCase().includes(q.trim().toLowerCase());
+  const saved = lists.filter((p) => initial[String(p.id)] !== "none" && match(p.name));
+  const others = lists.filter((p) => initial[String(p.id)] === "none" && match(p.name)).sort((a, b) => b.updatedAt - a.updatedAt);
+  const favRow = match("Favourites") || match("Liked");
+
+  const Row = ({ k, title, sub, art }: { k: string; title: string; sub: string; art: React.ReactNode }) => {
+    const st = state(k);
+    return (
+      <button className="flex w-full items-center gap-3 rounded-xl px-2 py-1.5 text-left transition hover:bg-white/[0.06]" onClick={() => toggle(k)} role="checkbox" aria-checked={st === "all" ? true : st === "some" ? "mixed" : false}>
+        {art}
+        <span className="min-w-0 flex-1">
+          <span className="block truncate text-[13.5px] font-medium">{title}</span>
+          <span className="block truncate text-[11.5px] text-white/40">{sub}</span>
+        </span>
+        <span className={`grid h-5 w-5 shrink-0 place-items-center rounded-full border transition ${st === "none" ? "border-white/30" : "border-transparent bg-gradient-to-br from-accent to-accent2 shadow-glow"}`}>
+          {st === "all" && <Check className="h-3 w-3 text-white" strokeWidth={3} />}
+          {st === "some" && <Minus className="h-3 w-3 text-white" strokeWidth={3} />}
+        </span>
+      </button>
+    );
+  };
+
   return (
-    <Modal open={open} onClose={onClose} title={`Add ${ids.length} track${ids.length > 1 ? "s" : ""} to playlist`}>
-      <div className="max-h-[340px] space-y-1 overflow-y-auto">
-        <button className="flex w-full items-center gap-3 rounded-xl p-2 text-left hover:bg-white/[0.06]" onClick={() => useUi.setState({ dialog: { kind: "newPlaylist", trackIds: ids } })}>
-          <span className="grid h-10 w-10 place-items-center rounded-lg bg-gradient-to-br from-accent to-accent2"><Plus className="h-5 w-5" /></span>
-          <span className="font-medium">New playlist</span>
-        </button>
-        {lists.map((p) => (
-          <button
-            key={p.id}
-            className="flex w-full items-center gap-3 rounded-xl p-2 text-left hover:bg-white/[0.06]"
-            onClick={async () => {
-              await api.addToPlaylist(p.id, ids);
-              toast(`Added to ${p.name}`, "success");
-              useUi.getState().bumpLibrary();
-              onClose();
-            }}
-          >
-            <Artwork src={p.artworks[0]} title={p.name} size={40} />
-            <span className="min-w-0">
-              <span className="block truncate font-medium">{p.name}</span>
-              <span className="block text-[12px] text-white/40">{p.trackCount} tracks</span>
-            </span>
+    <Modal open={open} onClose={onClose} title="Add to playlist" width={340}>
+      <div className="-mt-1">
+        <div className="relative mb-2">
+          <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-white/35" />
+          <input autoFocus className="input h-9 pl-9 text-[13px]" placeholder="Find a playlist" value={q} onChange={(e) => setQ(e.target.value)} aria-label="Find a playlist" />
+        </div>
+        {creating == null ? (
+          <button className="flex w-full items-center gap-3 rounded-xl px-2 py-2 text-left text-[13.5px] font-medium hover:bg-white/[0.06]" onClick={() => setCreating(q.trim())}>
+            <Plus className="h-5 w-5" /> New playlist
           </button>
-        ))}
+        ) : (
+          <form className="flex gap-2 py-1" onSubmit={(e) => { e.preventDefault(); create(); }}>
+            <input autoFocus className="input h-9 text-[13px]" placeholder="Playlist name" value={creating} onChange={(e) => setCreating(e.target.value)} aria-label="New playlist name" />
+            <button className="btn-primary h-9" type="submit">Create</button>
+          </form>
+        )}
+        <div className="my-2 h-px bg-white/[0.07]" />
+        <div className="max-h-[340px] overflow-y-auto pr-1">
+          {(favRow && initial.fav !== "none") || saved.length ? <div className="px-2 pb-1 pt-1 text-[12px] font-semibold text-white/55">Saved in</div> : null}
+          {favRow && initial.fav !== "none" && <Row k="fav" title="Favourites" sub={`${ids.length > 1 ? `${ids.length} selected` : "Liked"}`} art={<FavArt />} />}
+          {saved.map((p) => <Row key={p.id} k={String(p.id)} title={p.name} sub={`${p.trackCount} song${p.trackCount === 1 ? "" : "s"}`} art={<Artwork src={p.artworks[0]} title={p.name} size={40} rounded="rounded-lg" />} />)}
+          {(favRow && initial.fav === "none") || others.length ? <div className="px-2 pb-1 pt-3 text-[12px] font-semibold text-white/55">Recently updated</div> : null}
+          {favRow && initial.fav === "none" && <Row k="fav" title="Favourites" sub="Liked" art={<FavArt />} />}
+          {others.map((p) => <Row key={p.id} k={String(p.id)} title={p.name} sub={`${p.trackCount} song${p.trackCount === 1 ? "" : "s"}`} art={<Artwork src={p.artworks[0]} title={p.name} size={40} rounded="rounded-lg" />} />)}
+          {!saved.length && !others.length && q && <div className="px-2 py-4 text-center text-[12.5px] text-white/40">No playlist called “{q}”</div>}
+        </div>
+        <div className="mt-3 flex justify-end gap-2">
+          <button className="btn" onClick={onClose}>Cancel</button>
+          {changed.length > 0 && <button className="btn-primary" disabled={busy} onClick={done}>Done</button>}
+        </div>
       </div>
     </Modal>
   );
+}
+
+function FavArt() {
+  return <span className="grid h-10 w-10 shrink-0 place-items-center rounded-lg bg-gradient-to-br from-accent to-accent2"><Heart className="h-4 w-4" fill="currentColor" /></span>;
 }
 
 function NewPlaylist({ open, ids, onClose }: { open: boolean; ids?: number[]; onClose: () => void }) {

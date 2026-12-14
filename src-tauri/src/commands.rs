@@ -175,12 +175,15 @@ pub fn library_add_folders(app: AppHandle, s: S, paths: Vec<String>) -> AppResul
         }
     }
     start_scan(&app, folders, vec![], false);
+    refresh_watch(&s);
     Ok(())
 }
 
 #[tauri::command]
 pub fn library_remove_folder(s: S, id: i64, remove_tracks: bool) -> AppResult<()> {
-    db::remove_folder(&s.db.lock(), id, remove_tracks)
+    db::remove_folder(&s.db.lock(), id, remove_tracks)?;
+    refresh_watch(&s);
+    Ok(())
 }
 
 #[tauri::command]
@@ -275,6 +278,24 @@ pub fn playlist_add(s: S, id: i64, track_ids: Vec<i64>) -> AppResult<usize> {
     db::add_to_playlist(&s.db.lock(), id, &track_ids)
 }
 
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Membership {
+    playlist_id: i64,
+    count: i64,
+}
+
+/// Which playlists already hold the given tracks (for the Add to playlist picker).
+#[tauri::command]
+pub fn playlist_membership(s: S, track_ids: Vec<i64>) -> AppResult<Vec<Membership>> {
+    Ok(db::playlist_membership(&s.db.lock(), &track_ids)?.into_iter().map(|(playlist_id, count)| Membership { playlist_id, count }).collect())
+}
+
+#[tauri::command]
+pub fn playlist_set_membership(s: S, id: i64, track_ids: Vec<i64>, on: bool) -> AppResult<()> {
+    db::set_playlist_membership(&s.db.lock(), id, &track_ids, on)
+}
+
 #[tauri::command]
 pub fn playlist_remove(s: S, id: i64, entry_ids: Vec<i64>) -> AppResult<()> {
     db::remove_from_playlist(&s.db.lock(), id, &entry_ids)
@@ -298,8 +319,33 @@ pub fn settings_get_all(s: S) -> AppResult<serde_json::Map<String, Value>> {
 }
 
 #[tauri::command]
-pub fn settings_set(s: S, key: String, value: Value) -> AppResult<()> {
-    db::setting_set(&s.db.lock(), &key, &value)
+pub fn settings_set(app: AppHandle, s: S, key: String, value: Value) -> AppResult<()> {
+    db::setting_set(&s.db.lock(), &key, &value)?;
+    if key == "watchFolders" {
+        set_watching(&app, value.as_bool().unwrap_or(true));
+    }
+    Ok(())
+}
+
+/// Start or stop watching library folders for new, changed, renamed and removed music.
+pub fn set_watching(app: &AppHandle, on: bool) {
+    let s = app.state::<AppState>();
+    let mut tx = s.watch_tx.lock();
+    if let Some(old) = tx.take() {
+        let _ = old.send(crate::watcher::WatchCmd::Stop);
+    }
+    if on {
+        let app2 = app.clone();
+        *tx = Some(crate::watcher::spawn(s.db_path.clone(), s.art_dir.clone(), move |ch| {
+            let _ = app2.emit("library-changed", ch);
+        }));
+    }
+}
+
+fn refresh_watch(s: &AppState) {
+    if let Some(tx) = s.watch_tx.lock().as_ref() {
+        let _ = tx.send(crate::watcher::WatchCmd::Refresh);
+    }
 }
 
 // ================================================================= player

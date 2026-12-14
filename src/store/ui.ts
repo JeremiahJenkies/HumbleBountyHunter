@@ -14,6 +14,7 @@ export type Route =
   | { name: "equalizer" }
   | { name: "viral" }
   | { name: "search"; q?: string }
+  | { name: "tiktok" }
   | { name: "settings"; section?: string }
   | { name: "nowplaying" };
 
@@ -45,6 +46,10 @@ export interface Settings {
   playlistPacks: Record<string, string>;
   /** Recent universal searches, newest first. */
   searchHistory: string[];
+  /** Watch library folders and add/remove music automatically. */
+  watchFolders: boolean;
+  /** Last TikTok data import and its matches. */
+  tiktokImport: import("../pages/TikTok").TikTokSaved | null;
 }
 
 const DEFAULTS: Settings = {
@@ -68,6 +73,8 @@ const DEFAULTS: Settings = {
   favouritePacks: [],
   playlistPacks: {},
   searchHistory: [],
+  watchFolders: true,
+  tiktokImport: null,
 };
 
 interface UiState {

@@ -1,7 +1,7 @@
 // Window title bar and navigation sidebar.
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import {
-  Clock, Cloud, Compass, Gamepad2, Heart, Home, Library, ListMusic, Minus, PictureInPicture2, Search, Settings, SlidersHorizontal, Sparkles, Square, X,
+  Clock, Cloud, Compass, Gamepad2, Heart, Home, Library, ListMusic, Minus, PictureInPicture2, Search, Settings, SlidersHorizontal, Sparkles, Music2, Square, X,
 } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { api, isTauri, type Playlist } from "../lib/api";
@@ -134,6 +134,7 @@ const NAV: { route: Route; label: string; icon: typeof Home }[] = [
   { route: { name: "favourites" }, label: "Favourites", icon: Heart },
   { route: { name: "recent" }, label: "Recently Played", icon: Clock },
   { route: { name: "viral" }, label: "Viral Audio", icon: Sparkles },
+  { route: { name: "tiktok" }, label: "TikTok Favourites", icon: Music2 },
   { route: { name: "equalizer" }, label: "Equalizer", icon: SlidersHorizontal },
   { route: { name: "settings" }, label: "Settings", icon: Settings },
 ];

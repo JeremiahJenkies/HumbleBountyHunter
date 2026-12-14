@@ -7,6 +7,7 @@ mod library;
 mod shortcuts;
 mod soundcloud;
 pub mod providers;
+mod watcher;
 mod tray;
 
 use std::path::PathBuf;
@@ -28,6 +29,8 @@ pub struct AppState {
     pub engine: Engine,
     pub sc: soundcloud::SoundCloud,
     pub jamendo: providers::jamendo::Jamendo,
+    /// Folder watcher control (None when watching is off).
+    pub watch_tx: Mutex<Option<std::sync::mpsc::Sender<watcher::WatchCmd>>>,
     pub scan_cancel: Mutex<Option<Arc<AtomicBool>>>,
     pub current_track: AtomicI64,
     pub gaming: AtomicBool,
@@ -167,6 +170,7 @@ pub fn run() {
                 art_dir: cache_dir.join("artwork"),
                 sc: soundcloud::SoundCloud::new(cache_dir.clone()),
                 jamendo: providers::jamendo::Jamendo::new(jamendo_id),
+                watch_tx: Mutex::new(None),
                 cache_dir,
                 data_dir,
                 engine,
@@ -180,6 +184,7 @@ pub fn run() {
             };
             commands::restore_audio_settings(&state);
             app.manage(state);
+            commands::set_watching(&handle, app.state::<AppState>().setting_bool("watchFolders", true));
 
             tray::build(&handle)?;
             shortcuts::apply_saved(&handle);
@@ -273,6 +278,8 @@ pub fn run() {
             commands::playlist_delete,
             commands::playlist_tracks,
             commands::playlist_add,
+            commands::playlist_membership,
+            commands::playlist_set_membership,
             commands::playlist_remove,
             commands::playlist_move,
             commands::playlist_sort,

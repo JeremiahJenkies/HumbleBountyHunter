@@ -753,6 +753,43 @@ pub fn remove_from_playlist(c: &Connection, id: i64, entry_ids_to_remove: &[i64]
     Ok(())
 }
 
+/// For each playlist holding any of `track_ids`: how many of those tracks it holds.
+pub fn playlist_membership(c: &Connection, track_ids: &[i64]) -> AppResult<Vec<(i64, i64)>> {
+    if track_ids.is_empty() {
+        return Ok(vec![]);
+    }
+    let marks = vec!["?"; track_ids.len()].join(",");
+    let mut st = c.prepare(&format!(
+        "SELECT playlist_id, COUNT(DISTINCT track_id) FROM playlist_tracks WHERE track_id IN ({marks}) GROUP BY playlist_id"
+    ))?;
+    let rows = st
+        .query_map(rusqlite::params_from_iter(track_ids.iter()), |r| Ok((r.get(0)?, r.get(1)?)))?
+        .collect::<Result<Vec<_>, _>>()?;
+    Ok(rows)
+}
+
+/// Make every track in `track_ids` be in (or out of) playlist `id`. Adding skips tracks already
+/// there, so toggling a playlist on never creates duplicates.
+pub fn set_playlist_membership(c: &Connection, id: i64, track_ids: &[i64], on: bool) -> AppResult<()> {
+    if on {
+        let mut have = c.prepare_cached("SELECT 1 FROM playlist_tracks WHERE playlist_id = ? AND track_id = ? LIMIT 1")?;
+        let missing: Vec<i64> = track_ids.iter().copied().filter(|t| !have.exists(params![id, t]).unwrap_or(false)).collect();
+        drop(have);
+        if !missing.is_empty() {
+            add_to_playlist(c, id, &missing)?;
+        }
+        return Ok(());
+    }
+    let tx = c.unchecked_transaction()?;
+    for t in track_ids {
+        tx.execute("DELETE FROM playlist_tracks WHERE playlist_id = ? AND track_id = ?", params![id, t])?;
+    }
+    let order = entry_ids(&tx, id)?;
+    renumber(&tx, id, &order)?;
+    tx.commit()?;
+    Ok(())
+}
+
 pub fn move_in_playlist(c: &Connection, id: i64, from: usize, to: usize) -> AppResult<()> {
     let tx = c.unchecked_transaction()?;
     let mut order = entry_ids(&tx, id)?;
@@ -1412,5 +1449,26 @@ mod external_tests {
         assert!(artists(&c).unwrap().is_empty());
         let ids = external_ids(&c, &[("jamendo".into(), "42".into())]).unwrap();
         assert_eq!(ids.get("jamendo:42"), Some(&a));
+    }
+}
+
+#[cfg(test)]
+mod membership_tests {
+    use super::*;
+
+    #[test]
+    fn toggling_membership_never_duplicates() {
+        let c = open_memory().unwrap();
+        for i in 1..=3 {
+            c.execute("INSERT INTO tracks(id, source, title, added_at) VALUES (?, 'local', ?, 0)", params![i, format!("t{i}")]).unwrap();
+        }
+        let p = create_playlist(&c, "Mix", None).unwrap();
+        set_playlist_membership(&c, p, &[1, 2], true).unwrap();
+        set_playlist_membership(&c, p, &[1, 2, 3], true).unwrap();
+        assert_eq!(entry_ids(&c, p).unwrap().len(), 3);
+        assert_eq!(playlist_membership(&c, &[1, 3]).unwrap(), vec![(p, 2)]);
+        set_playlist_membership(&c, p, &[1], false).unwrap();
+        assert_eq!(playlist_membership(&c, &[1]).unwrap(), vec![]);
+        assert_eq!(entry_ids(&c, p).unwrap().len(), 2);
     }
 }

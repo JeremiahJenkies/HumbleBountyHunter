@@ -156,6 +156,8 @@ export const api = {
   cancelScan: () => invoke<void>("library_cancel_scan"),
 
   playlists: () => invoke<Playlist[]>("playlists_list"),
+  playlistMembership: (trackIds: number[]) => invoke<{ playlistId: number; count: number }[]>("playlist_membership", { trackIds }),
+  playlistSetMembership: (id: number, trackIds: number[], on: boolean) => invoke<void>("playlist_set_membership", { id, trackIds, on }),
   createPlaylist: (name: string, trackIds?: number[], description?: string) => invoke<number>("playlist_create", { name, description, trackIds }),
   updatePlaylist: (id: number, p: { name?: string; description?: string; pinned?: boolean }) => invoke<void>("playlist_update", { id, ...p }),
   deletePlaylist: (id: number) => invoke<void>("playlist_delete", { id }),

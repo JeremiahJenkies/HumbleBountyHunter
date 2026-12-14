@@ -334,6 +334,9 @@ function LibrarySettings() {
   return (
     <>
       <Card title="Music folders" desc="Scanned recursively. Only changed files are re-read on rescans.">
+        <Line label="Watch folders for changes" desc="Songs you add to, rename in or delete from these folders appear or disappear in SONORA automatically — no rescan needed. Renamed files keep their playlists and history.">
+          <Toggle label="Watch folders" on={s.watchFolders} onChange={(v) => setSetting("watchFolders", v)} />
+        </Line>
         {folders.map((f) => (
           <Line key={f.id} label={f.path} desc={`${f.trackCount} tracks · scanned ${fmtAgo(f.lastScan)}`}>
             <button className="btn hover:!bg-rose-500/20" onClick={async () => { await api.removeFolder(f.id, true); useUi.getState().bumpLibrary(); toast("Folder removed from library (files untouched)"); }}><Trash2 className="h-4 w-4" /> Remove</button>

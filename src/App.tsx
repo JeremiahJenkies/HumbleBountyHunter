@@ -10,6 +10,7 @@ import { Toasts } from "./components/ui";
 import { HomePage } from "./pages/Home";
 import { DiscoverPage } from "./pages/Discover";
 import { SearchPage } from "./pages/Search";
+import { TikTokPage } from "./pages/TikTok";
 import { FavouritesPage, LibraryPage, PlaylistPage, PlaylistsPage, RecentPage } from "./pages/Library";
 import { EqualizerPage, NowPlayingPage } from "./pages/NowPlaying";
 import { SettingsPage } from "./pages/Settings";
@@ -21,6 +22,15 @@ import { toast } from "./store/ui";
 function useKeyboard() {
   useEffect(() => {
     // Playlist-linked Audio Packs (applied when that playlist plays, undone when you leave it).
+    // Watched folders: new/removed music appears without a rescan.
+    const un = on<{ added: string[]; updated: number; moved: number; removed: number }>("library-changed", (c) => {
+      useUi.getState().bumpLibrary();
+      const parts = [
+        c.added.length ? (c.added.length === 1 ? `Added “${c.added[0]}”` : `Added ${c.added.length} songs`) : null,
+        c.removed ? `removed ${c.removed}` : null,
+      ].filter(Boolean);
+      if (parts.length) toast(parts.join(", "), "success", 3500);
+    });
     registerPackHooks({
       getParams: () => usePlayer.getState().params,
       setParams: (p) => usePlayer.getState().setParams(p),
@@ -30,6 +40,7 @@ function useKeyboard() {
       },
       notify: (m) => toast(m, "info", 2500),
     });
+    return () => { un.then((f) => f()); };
   }, []);
   useEffect(() => {
     const k = (e: KeyboardEvent) => {
@@ -73,6 +84,7 @@ function Page() {
     case "equalizer": return <EqualizerPage />;
     case "viral": return <ViralAudioPage />;
     case "search": return <SearchPage initial={route.q} />;
+    case "tiktok": return <TikTokPage />;
     case "settings": return <SettingsPage />;
     case "nowplaying": return <NowPlayingPage />;
   }
@@ -80,7 +92,7 @@ function Page() {
 
 function MainApp() {
   const route = useUi((s) => s.route);
-  const fullHeight = ["library", "playlist", "favourites", "settings", "recent", "equalizer", "soundcloud", "viral", "search", "discover"].includes(route.name);
+  const fullHeight = ["library", "playlist", "favourites", "settings", "recent", "equalizer", "soundcloud", "viral", "search", "discover", "tiktok"].includes(route.name);
   useKeyboard();
   useEffect(() => {
     (async () => {
