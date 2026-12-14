@@ -285,6 +285,7 @@ pub fn run() {
             commands::player_waveform,
             commands::audio_devices,
             commands::audio_set_device,
+            commands::audio_diagnostics,
             commands::visualiser_set,
             commands::sc_status,
             commands::sc_set_credentials,

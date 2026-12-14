@@ -2,7 +2,7 @@
 
 use std::f32::consts::PI;
 
-#[derive(Clone, Copy, Default)]
+#[derive(Clone, Copy, Default, PartialEq)]
 struct Coeffs {
     b0: f32,
     b1: f32,
@@ -17,12 +17,23 @@ struct State {
     z2: f32,
 }
 
+const IDENTITY: Coeffs = Coeffs { b0: 1.0, b1: 0.0, b2: 0.0, a1: 0.0, a2: 0.0 };
+
 /// RBJ cookbook biquad, transposed direct form II, one state per channel.
+///
+/// Coefficient changes glide: [`Biquad::design`] sets a *target* and [`Biquad::glide`] moves the
+/// live coefficients towards it a step per block. Interpolating between two stable designs stays
+/// stable (the biquad stability triangle is convex), and gliding removes the clicks and zipper
+/// noise of swapping filters mid-stream. A filter switched "off" glides to identity first.
 #[derive(Clone, Copy, Default)]
 pub struct Biquad {
     c: Coeffs,
+    t: Coeffs,
     s: [State; 2],
+    /// Processing is needed (target is a real filter, or the glide to identity is unfinished).
     pub active: bool,
+    want: bool,
+    primed: bool,
 }
 
 pub enum Shape {
@@ -35,7 +46,7 @@ pub enum Shape {
 
 impl Biquad {
     pub fn design(&mut self, shape: Shape, freq: f32, gain_db: f32, rate: f32) {
-        self.active = gain_db.abs() > 0.01;
+        let mut want = gain_db.abs() > 0.01;
         let freq = freq.min(rate * 0.45);
         let a = 10f32.powf(gain_db / 40.0);
         let w0 = 2.0 * PI * freq / rate;
@@ -54,7 +65,7 @@ impl Biquad {
             }
             Shape::LowPass | Shape::HighPass => {
                 // Butterworth (Q = 0.707). "Active" means the filter is audibly in range.
-                self.active = match shape {
+                want = match shape {
                     Shape::LowPass => freq < rate * 0.45 && gain_db > 0.5,
                     _ => gain_db > 0.5,
                 };
@@ -92,7 +103,46 @@ impl Biquad {
                 }
             }
         };
-        self.c = c;
+        self.want = want;
+        self.t = if want { c } else { IDENTITY };
+        if !self.primed {
+            // First design: no glide from the zero default.
+            self.primed = true;
+            self.c = self.t;
+        }
+        self.active = self.want || self.c != IDENTITY;
+    }
+
+    /// Set coefficients immediately (used for fixed analysis filters).
+    pub fn snap(&mut self) {
+        self.c = self.t;
+        self.active = self.want || self.c != IDENTITY;
+    }
+
+    /// Move the live coefficients a fraction `k` (0..1) towards the target. Call once per block.
+    #[inline]
+    pub fn glide(&mut self, k: f32) {
+        if self.c == self.t {
+            return;
+        }
+        let lerp = |a: f32, b: f32| {
+            let v = a + (b - a) * k;
+            if (b - v).abs() < 1e-6 { b } else { v }
+        };
+        let (c, t) = (self.c, self.t);
+        self.c = Coeffs {
+            b0: lerp(c.b0, t.b0),
+            b1: lerp(c.b1, t.b1),
+            b2: lerp(c.b2, t.b2),
+            a1: lerp(c.a1, t.a1),
+            a2: lerp(c.a2, t.a2),
+        };
+        if !self.want && self.c == IDENTITY {
+            self.active = false;
+            self.reset();
+        } else {
+            self.active = true;
+        }
     }
 
     #[inline]
@@ -112,6 +162,10 @@ impl Biquad {
 
 // ---------------------------------------------------------------- Freeverb
 
+/// Tiny DC offset that keeps recursive tails out of denormal range (denormals cost 10-100x CPU
+/// and were a cause of audio dropouts on long reverb tails). Far below audibility (-300 dB).
+const DENORMAL_GUARD: f32 = 1e-15;
+
 struct Comb {
     buf: Vec<f32>,
     idx: usize,
@@ -125,7 +179,7 @@ impl Comb {
     #[inline]
     fn tick(&mut self, x: f32, feedback: f32, damp: f32) -> f32 {
         let out = self.buf[self.idx];
-        self.store = out * (1.0 - damp) + self.store * damp;
+        self.store = out * (1.0 - damp) + self.store * damp + DENORMAL_GUARD;
         self.buf[self.idx] = x + self.store * feedback;
         self.idx += 1;
         if self.idx == self.buf.len() {
@@ -243,6 +297,262 @@ pub fn soft_clip(x: f32) -> f32 {
     }
 }
 
+// ------------------------------------------------------- Loudness (ITU-R BS.1770 style)
+
+/// Loudness target for normalisation, LUFS (streaming-service reference level).
+pub const TARGET_LUFS: f32 = -14.0;
+/// Normalisation never cuts more than this or boosts more than [`NORM_MAX_BOOST_DB`].
+pub const NORM_MAX_CUT_DB: f32 = -12.0;
+pub const NORM_MAX_BOOST_DB: f32 = 6.0;
+
+/// K-weighted loudness meter: momentary (400 ms) and gated short-term/programme loudness.
+///
+/// K-weighting is the BS.1770 pre-filter (high shelf ≈ +4 dB above 1.7 kHz) plus RLB high-pass
+/// (≈ 38 Hz). Blocks of 400 ms overlap by 75 %. Gating: absolute −70 LUFS and relative −10 LU,
+/// computed over an exponentially weighted history so it adapts to each new track.
+pub struct Loudness {
+    shelf: Biquad,
+    hp: Biquad,
+    hop: usize,
+    hop_n: usize,
+    hop_acc: f64,
+    hops: [f64; 4],
+    hop_idx: usize,
+    hops_seen: usize,
+    /// Exponentially weighted mean energy of gated blocks (programme loudness).
+    prog: f64,
+    prog_weight: f64,
+    pub momentary: f32,
+    pub programme: f32,
+}
+
+fn lufs(energy: f64) -> f32 {
+    if energy <= 1e-12 { -120.0 } else { (-0.691 + 10.0 * energy.log10()) as f32 }
+}
+
+impl Loudness {
+    pub fn new(rate: u32) -> Self {
+        let r = rate as f32;
+        let mut shelf = Biquad::default();
+        shelf.design(Shape::HighShelf, 1681.0, 4.0, r);
+        shelf.snap();
+        let mut hp = Biquad::default();
+        hp.design(Shape::HighPass, 38.0, 1.0, r);
+        hp.snap();
+        Self {
+            shelf,
+            hp,
+            hop: (rate as usize / 10).max(1),
+            hop_n: 0,
+            hop_acc: 0.0,
+            hops: [0.0; 4],
+            hop_idx: 0,
+            hops_seen: 0,
+            prog: 0.0,
+            prog_weight: 0.0,
+            momentary: -120.0,
+            programme: -120.0,
+        }
+    }
+
+    /// Forget history (new track or seek) so the next measurement adapts quickly.
+    pub fn reset(&mut self) {
+        self.prog = 0.0;
+        self.prog_weight = 0.0;
+        self.hops_seen = 0;
+        self.hop_n = 0;
+        self.hop_acc = 0.0;
+        self.programme = -120.0;
+    }
+
+    /// True once there is enough audio (≥ 1.2 s) for a trustworthy programme estimate.
+    pub fn settled(&self) -> bool {
+        self.prog_weight > 2.5
+    }
+
+    #[inline]
+    pub fn push(&mut self, l: f32, r: f32) {
+        let kl = self.hp.tick(0, self.shelf.tick(0, l));
+        let kr = self.hp.tick(1, self.shelf.tick(1, r));
+        self.hop_acc += (kl * kl + kr * kr) as f64;
+        self.hop_n += 1;
+        if self.hop_n < self.hop {
+            return;
+        }
+        self.hops[self.hop_idx] = self.hop_acc / self.hop as f64;
+        self.hop_idx = (self.hop_idx + 1) % 4;
+        self.hop_acc = 0.0;
+        self.hop_n = 0;
+        self.hops_seen += 1;
+        if self.hops_seen < 4 {
+            return;
+        }
+        let block = self.hops.iter().sum::<f64>() / 4.0;
+        self.momentary = lufs(block);
+        // Gates: absolute −70 LUFS, relative −10 LU below the current programme estimate.
+        if self.momentary < -70.0 {
+            return;
+        }
+        if self.prog_weight > 0.0 && self.momentary < self.programme - 10.0 {
+            return;
+        }
+        // ~30 s memory once settled; equal weighting at the start for a fast first estimate.
+        let w = 1.0 / (self.prog_weight + 1.0).min(300.0);
+        self.prog += (block - self.prog) * w;
+        self.prog_weight += 1.0;
+        self.programme = lufs(self.prog);
+    }
+
+    /// Gain in dB that brings the programme to [`TARGET_LUFS`], clamped to safe limits.
+    pub fn correction_db(&self) -> f32 {
+        if self.prog_weight < 1.0 {
+            return 0.0;
+        }
+        (TARGET_LUFS - self.programme).clamp(NORM_MAX_CUT_DB, NORM_MAX_BOOST_DB)
+    }
+}
+
+// ------------------------------------------------------------------ True-peak limiter
+
+/// Output ceiling, dBTP. −1 dBTP leaves room for inter-sample peaks and lossy re-encoding
+/// (e.g. when the system mix is captured by recording software).
+pub const CEILING_DBTP: f32 = -1.0;
+/// Look-ahead in milliseconds.
+pub const LOOKAHEAD_MS: f32 = 1.5;
+const MAX_LOOKAHEAD: usize = 512;
+
+/// Look-ahead brick-wall limiter with inter-sample (true-peak) detection.
+///
+/// Peaks are estimated at 4x oversampling with cubic Hermite interpolation. The required gain is
+/// min-held over the look-ahead window then box-smoothed over the same length, so the gain has
+/// fully reached its target by the time the peak leaves the delay line: no overshoot, no clipping,
+/// and no waveshaping distortion (the previous soft clipper bent every peak above −0.9 dBFS).
+/// Release is a smooth exponential.
+pub struct Limiter {
+    n: usize,
+    ceiling: f32,
+    rel: f32,
+    delay: [[f32; MAX_LOOKAHEAD]; 2],
+    d_idx: usize,
+    hist: [[f32; 4]; 2],
+    // Sliding-window minimum (monotonic deque over a ring of (index, value)).
+    dq: [(u64, f32); MAX_LOOKAHEAD],
+    dq_head: usize,
+    dq_len: usize,
+    t: u64,
+    // Box filter over the held gain.
+    box_buf: [f32; MAX_LOOKAHEAD],
+    box_idx: usize,
+    box_sum: f64,
+    env: f32,
+    /// Largest gain reduction in the last block, dB (≤ 0). Read for diagnostics.
+    pub gr_db: f32,
+    /// Highest true-peak seen in the last block before limiting, dBTP.
+    pub peak_db: f32,
+}
+
+#[inline]
+fn hermite(x0: f32, x1: f32, x2: f32, x3: f32, t: f32) -> f32 {
+    let c1 = 0.5 * (x2 - x0);
+    let c2 = x0 - 2.5 * x1 + 2.0 * x2 - 0.5 * x3;
+    let c3 = 0.5 * (x3 - x0) + 1.5 * (x1 - x2);
+    ((c3 * t + c2) * t + c1) * t + x1
+}
+
+impl Limiter {
+    pub fn new(rate: u32) -> Self {
+        let n = ((LOOKAHEAD_MS * 0.001 * rate as f32) as usize).clamp(8, MAX_LOOKAHEAD - 4);
+        Self {
+            n,
+            ceiling: db_to_lin(CEILING_DBTP),
+            rel: (-1.0 / (0.08 * rate as f32)).exp(),
+            delay: [[0.0; MAX_LOOKAHEAD]; 2],
+            d_idx: 0,
+            hist: [[0.0; 4]; 2],
+            dq: [(0, 1.0); MAX_LOOKAHEAD],
+            dq_head: 0,
+            dq_len: 0,
+            t: 0,
+            box_buf: [1.0; MAX_LOOKAHEAD],
+            box_idx: 0,
+            box_sum: n as f64,
+            env: 1.0,
+            gr_db: 0.0,
+            peak_db: -120.0,
+        }
+    }
+
+    /// Latency added by the look-ahead, in frames.
+    pub fn latency(&self) -> usize {
+        self.n
+    }
+
+    pub fn begin_block(&mut self) {
+        self.gr_db = 0.0;
+        self.peak_db = -120.0;
+    }
+
+    #[inline]
+    fn true_peak(&mut self, ch: usize, x: f32) -> f32 {
+        let h = &mut self.hist[ch];
+        h.copy_within(1..4, 0);
+        h[3] = x;
+        // Inter-sample estimates between h[1] and h[2] at 1/4, 2/4, 3/4.
+        let mut p = h[2].abs();
+        for t in [0.25f32, 0.5, 0.75] {
+            p = p.max(hermite(h[0], h[1], h[2], h[3], t).abs());
+        }
+        p.max(x.abs())
+    }
+
+    #[inline]
+    pub fn tick(&mut self, l: f32, r: f32) -> (f32, f32) {
+        let n = self.n;
+        let peak = self.true_peak(0, l).max(self.true_peak(1, r));
+        let need = if peak > self.ceiling { self.ceiling / peak } else { 1.0 };
+        if peak > 1e-9 {
+            self.peak_db = self.peak_db.max(20.0 * peak.log10());
+        }
+
+        // Sliding minimum over n + 2 frames (covers the 1-frame detection lag).
+        let win = n as u64 + 2;
+        let cap = MAX_LOOKAHEAD;
+        while self.dq_len > 0 {
+            let back = (self.dq_head + self.dq_len - 1) % cap;
+            if self.dq[back].1 >= need { self.dq_len -= 1; } else { break; }
+        }
+        let slot = (self.dq_head + self.dq_len) % cap;
+        self.dq[slot] = (self.t, need);
+        self.dq_len += 1;
+        while self.dq_len > 0 && self.dq[self.dq_head].0 + win <= self.t {
+            self.dq_head = (self.dq_head + 1) % cap;
+            self.dq_len -= 1;
+        }
+        let held = self.dq[self.dq_head].1;
+        self.t += 1;
+
+        // Box-smooth the held gain over n frames.
+        self.box_sum += (held - self.box_buf[self.box_idx]) as f64;
+        self.box_buf[self.box_idx] = held;
+        self.box_idx = (self.box_idx + 1) % n;
+        let target = ((self.box_sum / n as f64) as f32).min(1.0);
+        self.env = if target < self.env { target } else { target + (self.env - target) * self.rel };
+
+        // Delay the audio by n frames.
+        let i = self.d_idx;
+        let (dl, dr) = (self.delay[0][i], self.delay[1][i]);
+        self.delay[0][i] = l;
+        self.delay[1][i] = r;
+        self.d_idx = (i + 1) % n;
+
+        if self.env < 0.9999 {
+            self.gr_db = self.gr_db.min(20.0 * self.env.log10());
+        }
+        // Final guard: never exceed full scale even on pathological input.
+        ((dl * self.env).clamp(-1.0, 1.0), (dr * self.env).clamp(-1.0, 1.0))
+    }
+}
+
 /// Perceptual volume curve.
 #[inline]
 pub fn volume_curve(v: f32) -> f32 {
@@ -288,5 +598,53 @@ mod tests {
             assert!(l.is_finite());
         }
         assert!(peak < 2.0);
+    }
+
+    #[test]
+    fn loudness_meter_reads_a_reference_tone() {
+        // 1 kHz stereo sine at -20 dBFS peak: BS.1770 gives about -20 LUFS (+0.7 K-weighting
+        // at 1 kHz, -3 for sine RMS, +3 for two channels, -0.69 offset).
+        let mut m = Loudness::new(48_000);
+        let a = 0.1f32;
+        for i in 0..48_000 * 4 {
+            let x = a * (2.0 * PI * 1000.0 * i as f32 / 48_000.0).sin();
+            m.push(x, x);
+        }
+        assert!((m.programme + 20.0).abs() < 1.0, "measured {}", m.programme);
+        assert!(m.settled());
+    }
+
+    #[test]
+    fn limiter_never_exceeds_ceiling_and_is_transparent_below_it() {
+        let mut lim = Limiter::new(48_000);
+        let ceil = db_to_lin(CEILING_DBTP);
+        let mut out = vec![];
+        for i in 0..48_000 {
+            let amp = if i < 24_000 { 0.5 } else { 3.0 };
+            let x = amp * (2.0 * PI * 3000.0 * i as f32 / 48_000.0).sin();
+            out.push((x, lim.tick(x, -x)));
+        }
+        let lat = lim.latency();
+        // Quiet half passes untouched (allowing for the look-ahead delay).
+        for i in 2000..20_000 {
+            assert!((out[i].1 .0 - out[i - lat].0).abs() < 1e-6);
+        }
+        assert!(out.iter().all(|(_, (l, r))| l.abs() <= ceil + 1e-6 && r.abs() <= ceil + 1e-6));
+    }
+
+    #[test]
+    fn glide_reaches_target_and_switches_off() {
+        let mut b = Biquad::default();
+        b.design(Shape::Peak { q: 1.0 }, 1000.0, 0.0, 48_000.0);
+        assert!(!b.active);
+        b.design(Shape::Peak { q: 1.0 }, 1000.0, 6.0, 48_000.0);
+        assert!(b.active);
+        b.glide(0.5);
+        b.design(Shape::Peak { q: 1.0 }, 1000.0, 0.0, 48_000.0);
+        assert!(b.active, "must keep processing until the glide finishes");
+        for _ in 0..200 {
+            b.glide(0.2);
+        }
+        assert!(!b.active);
     }
 }

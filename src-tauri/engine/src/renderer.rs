@@ -2,8 +2,12 @@
 //!
 //! Signal path per block:
 //! decoded stereo (source rate) -> Signalsmith Stretch (time stretch + pitch + rate conversion)
-//! -> normalisation & pre-amp -> bass/treble shelves -> 10-band EQ -> reverb -> balance
-//! -> volume -> fades -> soft limiter -> output.
+//! -> LUFS normalisation & pre-amp (with automatic EQ headroom) -> bass/treble shelves
+//! -> 10-band EQ -> high/low-pass -> 8D pan -> reverb -> balance -> true-peak limiter
+//! -> volume -> fades -> output.
+//!
+//! "Original Audio" (DSP bypass) and licence-locked tracks glide every stage to neutral rather
+//! than cutting it, so switching between processed and original is click-free.
 
 use std::sync::atomic::Ordering::Relaxed;
 use std::sync::Arc;
@@ -12,7 +16,7 @@ use crossbeam_channel::{Receiver, Sender};
 use signalsmith_stretch::Stretch;
 
 use crate::decoder::Chunk;
-use crate::dsp::{db_to_lin, soft_clip, volume_curve, Biquad, Reverb, Shape, Smooth};
+use crate::dsp::{db_to_lin, volume_curve, Biquad, Limiter, Loudness, Reverb, Shape, Smooth};
 use crate::params::{Params, EQ_FREQS};
 use crate::{EngineEvent, PlayState, Shared, VizRing};
 
@@ -20,6 +24,15 @@ use crate::{EngineEvent, PlayState, Shared, VizRing};
 const BLOCK: usize = 256;
 /// Fade length for play/pause/seek/track switches, in milliseconds.
 const FADE_MS: f32 = 12.0;
+/// Filter coefficient glide time constant, in milliseconds.
+const GLIDE_MS: f32 = 30.0;
+
+/// Filters glide every this many frames (small steps: inaudible, cheap).
+const GLIDE_EVERY: usize = 16;
+
+fn glide_k(rate: u32) -> f32 {
+    1.0 - (-(GLIDE_EVERY as f32) / (GLIDE_MS * 0.001 * rate as f32)).exp()
+}
 
 pub(crate) enum Ctl {
     Load { gen: u64, track: u64, locked: bool, start_secs: f64, autoplay: bool },
@@ -83,8 +96,14 @@ pub struct Renderer {
     pre: Smooth,
     bal: Smooth,
     wet: Smooth,
-    norm_ms: f32,
     norm_gain: Smooth,
+    headroom: Smooth,
+    loud: Loudness,
+    loud_track: u64,
+    limiter: Limiter,
+    glide_k: f32,
+    /// Effective "neutral" state (licence lock or Original Audio) the filters were designed for.
+    tone_neutral: bool,
 
     tone_version: u32,
     bass: Biquad,
@@ -150,8 +169,13 @@ impl Renderer {
             pre: Smooth::new(1.0, 40.0, out_rate),
             bal: Smooth::new(0.0, 25.0, out_rate),
             wet: Smooth::new(0.0, 40.0, out_rate),
-            norm_ms: 0.0,
             norm_gain: Smooth::new(1.0, 1500.0, out_rate),
+            headroom: Smooth::new(1.0, 60.0, out_rate),
+            loud: Loudness::new(out_rate),
+            loud_track: u64::MAX,
+            limiter: Limiter::new(out_rate),
+            glide_k: glide_k(out_rate),
+            tone_neutral: false,
             tone_version: 0,
             bass: Biquad::default(),
             treble: Biquad::default(),
@@ -167,6 +191,10 @@ impl Renderer {
         };
         r.vol.value = volume_curve(r.params.volume());
         r
+    }
+
+    pub(crate) fn shared(&self) -> Arc<Shared> {
+        self.shared.clone()
     }
 
     pub fn out_rate(&self) -> u32 {
@@ -189,6 +217,16 @@ impl Renderer {
         self.bal = Smooth::new(self.bal.value, 25.0, rate);
         self.wet = Smooth::new(self.wet.value, 40.0, rate);
         self.norm_gain = Smooth::new(self.norm_gain.value, 1500.0, rate);
+        self.headroom = Smooth::new(self.headroom.value, 60.0, rate);
+        self.loud = Loudness::new(rate);
+        self.limiter = Limiter::new(rate);
+        self.glide_k = glide_k(rate);
+        // Filters are redesigned for the new rate immediately (state from the old rate is useless).
+        self.bass = Biquad::default();
+        self.treble = Biquad::default();
+        self.eq = [Biquad::default(); 10];
+        self.lowpass = Biquad::default();
+        self.highpass = Biquad::default();
         self.tone_version = 0;
         self.fade = 0.0;
     }
@@ -374,25 +412,36 @@ impl Renderer {
         true
     }
 
+    /// Licence lock or "Original Audio": every modifying stage goes neutral.
+    #[inline]
+    fn neutral(&self) -> bool {
+        self.locked || self.params.bypass()
+    }
+
     fn update_tone(&mut self) {
         let v = self.params.tone_version.load(Relaxed);
-        if v == self.tone_version {
+        let neutral = self.neutral();
+        if v == self.tone_version && neutral == self.tone_neutral {
             return;
         }
         self.tone_version = v;
+        self.tone_neutral = neutral;
         let r = self.out_rate as f32;
-        self.bass.design(Shape::LowShelf, 105.0, self.params.bass_db(), r);
-        self.treble.design(Shape::HighShelf, 7500.0, self.params.treble_db(), r);
+        let p = &self.params;
+        let g = |db: f32| if neutral { 0.0 } else { db };
+        self.bass.design(Shape::LowShelf, 105.0, g(p.bass_db()), r);
+        self.treble.design(Shape::HighShelf, 7500.0, g(p.treble_db()), r);
+        self.eq_on = p.eq_enabled();
         for (i, b) in self.eq.iter_mut().enumerate() {
-            b.design(Shape::Peak { q: 1.41 }, EQ_FREQS[i], self.params.eq_band(i), r);
+            let db = if self.eq_on { g(p.eq_band(i)) } else { 0.0 };
+            b.design(Shape::Peak { q: 1.41 }, EQ_FREQS[i], db, r);
         }
-        self.eq_on = self.params.eq_enabled();
         // gain_db doubles as an on/off flag for the cut filters.
-        let lp = self.params.lowpass_hz();
-        self.lowpass.design(Shape::LowPass, lp, if lp < 19_000.0 { 1.0 } else { 0.0 }, r);
-        let hp = self.params.highpass_hz();
-        self.highpass.design(Shape::HighPass, hp, if hp > 25.0 { 1.0 } else { 0.0 }, r);
-        self.reverb.set_size(self.params.reverb_size());
+        let lp = p.lowpass_hz();
+        self.lowpass.design(Shape::LowPass, lp, if lp < 19_000.0 && !neutral { 1.0 } else { 0.0 }, r);
+        let hp = p.highpass_hz();
+        self.highpass.design(Shape::HighPass, hp, if hp > 25.0 && !neutral { 1.0 } else { 0.0 }, r);
+        self.reverb.set_size(p.reverb_size());
     }
 
     /// Fill `out` (interleaved stereo) with the next audio.
@@ -416,7 +465,7 @@ impl Renderer {
         }
 
         // Parameters, smoothed per block for glitch-free changes.
-        let (target_speed, target_semis, preserve) = if self.locked {
+        let (target_speed, target_semis, preserve) = if self.neutral() {
             (1.0, 0.0, true)
         } else {
             (self.params.speed(), self.params.semitones(), self.params.preserve_pitch())
@@ -446,6 +495,7 @@ impl Renderer {
         if !self.fill_input(n_in) {
             // Underrun: decoder hasn't caught up. Output silence, keep state.
             self.shared.buffering.store(true, Relaxed);
+            self.shared.diag.underruns.fetch_add(1, Relaxed);
             block.fill(0.0);
             return;
         }
@@ -490,40 +540,54 @@ impl Renderer {
     }
 
     fn post_process(&mut self, frames: usize) {
+        let tone = !self.neutral();
         let p = &self.params;
-        let tone = !self.locked;
         let vol_t = if p.muted() { 0.0 } else { volume_curve(p.volume()) };
         let pre_t = if tone { db_to_lin(p.gain_db()) } else { 1.0 };
+        let head_t = if tone && p.auto_headroom() { db_to_lin(-0.5 * p.max_boost_db()) } else { 1.0 };
         let bal_t = if tone { p.balance() } else { 0.0 };
         let wet_t = if tone { p.reverb_mix() } else { 0.0 };
-        let normalize = tone && p.normalize();
-        let eq_on = tone && self.eq_on;
-        let bass_on = tone && self.bass.active;
-        let treble_on = tone && self.treble.active;
+        // Normalisation is a level match, not an effect: it stays on for Original Audio so A/B
+        // comparisons are fair.
+        let normalize = p.normalize();
         let reverb_on = wet_t > 0.0 || self.wet.value > 1e-4;
-        let lp_on = tone && self.lowpass.active;
-        let hp_on = tone && self.highpass.active;
         let pan_rate = if tone { p.autopan_rate() } else { 0.0 };
         let pan_t = if pan_rate > 0.0 { p.autopan_depth() } else { 0.0 };
         let pan_step = 2.0 * std::f32::consts::PI * pan_rate / self.out_rate as f32;
-        let ms_coef = (-1.0 / (3.0 * self.out_rate as f32)).exp();
+
+        let k = self.glide_k;
+        let (mut bass_on, mut treble_on, mut eq_on, mut lp_on, mut hp_on) = (false, false, false, false, false);
+
+        if self.loud_track != self.track {
+            self.loud_track = self.track;
+            self.loud.reset();
+        }
+        let ng_t = if normalize { db_to_lin(self.loud.correction_db()) } else { 1.0 };
+        self.limiter.begin_block();
         self.viz_scratch.clear();
 
         for i in 0..frames {
+            if i % GLIDE_EVERY == 0 {
+                // Filters glide towards their targets in small steps.
+                self.bass.glide(k);
+                self.treble.glide(k);
+                for b in self.eq.iter_mut() {
+                    b.glide(k);
+                }
+                self.lowpass.glide(k);
+                self.highpass.glide(k);
+                bass_on = self.bass.active;
+                treble_on = self.treble.active;
+                eq_on = self.eq.iter().any(|b| b.active);
+                lp_on = self.lowpass.active;
+                hp_on = self.highpass.active;
+            }
             let mut l = self.out_buf[i * 2];
             let mut r = self.out_buf[i * 2 + 1];
 
-            // Slow loudness tracking for normalisation (gated so silence doesn't pump).
-            let e = (l * l + r * r) * 0.5;
-            if e > 1e-6 {
-                self.norm_ms = e + (self.norm_ms - e) * ms_coef;
-            }
-            let ng_t = if normalize && self.norm_ms > 1e-6 {
-                (0.18 / self.norm_ms.sqrt()).clamp(0.5, 2.8)
-            } else {
-                1.0
-            };
-            let g = self.pre.next(pre_t) * self.norm_gain.next(ng_t);
+            // K-weighted loudness of the stretched signal, before any gain.
+            self.loud.push(l, r);
+            let g = self.pre.next(pre_t) * self.norm_gain.next(ng_t) * self.headroom.next(head_t);
             l *= g;
             r *= g;
 
@@ -577,6 +641,11 @@ impl Renderer {
                 r *= 1.0 + b;
             }
 
+            // True-peak limiter: transparent below −1 dBTP, never waveshapes.
+            let (ll, lr) = self.limiter.tick(l, r);
+            l = ll;
+            r = lr;
+
             // Fades.
             if self.fade != self.fade_target {
                 if self.fade < self.fade_target {
@@ -591,10 +660,17 @@ impl Renderer {
             // Visualiser taps the signal before the volume so it moves even when quiet.
             self.viz_scratch.push((l + r) * 0.5 * f);
 
-            self.out_buf[i * 2] = soft_clip(l * v);
-            self.out_buf[i * 2 + 1] = soft_clip(r * v);
+            self.out_buf[i * 2] = l * v;
+            self.out_buf[i * 2 + 1] = r * v;
         }
         self.viz.push(&self.viz_scratch);
+        let d = &self.shared.diag;
+        d.lufs_momentary.set(self.loud.momentary);
+        d.lufs_programme.set(self.loud.programme);
+        d.norm_gain_db.set(20.0 * self.norm_gain.value.max(1e-6).log10());
+        d.limiter_gr_db.set(self.limiter.gr_db);
+        d.true_peak_db.set(self.limiter.peak_db);
+        d.src_rate.store(self.src_rate, Relaxed);
 
         if self.fade <= 0.0 && self.fade_target <= 0.0 && !matches!(self.after_fade, AfterFade::Nothing) {
             self.finish_fade();

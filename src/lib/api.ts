@@ -65,6 +65,15 @@ export interface AudioParams {
   speed: number; semitones: number; preservePitch: boolean; volume: number; muted: boolean; gainDb: number; balance: number;
   normalize: boolean; eqEnabled: boolean; eq: number[]; bassDb: number; trebleDb: number; reverbMix: number; reverbSize: number;
   autopanRate: number; autopanDepth: number; lowpassHz: number; highpassHz: number;
+  /** "Original Audio": every speed/pitch/effect stage bypassed (click-free). Not saved between launches. */
+  bypass: boolean;
+  /** Pre-amp drops by half the largest EQ/shelf boost so boosts don't push into the limiter. */
+  autoHeadroom: boolean;
+}
+export interface AudioDiagnostics {
+  device: string | null; outRate: number; srcRate: number; underruns: number; missedCallbacks: number; callbacks: number;
+  peakLoad: number; avgLoad: number; lufsMomentary: number; lufsProgramme: number; normGainDb: number;
+  limiterGrDb: number; truePeakDb: number; bypass: boolean; targetLufs: number; ceilingDbtp: number;
 }
 export interface LoadInfo { trackId: number; locked: boolean; lockReason: string | null; preview: boolean; licence: string | null }
 export interface VizFrame { bands: number[]; wave: number[]; bass: number; mid: number; treble: number; level: number; beat: boolean }
@@ -140,6 +149,7 @@ export const api = {
   waveform: (trackId: number, points = 600) => invoke<number[]>("player_waveform", { trackId, points }),
   devices: () => invoke<{ devices: string[]; current: string | null }>("audio_devices"),
   setDevice: (name: string | null) => invoke<string>("audio_set_device", { name }),
+  diagnostics: () => invoke<AudioDiagnostics>("audio_diagnostics"),
   visualiser: (enabled: boolean) => invoke<void>("visualiser_set", { enabled }),
 
   scStatus: () => invoke<ScStatus>("sc_status"),

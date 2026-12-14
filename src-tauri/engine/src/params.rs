@@ -52,6 +52,10 @@ pub struct Params {
     autopan_depth: AtomicF32,
     lowpass_hz: AtomicF32,
     highpass_hz: AtomicF32,
+    /// "Original Audio": every speed/pitch/tone/effect stage is bypassed (crossfaded, not cut).
+    bypass: AtomicBool,
+    /// Lower the pre-amp by part of the largest EQ/shelf boost so boosts don't drive the limiter.
+    auto_headroom: AtomicBool,
     /// Bumped whenever a filter setting changes so the renderer recomputes coefficients only then.
     pub(crate) tone_version: AtomicU32,
 }
@@ -77,6 +81,8 @@ impl Default for Params {
             autopan_depth: AtomicF32::new(1.0),
             lowpass_hz: AtomicF32::new(20_000.0),
             highpass_hz: AtomicF32::new(20.0),
+            bypass: AtomicBool::new(false),
+            auto_headroom: AtomicBool::new(true),
             tone_version: AtomicU32::new(1),
         }
     }
@@ -113,6 +119,29 @@ impl Params {
     getter!(autopan_depth, f32);
     getter!(lowpass_hz, f32);
     getter!(highpass_hz, f32);
+    getter!(bypass, bool);
+    getter!(auto_headroom, bool);
+
+    /// Toggle "Original Audio" (DSP bypass). Source audio is never modified either way.
+    pub fn set_bypass(&self, v: bool) {
+        self.bypass.store(v, Relaxed);
+        self.bump();
+    }
+    pub fn set_auto_headroom(&self, v: bool) {
+        self.auto_headroom.store(v, Relaxed);
+        self.bump();
+    }
+
+    /// Largest positive boost (dB) across the shelves and active EQ bands.
+    pub fn max_boost_db(&self) -> f32 {
+        let mut m = self.bass_db().max(self.treble_db()).max(0.0);
+        if self.eq_enabled() {
+            for i in 0..10 {
+                m = m.max(self.eq_band(i));
+            }
+        }
+        m
+    }
 
     pub fn eq_band(&self, i: usize) -> f32 {
         self.eq[i].get()

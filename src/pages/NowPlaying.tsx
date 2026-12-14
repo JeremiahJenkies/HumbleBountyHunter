@@ -158,14 +158,18 @@ export function EqualizerPage() {
           <Row label="Reverb" value={`${Math.round(params.reverbMix * 100)}%`}><Slider label="Reverb amount" min={0} max={1} step={0.01} value={params.reverbMix} onChange={(v) => p.setParams({ reverbMix: v })} /></Row>
           <Row label="Room size" value={`${Math.round(params.reverbSize * 100)}%`}><Slider label="Room size" min={0} max={1} step={0.01} value={params.reverbSize} onChange={(v) => p.setParams({ reverbSize: v })} /></Row>
           <div className="flex items-center justify-between">
-            <div><div className="text-[13px] font-medium">Volume normalisation</div><div className="text-[11.5px] text-white/45">Evens out loud and quiet tracks gradually</div></div>
+            <div><div className="text-[13px] font-medium">Original Audio</div><div className="text-[11.5px] text-white/45">Bypass speed, pitch and every effect to compare. Your settings stay as they are.</div></div>
+            <Toggle label="Original Audio" on={params.bypass} onChange={(v) => p.setParams({ bypass: v })} />
+          </div>
+          <div className="flex items-center justify-between">
+            <div><div className="text-[13px] font-medium">Volume normalisation</div><div className="text-[11.5px] text-white/45">Matches every track to −14 LUFS (measured loudness)</div></div>
             <Toggle label="Normalisation" on={params.normalize} onChange={(v) => p.setParams({ normalize: v })} />
           </div>
           <div className="flex items-center justify-between">
             <div><div className="text-[13px] font-medium">“Slowed + reverb” preset</div><div className="text-[11.5px] text-white/45">0.80x, pitch follows speed, 35% reverb</div></div>
             <button className="btn" onClick={() => p.setParams({ speed: 0.8, preservePitch: false, reverbMix: 0.35, reverbSize: 0.75 })}>Apply</button>
           </div>
-          <button className="btn w-full" onClick={() => p.setParams({ ...PRESET_BASE, speed: params.speed, preservePitch: params.preservePitch, semitones: params.semitones, eq: EQ_PRESETS.Flat, gainDb: 0, balance: 0, normalize: false })}>Reset all effects</button>
+          <button className="btn w-full" onClick={() => p.setParams({ ...PRESET_BASE, speed: params.speed, preservePitch: params.preservePitch, semitones: params.semitones, eq: EQ_PRESETS.Flat, gainDb: 0, balance: 0, normalize: false, bypass: false })}>Reset all effects</button>
         </div>
       </div>
       <div className="glass mt-5 grid grid-cols-2 gap-x-8 gap-y-5 rounded-3xl p-6">

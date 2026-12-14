@@ -70,9 +70,66 @@ pub enum EngineEvent {
     DeviceChanged { name: String, rate: u32 },
 }
 
+/// Live audio-quality and performance figures published by the audio thread.
+#[derive(Debug)]
+pub struct Diag {
+    /// Blocks where the decoder had not delivered audio in time.
+    pub underruns: std::sync::atomic::AtomicU64,
+    /// Device callbacks that could not get the renderer and played silence.
+    pub missed_callbacks: std::sync::atomic::AtomicU64,
+    pub callbacks: std::sync::atomic::AtomicU64,
+    /// Highest render time as a share of the callback's real-time budget since last read (0..1+).
+    pub peak_load: params::AtomicF32,
+    pub avg_load: params::AtomicF32,
+    pub lufs_momentary: params::AtomicF32,
+    pub lufs_programme: params::AtomicF32,
+    pub norm_gain_db: params::AtomicF32,
+    pub limiter_gr_db: params::AtomicF32,
+    pub true_peak_db: params::AtomicF32,
+    pub src_rate: AtomicU32,
+}
+
+impl Default for Diag {
+    fn default() -> Self {
+        use params::AtomicF32 as F;
+        Self {
+            underruns: Default::default(),
+            missed_callbacks: Default::default(),
+            callbacks: Default::default(),
+            peak_load: F::zero(),
+            avg_load: F::zero(),
+            lufs_momentary: F::new(-120.0),
+            lufs_programme: F::new(-120.0),
+            norm_gain_db: F::zero(),
+            limiter_gr_db: F::zero(),
+            true_peak_db: F::new(-120.0),
+            src_rate: AtomicU32::new(0),
+        }
+    }
+}
+
+/// Snapshot of [`Diag`] for the UI.
+#[derive(Clone, Debug, Default)]
+pub struct Diagnostics {
+    pub underruns: u64,
+    pub missed_callbacks: u64,
+    pub callbacks: u64,
+    pub peak_load: f32,
+    pub avg_load: f32,
+    pub lufs_momentary: f32,
+    pub lufs_programme: f32,
+    pub norm_gain_db: f32,
+    pub limiter_gr_db: f32,
+    pub true_peak_db: f32,
+    pub src_rate: u32,
+    pub out_rate: u32,
+    pub bypass: bool,
+}
+
 /// Values the audio thread publishes for the UI.
 #[derive(Default)]
 pub struct Shared {
+    pub diag: Diag,
     pos_bits: AtomicU64,
     dur_bits: AtomicU64,
     pub(crate) state: AtomicU8,
@@ -184,6 +241,28 @@ impl Controller {
         let _ = self.ctl_tx.send(Ctl::SetLocked(locked));
     }
 
+    /// Audio quality and performance snapshot. Resets the peak-load reading.
+    pub fn diagnostics(&self) -> Diagnostics {
+        let d = &self.shared.diag;
+        let peak = d.peak_load.get();
+        d.peak_load.set(0.0);
+        Diagnostics {
+            underruns: d.underruns.load(Relaxed),
+            missed_callbacks: d.missed_callbacks.load(Relaxed),
+            callbacks: d.callbacks.load(Relaxed),
+            peak_load: peak,
+            avg_load: d.avg_load.get(),
+            lufs_momentary: d.lufs_momentary.get(),
+            lufs_programme: d.lufs_programme.get(),
+            norm_gain_db: d.norm_gain_db.get(),
+            limiter_gr_db: d.limiter_gr_db.get(),
+            true_peak_db: d.true_peak_db.get(),
+            src_rate: d.src_rate.load(Relaxed),
+            out_rate: self.shared.out_rate.load(Relaxed),
+            bypass: self.params.bypass(),
+        }
+    }
+
     pub fn status(&self) -> Status {
         let state = match self.shared.state.load(Relaxed) {
             1 => PlayState::Playing,
@@ -213,7 +292,8 @@ struct Core {
 fn build_core(out_rate: u32) -> Core {
     let params = Arc::new(Params::default());
     let shared = Arc::new(Shared::default());
-    let (ctl_tx, ctl_rx) = unbounded();
+    // Bounded (array-backed) so the audio thread never frees channel blocks.
+    let (ctl_tx, ctl_rx) = bounded(256);
     let (dec_tx, dec_rx) = unbounded();
     let (chunk_tx, chunk_rx) = bounded::<Chunk>(decoder::QUEUE_CHUNKS);
     let (recycle_tx, recycle_rx) = bounded(decoder::QUEUE_CHUNKS * 2);

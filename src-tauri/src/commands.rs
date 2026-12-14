@@ -464,6 +464,8 @@ pub fn apply_param(s: &AppState, key: &str, v: &Value) {
         "autopanDepth" => p.set_autopan_depth(f()),
         "lowpassHz" => p.set_lowpass_hz(f()),
         "highpassHz" => p.set_highpass_hz(f()),
+        "bypass" => p.set_bypass(b()),
+        "autoHeadroom" => p.set_auto_headroom(b()),
         "eq" => {
             if let Some(a) = v.as_array() {
                 for (i, x) in a.iter().take(10).enumerate() {
@@ -483,6 +485,7 @@ pub fn params_json(s: &AppState) -> Value {
         "normalize": p.normalize(), "eqEnabled": p.eq_enabled(), "eq": p.eq_bands(),
         "bassDb": p.bass_db(), "trebleDb": p.treble_db(), "reverbMix": p.reverb_mix(), "reverbSize": p.reverb_size(),
         "autopanRate": p.autopan_rate(), "autopanDepth": p.autopan_depth(), "lowpassHz": p.lowpass_hz(), "highpassHz": p.highpass_hz(),
+        "bypass": p.bypass(), "autoHeadroom": p.auto_headroom(),
     })
 }
 
@@ -490,7 +493,10 @@ pub fn params_json(s: &AppState) -> Value {
 pub fn restore_audio_settings(s: &AppState) {
     if let Ok(Some(Value::Object(m))) = db::setting_get(&s.db.lock(), "audio") {
         for (k, v) in m.iter() {
-            apply_param(s, k, v);
+            // "Original Audio" is a listening comparison, never restored at launch.
+            if k != "bypass" {
+                apply_param(s, k, v);
+            }
         }
     }
     // A configurable default speed for new sessions.
@@ -576,6 +582,51 @@ pub fn audio_set_device(s: S, name: Option<String>) -> AppResult<String> {
     let n = s.engine.set_output_device(name.clone().filter(|n| !n.is_empty()))?;
     db::setting_set(&s.db.lock(), "outputDevice", &json!(name.unwrap_or_default()))?;
     Ok(n)
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AudioDiagnostics {
+    device: Option<String>,
+    out_rate: u32,
+    src_rate: u32,
+    underruns: u64,
+    missed_callbacks: u64,
+    callbacks: u64,
+    peak_load: f32,
+    avg_load: f32,
+    lufs_momentary: f32,
+    lufs_programme: f32,
+    norm_gain_db: f32,
+    limiter_gr_db: f32,
+    true_peak_db: f32,
+    bypass: bool,
+    target_lufs: f32,
+    ceiling_dbtp: f32,
+}
+
+/// Live audio quality and performance figures for the diagnostics panel.
+#[tauri::command]
+pub fn audio_diagnostics(s: S) -> AudioDiagnostics {
+    let d = s.engine.diagnostics();
+    AudioDiagnostics {
+        device: s.engine.current_device(),
+        out_rate: d.out_rate,
+        src_rate: d.src_rate,
+        underruns: d.underruns,
+        missed_callbacks: d.missed_callbacks,
+        callbacks: d.callbacks,
+        peak_load: d.peak_load,
+        avg_load: d.avg_load,
+        lufs_momentary: d.lufs_momentary,
+        lufs_programme: d.lufs_programme,
+        norm_gain_db: d.norm_gain_db,
+        limiter_gr_db: d.limiter_gr_db,
+        true_peak_db: d.true_peak_db,
+        bypass: d.bypass,
+        target_lufs: sonora_engine::dsp::TARGET_LUFS,
+        ceiling_dbtp: sonora_engine::dsp::CEILING_DBTP,
+    }
 }
 
 #[tauri::command]
