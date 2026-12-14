@@ -48,7 +48,7 @@ effect, plus a per-pack *intensity* macro. Built-ins are read-only; edits save a
 - Fast & Energetic: Sped Up, Nightcore, Hyperpop, Phonk Edit, Brazilian Funk, Hardtekk, High Energy
 - Special Effects: 8D Spatial, Vinyl / Tape, Glitch Edit, Tape Stop, Reverse, Cinematic, Echo Chamber
 - Audio Enhancement: Deep Bass, Vocal Focus, Studio Clarity, Wide Stereo, Warm Sound, Bright Sound
-- V1b — "a lot more TikTok-like presets": at least 20 more, modelled on common edit *styles*
+- V1b — "a lot more TikTok-like presets": 55 more (82 total, 8 categories),, modelled on common edit *styles*
   (e.g. Underwater, Lo-fi Room, Car Speakers, Concert Hall, Phone Speaker, Daycore, Chipmunk,
   Demon Voice, Bass Boosted, Slowed + Bass, Sped + Reverb, Ethereal, Distant Radio, Club Bass,
   Bedroom Pop, Airy Vocals, Midnight Drive, Rain Window, Stadium, Mono Throwback). Styles only —
@@ -91,13 +91,13 @@ effect, plus a per-pack *intensity* macro. Built-ins are read-only; edits save a
 
 | ID | Requirement | Acceptance criteria | Status |
 |---|---|---|---|
-| W1 | Listening statistics | Minutes listened, top tracks/artists/genres, by day/week/month/year — from recorded plays only | TODO |
-| W2 | Wrapped (week, month, year) | Generated at period end: minutes, top songs/artists, top Audio Packs, favourite speed, recommended songs and packs; shareable image | TODO |
-| W3 | "Top 1 listener" | Needs listening data from other users → only with a server (§12 ALT-4); locally shows "your #1 artist" | ALT |
-| PR1 | Customisable profiles with chosen image | Local profile: name, picture, banner, accent, public library toggle | TODO |
+| W1 | Listening statistics | Minutes listened, top tracks/artists/genres, by day/week/month/year — from recorded plays only | DONE |
+| W2 | Wrapped (week, month, year) | Generated at period end: minutes, top songs/artists, top Audio Packs, favourite speed, recommended songs and packs; shareable image | DONE (shareable image → backlog) |
+| W3 | "Top 1 listener" | Needs listening data from other users → only with a server (§12 ALT-4); locally shows "your #1 artist" | ALT (local: “Your #1 artist” with share of listening) |
+| PR1 | Customisable profiles with chosen image | Local profile: name, picture, banner, accent, public library toggle | DONE (local) |
 | PR2 | See other users' sound libraries, profiles on all devices | Needs accounts + server (§12 ALT-4) | ALT |
-| DC1 | Discord Rich Presence + connect to Discord | Local IPC Rich Presence (track, artist, pack, elapsed); toggle; needs a Discord application ID | TODO |
-| TH1 | More appearance/theme settings | More accents, custom gradient, glass blur/opacity, background art blur, font size, density, animations level, compact player | TODO |
+| DC1 | Discord Rich Presence + connect to Discord | Local IPC Rich Presence (track, artist, pack, elapsed); toggle; needs a Discord application ID | DONE (needs the user's Discord application ID) |
+| TH1 | More appearance/theme settings | More accents, custom gradient, glass blur/opacity, background art blur, font size, density, animations level, compact player | DONE |
 
 ## 7. Cross-device and performance (Phases 7–8)
 
@@ -107,7 +107,7 @@ effect, plus a per-pack *intensity* macro. Built-ins are read-only; edits save a
 | X2 | Wi-Fi file sharing between devices | LAN transfer with pairing code, encrypted, user-approved | TODO |
 | X3 | Same account on two devices syncs | Needs a sync server (§12 ALT-4) | ALT |
 | LT1 | Ultra-light mode "< 5 MB RAM" | §12 ALT-2 | ALT |
-| LT2 | Many optimisation features you can enable/disable | Toggles: visualiser, animations, blur, artwork size, analysis FPS, background analysis, tray-only playback | TODO |
+| LT2 | Many optimisation features you can enable/disable | Toggles: visualiser, animations, blur, artwork size, analysis FPS, background analysis, tray-only playback | DONE |
 
 ## 8. Polish (Phase 9)
 

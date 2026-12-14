@@ -1,6 +1,7 @@
 import { AnimatePresence, motion } from "framer-motion";
 import { useEffect } from "react";
-import { api, on } from "./lib/api";
+import { api, artSrc, on } from "./lib/api";
+import { BUILTIN_PACKS, usePackUi } from "./lib/packs";
 import { usePlayer } from "./store/player";
 import { useUi } from "./store/ui";
 import { Sidebar, TitleBar } from "./components/Chrome";
@@ -11,6 +12,8 @@ import { HomePage } from "./pages/Home";
 import { DiscoverPage } from "./pages/Discover";
 import { SearchPage } from "./pages/Search";
 import { TikTokPage } from "./pages/TikTok";
+import { WrappedPage } from "./pages/Wrapped";
+import { ProfilePage } from "./pages/Profile";
 import { FavouritesPage, LibraryPage, PlaylistPage, PlaylistsPage, RecentPage } from "./pages/Library";
 import { EqualizerPage, NowPlayingPage } from "./pages/NowPlaying";
 import { SettingsPage } from "./pages/Settings";
@@ -85,6 +88,8 @@ function Page() {
     case "viral": return <ViralAudioPage />;
     case "search": return <SearchPage initial={route.q} />;
     case "tiktok": return <TikTokPage />;
+    case "wrapped": return <WrappedPage />;
+    case "profile": return <ProfilePage />;
     case "settings": return <SettingsPage />;
     case "nowplaying": return <NowPlayingPage />;
   }
@@ -92,7 +97,7 @@ function Page() {
 
 function MainApp() {
   const route = useUi((s) => s.route);
-  const fullHeight = ["library", "playlist", "favourites", "settings", "recent", "equalizer", "soundcloud", "viral", "search", "discover", "tiktok"].includes(route.name);
+  const fullHeight = ["library", "playlist", "favourites", "settings", "recent", "equalizer", "soundcloud", "viral", "search", "discover", "tiktok", "wrapped", "profile"].includes(route.name);
   useKeyboard();
   useEffect(() => {
     (async () => {
@@ -108,7 +113,9 @@ function MainApp() {
   }, []);
 
   return (
-    <div className="relative flex h-full flex-col overflow-hidden bg-[radial-gradient(1200px_600px_at_15%_-10%,rgb(var(--accent)/0.14),transparent_60%),radial-gradient(900px_500px_at_100%_0%,rgb(var(--accent2)/0.08),transparent_55%)]">
+    <div className="app-bg relative flex h-full flex-col overflow-hidden">
+      <ArtBackground />
+      <DiscordBridge />
       <TitleBar />
       <div className="relative flex min-h-0 flex-1">
         <Sidebar />
@@ -133,6 +140,52 @@ function MainApp() {
       <Toasts />
     </div>
   );
+}
+
+/** "Album art" background: the playing track's artwork, heavily blurred. */
+function ArtBackground() {
+  const bg = useUi((s) => s.settings.background);
+  const lite = useUi((s) => s.settings.liteMode);
+  const art = usePlayer((s) => s.current?.artwork ?? null);
+  const src = artSrc(art);
+  if (bg !== "artwork" || lite || !src) return null;
+  return <div className="app-art-bg" style={{ backgroundImage: `url("${src}")` }} />;
+}
+
+/** Keeps Discord Rich Presence in step with playback (only sends when something changes). */
+function DiscordBridge() {
+  const enabled = useUi((s) => s.settings.discordEnabled);
+  useEffect(() => {
+    if (!enabled) { api.discordPresence(null).catch(() => {}); return; }
+    let lastKey = "";
+    let lastPos = 0;
+    let lastAt = 0;
+    const send = () => {
+      const p = usePlayer.getState();
+      const t = p.current;
+      const playing = p.status.state === "playing" && !!t;
+      const speed = p.params.bypass ? 1 : p.params.speed;
+      const packId = p.params.bypass ? null : usePackUi.getState().packId;
+      const pack = packId ? [...useUi.getState().settings.customPacks, ...BUILTIN_PACKS].find((x) => x.id === packId)?.name : null;
+      const detail = [pack, Math.abs(speed - 1) > 0.005 ? `${speed.toFixed(2)}x` : null].filter(Boolean).join(" · ") || null;
+      const pos = p.status.position;
+      const key = JSON.stringify([t?.id, playing, speed, detail]);
+      // Re-send on changes, or when the position jumps (seek) beyond normal progress.
+      const expected = lastPos + ((performance.now() - lastAt) / 1000) * speed;
+      if (key === lastKey && Math.abs(pos - expected) < 3) return;
+      lastKey = key;
+      lastPos = pos;
+      lastAt = performance.now();
+      api.discordPresence(t ? {
+        title: t.title, artist: t.artist ?? t.scUser ?? null, detail, playing,
+        position: pos / speed, duration: p.status.duration ? p.status.duration / speed : null, url: p.info?.sourceUrl ?? t.scPermalink ?? null,
+      } : null).catch(() => {});
+    };
+    const id = window.setInterval(send, 2000);
+    send();
+    return () => window.clearInterval(id);
+  }, [enabled]);
+  return null;
 }
 
 export default function App() {

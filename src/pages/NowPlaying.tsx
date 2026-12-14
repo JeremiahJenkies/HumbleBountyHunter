@@ -3,7 +3,7 @@ import { openUrl } from "@tauri-apps/plugin-opener";
 import { ExternalLink, Heart, ListPlus, Pause, Play, Repeat, Repeat1, Shuffle, SkipBack, SkipForward, SlidersHorizontal, Volume2 } from "lucide-react";
 import { artSrc } from "../lib/api";
 import { EQ_LABELS, EQ_PRESETS, fmtTime, PRESET_BASE } from "../lib/format";
-import { BUILTIN_PACKS, matchPack, type AudioPack } from "../lib/packs";
+import { BUILTIN_PACKS, matchPack, usePackUi, type AudioPack } from "../lib/packs";
 import { applyPack } from "./ViralAudio";
 import { DEFAULT_PEQ, usePlayer } from "../store/player";
 import { BAND_COLORS, EqGraph, fmtHz, usesGain } from "../components/EqGraph";
@@ -241,7 +241,7 @@ export function SoundPresets({ compact = false, onPick }: { compact?: boolean; o
         </div>
       )}
       <div className="flex flex-wrap gap-1.5">
-        <button className={`chip ${compact ? "h-6 px-2.5 text-[11.5px]" : ""} ${!active && !params.bypass && params.speed === 1 && params.reverbMix === 0 ? "chip-on" : ""}`} onClick={() => { usePlayer.getState().setParams({ ...PRESET_BASE }); onPick?.(); }}>Normal</button>
+        <button className={`chip ${compact ? "h-6 px-2.5 text-[11.5px]" : ""} ${!active && !params.bypass && params.speed === 1 && params.reverbMix === 0 ? "chip-on" : ""}`} onClick={() => { usePlayer.getState().setParams({ ...PRESET_BASE }); usePackUi.setState({ packId: null }); onPick?.(); }}>Normal</button>
         {list.map((pr) => <button key={pr.id} title={pr.desc} className={`chip ${compact ? "h-6 px-2.5 text-[11.5px]" : ""} ${active === pr.id ? "chip-on" : ""}`} onClick={() => pick(pr)}>{pr.name}</button>)}
         {compact && <button className="chip h-6 px-2.5 text-[11.5px] text-accent2" onClick={() => { go({ name: "viral" }); onPick?.(); }}>More…</button>}
       </div>

@@ -96,8 +96,15 @@ pub fn library_clear_history(s: S) -> AppResult<()> {
 }
 
 #[tauri::command]
-pub fn library_record_play(s: S, track_id: i64, seconds: f64, speed: f64) -> AppResult<()> {
-    db::record_play(&s.db.lock(), track_id, seconds, speed)
+pub fn library_record_play(s: S, track_id: i64, seconds: f64, speed: f64, pack: Option<String>) -> AppResult<()> {
+    db::record_play_with(&s.db.lock(), track_id, seconds, speed, pack.as_deref().filter(|p| !p.is_empty()))
+}
+
+/// Listening summary for [start, end) (unix seconds). `tz_offset_min` = minutes east of UTC, so
+/// days and hours are the listener's own.
+#[tauri::command]
+pub fn listening_summary(s: S, start: i64, end: i64, tz_offset_min: Option<i64>) -> AppResult<crate::stats::Summary> {
+    crate::stats::summary(&s.db.lock(), start, end, tz_offset_min.unwrap_or(0))
 }
 
 #[tauri::command]
@@ -323,6 +330,9 @@ pub fn settings_set(app: AppHandle, s: S, key: String, value: Value) -> AppResul
     db::setting_set(&s.db.lock(), &key, &value)?;
     if key == "watchFolders" {
         set_watching(&app, value.as_bool().unwrap_or(true));
+    }
+    if key == "visualiserFps" || key == "liteMode" {
+        s.refresh_visualiser();
     }
     Ok(())
 }
@@ -1455,4 +1465,28 @@ pub fn providers_remember(s: S, tracks: Vec<UnifiedTrack>) -> AppResult<Vec<i64>
             other => Err(AppError::msg(format!("{other} tracks are played through their own page"))),
         })
         .collect()
+}
+
+// ============================================================ discord
+
+#[tauri::command]
+pub fn discord_configure(s: S, enabled: bool, app_id: Option<String>) -> AppResult<()> {
+    let app_id = app_id.map(|x| x.trim().to_string()).filter(|x| !x.is_empty());
+    if let Some(id) = &app_id {
+        if !(id.len() >= 15 && id.chars().all(|c| c.is_ascii_digit())) {
+            return Err(AppError::msg("A Discord application ID is a long number (Developer Portal → your app → Application ID)"));
+        }
+    }
+    {
+        let c = s.db.lock();
+        db::setting_set(&c, "discordEnabled", &json!(enabled))?;
+        db::setting_set(&c, "discordAppId", &json!(app_id.clone().unwrap_or_default()))?;
+    }
+    let _ = s.discord.lock().send(crate::discord::Msg::Configure { enabled, app_id });
+    Ok(())
+}
+
+#[tauri::command]
+pub fn discord_presence(s: S, presence: Option<crate::discord::Presence>) {
+    let _ = s.discord.lock().send(crate::discord::Msg::Update(presence));
 }

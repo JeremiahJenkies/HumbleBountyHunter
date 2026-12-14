@@ -107,6 +107,12 @@ export interface UnifiedTrack {
 export interface ProviderInfo { id: string; name: string; connected: boolean; needs: string | null; canSearch: boolean; canPlay: boolean; canModifyAudio: string }
 export interface ProviderEntity { id: string; extId: string; providerId: string; kind: "artist" | "album"; name: string; artist: string | null; image: string | null; url: string | null; releaseDate: string | null }
 export interface SearchResult { tracks: UnifiedTrack[]; artists: ProviderEntity[]; albums: ProviderEntity[]; errors: Record<string, string>; more: string[] }
+export interface Ranked<T> { item: T; minutes: number; plays: number }
+export interface ListeningSummary {
+  start: number; end: number; minutes: number; plays: number; tracks: number; artists: number; daysListened: number; longestStreak: number;
+  peakHour: number | null; byHour: number[]; byDay: number[]; topTracks: Ranked<Track>[]; topArtists: Ranked<{ name: string; artwork: string | null; share: number }>[];
+  topGenres: Ranked<string>[]; topPacks: Ranked<string>[]; favouriteSpeed: number | null; alteredSpeedShare: number; newDiscoveries: number; recommended: Track[];
+}
 export interface DiscoverSection { id: string; title: string; subtitle: string; provider: string; tracks: UnifiedTrack[]; error: string | null }
 export interface VizFrame { bands: number[]; wave: number[]; bass: number; mid: number; treble: number; level: number; beat: boolean }
 export type EngineEvent =
@@ -141,7 +147,7 @@ export const api = {
   home: () => invoke<HomeData>("library_home"),
   history: (limit = 200, offset = 0) => invoke<HistoryEntry[]>("library_history", { limit, offset }),
   clearHistory: () => invoke<void>("library_clear_history"),
-  recordPlay: (trackId: number, seconds: number, speed: number) => invoke<void>("library_record_play", { trackId, seconds, speed }),
+  recordPlay: (trackId: number, seconds: number, speed: number, pack?: string | null) => invoke<void>("library_record_play", { trackId, seconds, speed, pack: pack ?? null }),
   setFavourite: (trackId: number, favourite: boolean) => invoke<void>("library_set_favourite", { trackId, favourite }),
   editTrack: (id: number, edit: Partial<{ title: string; artist: string; album: string; genre: string; year: number; trackNo: number }>, writeToFile: boolean) =>
     invoke<void>("library_edit_track", { id, edit, writeToFile }),
@@ -183,6 +189,10 @@ export const api = {
   waveform: (trackId: number, points = 600) => invoke<number[]>("player_waveform", { trackId, points }),
   devices: () => invoke<{ devices: string[]; current: string | null }>("audio_devices"),
   setDevice: (name: string | null) => invoke<string>("audio_set_device", { name }),
+  listeningSummary: (start: number, end: number, tzOffsetMin: number) => invoke<ListeningSummary>("listening_summary", { start, end, tzOffsetMin }),
+  discordConfigure: (enabled: boolean, appId: string | null) => invoke<void>("discord_configure", { enabled, appId }),
+  discordPresence: (presence: { title: string; artist: string | null; detail: string | null; playing: boolean; position: number; duration: number | null; url: string | null } | null) =>
+    invoke<void>("discord_presence", { presence }),
   tapeStop: () => invoke<void>("player_tape_stop"),
   providers: () => invoke<ProviderInfo[]>("providers_list"),
   jamendoSetClientId: (clientId: string | null) => invoke<boolean>("jamendo_set_client_id", { clientId }),

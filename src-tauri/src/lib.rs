@@ -8,6 +8,8 @@ mod shortcuts;
 mod soundcloud;
 pub mod providers;
 mod watcher;
+mod stats;
+mod discord;
 mod tray;
 
 use std::path::PathBuf;
@@ -31,6 +33,7 @@ pub struct AppState {
     pub jamendo: providers::jamendo::Jamendo,
     /// Folder watcher control (None when watching is off).
     pub watch_tx: Mutex<Option<std::sync::mpsc::Sender<watcher::WatchCmd>>>,
+    pub discord: Mutex<std::sync::mpsc::Sender<discord::Msg>>,
     pub scan_cancel: Mutex<Option<Arc<AtomicBool>>>,
     pub current_track: AtomicI64,
     pub gaming: AtomicBool,
@@ -48,7 +51,9 @@ impl AppState {
     /// Analysis only runs while someone can see it, and never in Gaming Mode.
     pub fn refresh_visualiser(&self) {
         let on = self.viz_wanted.load(Relaxed) && self.main_visible.load(Relaxed) && !self.gaming.load(Relaxed);
-        self.engine.set_visualiser(on, 60);
+        let fps = db::setting_get(&self.db.lock(), "visualiserFps").ok().flatten().and_then(|v| v.as_u64()).unwrap_or(60) as u32;
+        let lite = self.setting_bool("liteMode", false);
+        self.engine.set_visualiser(on, if lite { fps.min(30) } else { fps });
     }
 }
 
@@ -171,6 +176,7 @@ pub fn run() {
                 sc: soundcloud::SoundCloud::new(cache_dir.clone()),
                 jamendo: providers::jamendo::Jamendo::new(jamendo_id),
                 watch_tx: Mutex::new(None),
+                discord: Mutex::new(discord::spawn()),
                 cache_dir,
                 data_dir,
                 engine,
@@ -185,6 +191,11 @@ pub fn run() {
             commands::restore_audio_settings(&state);
             app.manage(state);
             commands::set_watching(&handle, app.state::<AppState>().setting_bool("watchFolders", true));
+            {
+                let st = app.state::<AppState>();
+                let id = db::setting_get(&st.db.lock(), "discordAppId").ok().flatten().and_then(|v| v.as_str().map(String::from));
+                let _ = st.discord.lock().send(discord::Msg::Configure { enabled: st.setting_bool("discordEnabled", false), app_id: id });
+            }
 
             tray::build(&handle)?;
             shortcuts::apply_saved(&handle);
@@ -261,6 +272,9 @@ pub fn run() {
             commands::library_history,
             commands::library_clear_history,
             commands::library_record_play,
+            commands::listening_summary,
+            commands::discord_configure,
+            commands::discord_presence,
             commands::library_set_favourite,
             commands::library_edit_track,
             commands::library_remove_tracks,

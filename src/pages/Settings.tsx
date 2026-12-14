@@ -6,7 +6,7 @@ import { useEffect, useState, type ReactNode } from "react";
 import { api, type ProviderInfo, type AudioDiagnostics, type TrackFileInfo, type Folder, type ScAccount, type ScStatus, type ShortcutConfig } from "../lib/api";
 import { fmtAgo, fmtSpeed, SPEED_PRESETS } from "../lib/format";
 import { audioEventLog, usePlayer } from "../store/player";
-import { toast, useUi } from "../store/ui";
+import { toast, useUi, type Settings } from "../store/ui";
 import { Logo } from "../components/Chrome";
 import { Artwork, PageHeader, Slider, Toggle } from "../components/ui";
 import { pickFolders } from "./Home";
@@ -16,7 +16,7 @@ const SECTIONS = [
   { id: "appearance", label: "Appearance", icon: Palette },
   { id: "gaming", label: "Gaming & shortcuts", icon: Gamepad2 },
   { id: "library", label: "Library", icon: Library },
-  { id: "sources", label: "Music sources", icon: Radio },
+  { id: "sources", label: "Sources & Discord", icon: Radio },
   { id: "soundcloud", label: "SoundCloud", icon: Cloud },
   { id: "about", label: "About", icon: Info },
 ];
@@ -58,7 +58,7 @@ export function SettingsPage() {
         {section === "appearance" && <AppearanceSettings />}
         {section === "gaming" && <GamingSettings />}
         {section === "library" && <LibrarySettings />}
-        {section === "sources" && <SourcesSettings />}
+        {section === "sources" && <><SourcesSettings /><DiscordSettings /></>}
         {section === "soundcloud" && <SoundCloudSettings />}
         {section === "about" && <About />}
       </div>
@@ -226,27 +226,103 @@ function SourcesSettings() {
   );
 }
 
+/** Discord Rich Presence ("Listening to SONORA"). */
+function DiscordSettings() {
+  const { settings: s } = useUi();
+  const [id, setId] = useState(s.discordAppId);
+  const [on, setOn] = useState(s.discordEnabled);
+  const apply = async (enabled: boolean, appId: string) => {
+    try {
+      await api.discordConfigure(enabled, appId || null);
+      useUi.setState((st) => ({ settings: { ...st.settings, discordEnabled: enabled, discordAppId: appId } }));
+      setOn(enabled);
+      toast(enabled ? "Discord status on — it appears while Discord is open" : "Discord status off", "info", 2500);
+    } catch (e) {
+      toast(String(e), "error", 6000);
+    }
+  };
+  return (
+    <Card title="Discord" desc="Show what you're listening to on your Discord profile: song, artist, your Audio Pack and speed, with a live progress bar. Uses the Discord app on this PC; nothing else is shared.">
+      <Line label="Show on Discord" desc={id ? "Updates within a few seconds; clears when you pause." : "Add an application ID first."}>
+        <Toggle label="Discord Rich Presence" on={on} onChange={(v) => id ? apply(v, id) : toast("Add your Discord application ID first", "error")} />
+      </Line>
+      <Line label="Discord application ID" desc={<>At <button className="text-accent2 hover:underline" onClick={() => openUrl("https://discord.com/developers/applications")}>discord.com/developers</button> create an app named SONORA (that name shows as “Listening to SONORA”), copy its Application ID. Optional: under Rich Presence → Art Assets upload an image named <code>sonora</code>.</>}>
+        <form className="flex gap-2" onSubmit={(e) => { e.preventDefault(); apply(true, id.trim()); }}>
+          <input className="input w-[200px]" inputMode="numeric" placeholder="e.g. 1234567890123456789" value={id} onChange={(e) => setId(e.target.value.replace(/[^0-9]/g, ""))} aria-label="Discord application ID" />
+          <button className="btn-primary" type="submit" disabled={!id.trim()}>Save</button>
+        </form>
+      </Line>
+    </Card>
+  );
+}
+
 function AppearanceSettings() {
   const { settings: s, setSetting } = useUi();
-  const accents = [["violet", "#8b5cf6", "#38bdf8"], ["blue", "#3b82f6", "#22d3ee"], ["teal", "#14b8a6", "#7dd3fc"], ["rose", "#ec4899", "#a78bfa"], ["amber", "#f59e0b", "#f472b6"]];
+  const accents = [
+    ["violet", "#8b5cf6", "#38bdf8"], ["blue", "#3b82f6", "#22d3ee"], ["teal", "#14b8a6", "#7dd3fc"], ["rose", "#ec4899", "#a78bfa"],
+    ["amber", "#f59e0b", "#f472b6"], ["emerald", "#10b981", "#a3e635"], ["sunset", "#f97316", "#ec4899"], ["ice", "#7dd3fc", "#c4b5fd"],
+    ["crimson", "#e11d48", "#fb923c"], ["mono", "#94a3b8", "#e2e8f0"],
+  ];
+  const themes: [Settings["theme"], string, string][] = [["dark", "Dark", "#0b0c12"], ["midnight", "Midnight (OLED)", "#000"], ["slate", "Slate", "#111827"], ["deep-ocean", "Deep ocean", "#06131f"], ["plum", "Plum", "#140a1c"]];
+  const custom = !!s.customAccent;
   return (
-    <Card title="Appearance">
-      <Line label="Theme" desc="Midnight uses true black for OLED screens.">
-        <div className="flex gap-1.5">{(["dark", "midnight"] as const).map((t) => <button key={t} className={`chip capitalize ${s.theme === t ? "chip-on" : ""}`} onClick={() => setSetting("theme", t)}>{t}</button>)}</div>
+    <>
+    <Card title="Theme & colour">
+      <Line label="Theme" desc="Background tone. Midnight uses true black for OLED screens.">
+        <div className="flex flex-wrap justify-end gap-1.5">{themes.map(([id, label, c]) => <button key={id} className={`chip gap-1.5 ${s.theme === id ? "chip-on" : ""}`} onClick={() => setSetting("theme", id)}><span className="h-3 w-3 rounded-full border border-white/20" style={{ background: c }} />{label}</button>)}</div>
       </Line>
-      <Line label="Accent colour">
-        <div className="flex gap-2">
+      <Line label="Accent colour" desc="Gradients, highlights and the visualiser.">
+        <div className="flex flex-wrap justify-end gap-2">
           {accents.map(([id, a, b]) => (
-            <button key={id} aria-label={id} onClick={() => setSetting("accent", id)} className={`grid h-8 w-8 place-items-center rounded-full ring-offset-2 ring-offset-ink-900 transition ${s.accent === id ? "ring-2 ring-white" : ""}`} style={{ background: `linear-gradient(135deg, ${a}, ${b})` }}>
-              {s.accent === id && <Check className="h-4 w-4" />}
+            <button key={id} aria-label={id} title={id} onClick={() => { setSetting("accent", id); setSetting("customAccent", null); setSetting("customAccent2", null); }} className={`grid h-8 w-8 place-items-center rounded-full ring-offset-2 ring-offset-ink-900 transition ${!custom && s.accent === id ? "ring-2 ring-white" : ""}`} style={{ background: `linear-gradient(135deg, ${a}, ${b})` }}>
+              {!custom && s.accent === id && <Check className="h-4 w-4" />}
             </button>
           ))}
         </div>
       </Line>
-      <Line label="Interface animations" desc="Turned off automatically in Gaming Mode."><Toggle label="Animations" on={s.animations} onChange={(v) => setSetting("animations", v)} /></Line>
+      <Line label="Custom colours" desc="Pick your own two gradient colours.">
+        <div className="flex items-center gap-2">
+          <input type="color" aria-label="Accent colour 1" className="h-8 w-10 cursor-pointer rounded-lg border border-white/10 bg-transparent" value={s.customAccent ?? "#8b5cf6"} onChange={(e) => setSetting("customAccent", e.target.value)} />
+          <input type="color" aria-label="Accent colour 2" className="h-8 w-10 cursor-pointer rounded-lg border border-white/10 bg-transparent" value={s.customAccent2 ?? "#38bdf8"} onChange={(e) => setSetting("customAccent2", e.target.value)} />
+          {custom && <button className="btn h-8" onClick={() => { setSetting("customAccent", null); setSetting("customAccent2", null); }}>Use preset</button>}
+        </div>
+      </Line>
+      <Line label="Background" desc="Behind every page.">
+        <div className="flex gap-1.5">{(["aurora", "mesh", "solid", "artwork"] as const).map((b) => <button key={b} className={`chip capitalize ${s.background === b ? "chip-on" : ""}`} onClick={() => setSetting("background", b)}>{b === "artwork" ? "Album art" : b}</button>)}</div>
+      </Line>
+    </Card>
+    <Card title="Glass & layout">
+      <Line label="Glass blur" desc={`${s.glassBlur}px — lower is lighter on older GPUs.`}><div className="w-[200px]"><Slider label="Glass blur" min={0} max={40} step={1} value={s.glassBlur} onChange={(v) => setSetting("glassBlur", Math.round(v))} /></div></Line>
+      <Line label="Panel transparency" desc={s.panelOpacity < 0.6 ? "Very see-through" : s.panelOpacity > 1.4 ? "Solid panels" : "Balanced"}><div className="w-[200px]"><Slider label="Panel opacity" min={0.3} max={2} step={0.05} value={s.panelOpacity} onChange={(v) => setSetting("panelOpacity", v)} /></div></Line>
+      <Line label="Corners">
+        <div className="flex gap-1.5">{(["round", "soft", "sharp"] as const).map((c) => <button key={c} className={`chip capitalize ${s.corners === c ? "chip-on" : ""}`} onClick={() => setSetting("corners", c)}>{c}</button>)}</div>
+      </Line>
+      <Line label="Interface size" desc={`${Math.round(s.fontScale * 100)}% — text, buttons and spacing together.`}>
+        <div className="flex gap-1.5">{[0.9, 1, 1.1, 1.25].map((z) => <button key={z} className={`chip ${s.fontScale === z ? "chip-on" : ""}`} onClick={() => setSetting("fontScale", z)}>{Math.round(z * 100)}%</button>)}</div>
+      </Line>
       <Line label="Compact mode" desc="Denser track lists."><Toggle label="Compact" on={s.compact} onChange={(v) => setSetting("compact", v)} /></Line>
       <Line label="Ambient artwork glow" desc="Blurred album art behind Now Playing."><Toggle label="Ambient artwork" on={s.ambientArtwork} onChange={(v) => setSetting("ambientArtwork", v)} /></Line>
-      <Line label="Visualiser" desc="Analysis only runs while it's on screen."><Toggle label="Visualiser" on={s.visualiserEnabled} onChange={(v) => setSetting("visualiserEnabled", v)} /></Line>
+    </Card>
+    <PerformanceSettings />
+    </>
+  );
+}
+
+/** Optimisation switches for slower PCs. */
+function PerformanceSettings() {
+  const { settings: s, setSetting } = useUi();
+  const lite = s.liteMode;
+  return (
+    <Card title="Performance" desc="Turn things off to make SONORA lighter on older or low-end computers. Audio quality is never reduced.">
+      <Line label="Lite mode" desc="One switch for the lightest interface: no blur, shadows, ambient art or animations, solid background, visualiser capped at 30 fps.">
+        <Toggle label="Lite mode" on={lite} onChange={(v) => setSetting("liteMode", v)} />
+      </Line>
+      <Line label="Interface animations" desc={lite ? "Off in Lite mode." : "Also turned off automatically in Gaming Mode."}><Toggle label="Animations" on={s.animations && !lite} onChange={(v) => setSetting("animations", v)} /></Line>
+      <Line label="Visualiser" desc="Audio analysis only runs while a visualiser is on screen."><Toggle label="Visualiser" on={s.visualiserEnabled} onChange={(v) => setSetting("visualiserEnabled", v)} /></Line>
+      <Line label="Visualiser frame rate" desc={lite ? "Capped at 30 fps in Lite mode." : "Lower uses less CPU."}>
+        <div className="flex gap-1.5">{[24, 30, 60, 120].map((f) => <button key={f} className={`chip ${s.visualiserFps === f ? "chip-on" : ""}`} onClick={() => setSetting("visualiserFps", f)}>{f}</button>)}</div>
+      </Line>
+      <Line label="Glass blur" desc={lite ? "Off in Lite mode." : "Set the strength under Glass & layout; 0 is fastest."}><span className="text-[12px] text-white/40">{lite ? "Off" : `${s.glassBlur}px`}</span></Line>
     </Card>
   );
 }

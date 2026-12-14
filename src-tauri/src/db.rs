@@ -136,6 +136,10 @@ const MIGRATIONS: &[&str] = &[
         UNIQUE(provider, ext_id)
     );
     "#,
+    // v3: which Audio Pack was on for each play (for stats and Wrapped).
+    r#"
+    ALTER TABLE playback_history ADD COLUMN pack TEXT;
+    "#,
 ];
 
 pub fn now() -> i64 {
@@ -466,11 +470,17 @@ pub fn history(c: &Connection, limit: i64, offset: i64) -> AppResult<Vec<History
     Ok(rows)
 }
 
+#[cfg(test)]
 pub fn record_play(c: &Connection, track_id: i64, seconds: f64, speed: f64) -> AppResult<()> {
+    record_play_with(c, track_id, seconds, speed, None)
+}
+
+/// Record a play, with the Audio Pack that was on (if any).
+pub fn record_play_with(c: &Connection, track_id: i64, seconds: f64, speed: f64, pack: Option<&str>) -> AppResult<()> {
     let t = now();
     c.execute(
-        "INSERT INTO playback_history(track_id, played_at, seconds, speed) VALUES (?,?,?,?)",
-        params![track_id, t, seconds, speed],
+        "INSERT INTO playback_history(track_id, played_at, seconds, speed, pack) VALUES (?,?,?,?,?)",
+        params![track_id, t, seconds, speed, pack],
     )?;
     c.execute(
         "UPDATE tracks SET play_count = play_count + 1, last_played = ? WHERE id = ?",

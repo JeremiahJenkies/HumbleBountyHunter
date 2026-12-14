@@ -10,10 +10,35 @@ IDs refer to `SONORA_MASTER_SPEC.md`.
 | 3 | Viral Audio & Audio Packs | V3 new engine stages (delay, saturation, width, modulation, tape stop, reverse, glitch) → V1/V1b built-in packs → V2 per-pack tests → V5/V6 editor, custom & favourite packs → V8 link packs to playlists | 1, 2 (parametric EQ used by packs) | **DONE** (2026-12-14) |
 | 4 | Providers & discovery | M1/M2 provider trait + unified model → L1 licence store → local + SoundCloud adapters → J1 Jamendo → U1 universal search → D1 Discover | — | **BUILT** (2026-12-14); Jamendo live test needs a `client_id`, SoundCloud needs app approval |
 | 5 ← IN PROGRESS | Library | LB1 watched folders, LB2 TikTok data-export import (ALT-1), LB3 queue/smart playlists/artwork, LB4 add-to-playlist redesign | 4 (matching against providers for LB2) | TODO |
-| 6 | Stats, Wrapped, profiles | W1 stats → W2 Wrapped (needs pack usage from 3) → PR1 local profiles → DC1 Discord Rich Presence → TH1 themes | 3, 5 | TODO; Discord application ID needed |
+| 6 | Stats, Wrapped, profiles | W1 stats → W2 Wrapped (needs pack usage from 3) → PR1 local profiles → DC1 Discord Rich Presence → TH1 themes | 3, 5 | **DONE** (2026-12-14); Discord needs the user's app ID |
 | 7 | Performance & Lite mode | LT1 Lite mode + tray-only engine (ALT-2), LT2 optimisation toggles, memory/CPU profiling | 1–6 | TODO |
 | 8 | Cross-device | X1 LAN companion PWA (ALT-3), X2 LAN file sharing; **decision point**: hosted backend for accounts/sync/public profiles/Top listener (ALT-4) | 6, 7 | TODO; needs owner decision |
 | 9 | Polish & release | Windows test matrix, device-switching tests, installer + auto-update, UI refinements, 0.3.0 release | all | TODO |
+
+## Phase 6 delivered
+
+- 30 more TikTok-style packs (82 total) in 8 categories: Slowed & Aesthetic, Fast & Energetic,
+  Phonk & Funk, Moods & Edits, Rooms & Places, Special Effects, Audio Enhancement, More TikTok
+  Styles. Every pack passes the "really changes the audio" engine test.
+- Stats: DB v3 records the Audio Pack with each play; `stats.rs` summary (minutes, songs,
+  artists, days, streak, peak hour, by-hour/day, top songs/artists/genres/packs, favourite speed,
+  share at changed speed, new discoveries, recommended songs). Local-time periods (`periods.ts`).
+- Wrapped page: last/this week, month, year; top song hero, #1 artist with share, favourite
+  speed, top pack, peak hour chart, your sound + packs to try next, recommended songs; sidebar
+  dot when last week's Wrapped is ready.
+- Profile: name, picture (cropped/resized locally), banner image or gradient, bio, show-library
+  toggle, all-time stats, playlists, recent favourites, favourite packs; title-bar profile chip.
+- Discord Rich Presence (`discord.rs`, IPC): "Listening to SONORA", song, artist · pack · speed,
+  live progress bar, "Listen to this track" button for Jamendo/SoundCloud; reconnects when
+  Discord restarts; Settings → Sources & Discord.
+- Appearance: 5 themes, 10 accents + custom two-colour picker, backgrounds (aurora, mesh, solid,
+  album art), glass blur, panel transparency, corner style, interface size.
+- Performance: Lite mode (no blur/shadows/ambient/animations, solid background, visualiser ≤ 30
+  fps), visualiser frame rate, animations, visualiser on/off.
+- Tests: listening summary (period bounds, streak, peak hour, top pack, favourite speed,
+  discoveries, recommendations), local-time periods.
+- Not done here: online accounts (profiles across devices, others' libraries, listener
+  rankings) → Phase 8 decision; Wrapped share image → backlog.
 
 ## Phase 5 delivered so far (LB1, LB2, LB4)
 

@@ -1,6 +1,6 @@
 // Playback state: queue, shuffle/repeat, gapless hand-over, history recording and engine sync.
 import { create } from "zustand";
-import { FX_DEFAULTS, onPlayContext, type PlayContext } from "../lib/packs";
+import { FX_DEFAULTS, onPlayContext, usePackUi, type PlayContext } from "../lib/packs";
 import { api, emit, on, type AudioParams, type EngineEvent, type UnifiedTrack, type LoadInfo, type ScTrack, type Status, type Track } from "../lib/api";
 import { clampSpeed, shuffleOrder, stepSpeed } from "../lib/format";
 import { toast } from "./ui";
@@ -110,7 +110,7 @@ function flushListen() {
   if (!t) return;
   const need = Math.min(30, Math.max(5, t.duration * 0.5));
   if (s.listened >= need) {
-    api.recordPlay(t.id, s.listened, s.params.speed).catch(() => {});
+    api.recordPlay(t.id, s.listened, s.params.speed, s.params.bypass ? null : usePackUi.getState().packId).catch(() => {});
   }
   usePlayer.setState({ listened: 0 });
 }

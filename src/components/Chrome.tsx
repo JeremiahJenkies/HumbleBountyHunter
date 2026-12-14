@@ -1,12 +1,14 @@
 // Window title bar and navigation sidebar.
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import {
-  Clock, Cloud, Compass, Gamepad2, Heart, Home, Library, ListMusic, Minus, PictureInPicture2, Search, Settings, SlidersHorizontal, Sparkles, Music2, Square, X,
+  Clock, Cloud, Compass, Gamepad2, Heart, Home, Library, ListMusic, Minus, PictureInPicture2, Search, Settings, SlidersHorizontal, Sparkles, Music2, Gift, Square, X,
 } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { api, isTauri, type Playlist } from "../lib/api";
 import { usePlayer } from "../store/player";
 import { useUi, type Route } from "../store/ui";
+import { period, toUnix, tzOffsetMin } from "../lib/periods";
+import { Avatar, DEFAULT_PROFILE } from "../pages/Profile";
 import { Artwork } from "./ui";
 
 export function TitleBar() {
@@ -90,6 +92,10 @@ export function TitleBar() {
       </div>
       <div className="flex-1" />
       <div className="no-drag flex items-center gap-1">
+        <button className="mr-1 flex items-center gap-2 rounded-full py-1 pl-1 pr-3 transition hover:bg-white/[0.06]" onClick={() => go({ name: "profile" })} title="Your profile">
+          <Avatar profile={{ ...DEFAULT_PROFILE, ...settings.profile }} size={28} />
+          <span className="max-w-[120px] truncate text-[12.5px] font-medium text-white/80">{settings.profile?.name || "Set up profile"}</span>
+        </button>
         <button
           className={`chip h-8 ${gaming ? "chip-on" : ""}`}
           onClick={() => setGaming(!gaming)}
@@ -135,6 +141,7 @@ const NAV: { route: Route; label: string; icon: typeof Home }[] = [
   { route: { name: "recent" }, label: "Recently Played", icon: Clock },
   { route: { name: "viral" }, label: "Viral Audio", icon: Sparkles },
   { route: { name: "tiktok" }, label: "TikTok Favourites", icon: Music2 },
+  { route: { name: "wrapped" }, label: "Wrapped", icon: Gift },
   { route: { name: "equalizer" }, label: "Equalizer", icon: SlidersHorizontal },
   { route: { name: "settings" }, label: "Settings", icon: Settings },
 ];
@@ -147,6 +154,15 @@ export function Sidebar() {
   useEffect(() => {
     api.playlists().then(setPlaylists).catch(() => {});
   }, [libraryVersion]);
+
+  // A dot on Wrapped when last week's summary is ready and hasn't been opened.
+  const [wrappedNew, setWrappedNew] = useState(false);
+  const wrappedSeen = useUi((s) => s.settings.wrappedSeen);
+  useEffect(() => {
+    const p = period("week", 1);
+    if (wrappedSeen === p.key) { setWrappedNew(false); return; }
+    api.listeningSummary(toUnix(p.start), toUnix(p.end), tzOffsetMin()).then((s) => setWrappedNew(s.plays > 0)).catch(() => {});
+  }, [wrappedSeen]);
 
   const active = (r: Route) => r.name === route.name || (r.name === "playlists" && route.name === "playlist");
 
@@ -164,6 +180,7 @@ export function Sidebar() {
           {active(r) && <span className="absolute left-0 top-2.5 h-5 w-[3px] rounded-full bg-gradient-to-b from-accent to-accent2" />}
           <Icon className={`h-[18px] w-[18px] ${active(r) ? "text-accent2" : ""}`} />
           {label}
+          {r.name === "wrapped" && wrappedNew && <span className="ml-auto h-2 w-2 rounded-full bg-accent2 shadow-[0_0_8px] shadow-accent2" aria-label="New Wrapped ready" />}
         </button>
       ))}
       <div className="mb-2 mt-5 flex items-center justify-between px-3">

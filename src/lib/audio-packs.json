@@ -3,6 +3,9 @@
  "categories": [
   "Slowed & Aesthetic",
   "Fast & Energetic",
+  "Phonk & Funk",
+  "Moods & Edits",
+  "Rooms & Places",
   "Special Effects",
   "Audio Enhancement",
   "More TikTok Styles"
@@ -377,7 +380,7 @@
   {
    "id": "underwater",
    "name": "Underwater",
-   "category": "More TikTok Styles",
+   "category": "Rooms & Places",
    "desc": "Muffled and wobbling, like you're under the surface",
    "params": {
     "lowpassHz": 600,
@@ -391,7 +394,7 @@
   {
    "id": "lofi-room",
    "name": "Lo-fi Room",
-   "category": "More TikTok Styles",
+   "category": "Rooms & Places",
    "desc": "Slightly slow, dusty and warm",
    "params": {
     "speed": 0.92,
@@ -405,7 +408,7 @@
   {
    "id": "car-speakers",
    "name": "Car Speakers",
-   "category": "More TikTok Styles",
+   "category": "Rooms & Places",
    "desc": "Boomy bass, small cabin, narrow image",
    "params": {
     "bassDb": 7,
@@ -419,7 +422,7 @@
   {
    "id": "concert-hall",
    "name": "Concert Hall",
-   "category": "More TikTok Styles",
+   "category": "Rooms & Places",
    "desc": "Live-room size and width",
    "params": {
     "reverbMix": 0.55,
@@ -433,7 +436,7 @@
   {
    "id": "phone-speaker",
    "name": "Phone Speaker",
-   "category": "More TikTok Styles",
+   "category": "Rooms & Places",
    "desc": "Tiny, thin, mono speaker",
    "params": {
     "highpassHz": 700,
@@ -478,7 +481,7 @@
   {
    "id": "bass-boosted",
    "name": "Bass Boosted",
-   "category": "More TikTok Styles",
+   "category": "Phonk & Funk",
    "desc": "Maximum low end, kept clean by the limiter",
    "params": {
     "bassDb": 10,
@@ -488,7 +491,7 @@
   {
    "id": "slowed-bass",
    "name": "Slowed + Bass",
-   "category": "More TikTok Styles",
+   "category": "Phonk & Funk",
    "desc": "0.82x with heavy low end",
    "params": {
     "speed": 0.82,
@@ -512,7 +515,7 @@
   {
    "id": "ethereal",
    "name": "Ethereal",
-   "category": "More TikTok Styles",
+   "category": "Moods & Edits",
    "desc": "Shimmering, endless and wide",
    "params": {
     "speed": 0.9,
@@ -531,7 +534,7 @@
   {
    "id": "distant-radio",
    "name": "Distant Radio",
-   "category": "More TikTok Styles",
+   "category": "Rooms & Places",
    "desc": "An old radio in another room",
    "params": {
     "highpassHz": 500,
@@ -545,7 +548,7 @@
   {
    "id": "club-bass",
    "name": "Club Bass",
-   "category": "More TikTok Styles",
+   "category": "Phonk & Funk",
    "desc": "Big room low end and space",
    "params": {
     "bassDb": 8,
@@ -559,7 +562,7 @@
   {
    "id": "bedroom-pop",
    "name": "Bedroom Pop",
-   "category": "More TikTok Styles",
+   "category": "Moods & Edits",
    "desc": "Soft chorus, gentle warmth",
    "params": {
     "speed": 0.96,
@@ -574,7 +577,7 @@
   {
    "id": "airy-vocals",
    "name": "Airy Vocals",
-   "category": "More TikTok Styles",
+   "category": "Moods & Edits",
    "desc": "Breathy top end, clean lows",
    "params": {
     "trebleDb": 5,
@@ -586,7 +589,7 @@
   {
    "id": "midnight-drive",
    "name": "Midnight Drive",
-   "category": "More TikTok Styles",
+   "category": "Moods & Edits",
    "desc": "Slowed, warm, echoing night drive",
    "params": {
     "speed": 0.9,
@@ -601,7 +604,7 @@
   {
    "id": "rain-window",
    "name": "Rain on the Window",
-   "category": "More TikTok Styles",
+   "category": "Rooms & Places",
    "desc": "Slow and muffled with a soft hiss",
    "params": {
     "speed": 0.88,
@@ -615,7 +618,7 @@
   {
    "id": "stadium",
    "name": "Stadium",
-   "category": "More TikTok Styles",
+   "category": "Rooms & Places",
    "desc": "Massive space with slap-back echo",
    "params": {
     "reverbMix": 0.5,
@@ -665,7 +668,7 @@
   {
    "id": "stutter-drop",
    "name": "Stutter Drop",
-   "category": "More TikTok Styles",
+   "category": "Phonk & Funk",
    "desc": "Frequent stutters over punchy bass",
    "params": {
     "glitchRate": 3,
@@ -676,7 +679,7 @@
   {
    "id": "tunnel",
    "name": "Tunnel",
-   "category": "More TikTok Styles",
+   "category": "Rooms & Places",
    "desc": "Muffled with short metallic echoes",
    "params": {
     "lowpassHz": 1800,
@@ -697,6 +700,397 @@
     "autopanRate": 0.12,
     "reverbMix": 0.4,
     "reverbSize": 0.85
+   }
+  },
+  {
+   "id": "slowed-reverb-bass",
+   "name": "Slowed + Reverb + Bass",
+   "category": "More TikTok Styles",
+   "desc": "Viral slowed edit with a heavy low end",
+   "params": {
+    "speed": 0.8,
+    "preservePitch": false,
+    "reverbMix": 0.45,
+    "reverbSize": 0.85,
+    "bassDb": 6
+   }
+  },
+  {
+   "id": "extra-slowed",
+   "name": "Extra Slowed",
+   "category": "More TikTok Styles",
+   "desc": "0.55x, dreamy, barely moving",
+   "params": {
+    "speed": 0.55,
+    "preservePitch": false,
+    "reverbMix": 0.55,
+    "reverbSize": 0.9
+   }
+  },
+  {
+   "id": "sped-up-bass",
+   "name": "Sped Up + Bass",
+   "category": "Phonk & Funk",
+   "desc": "1.25x with punchy low end",
+   "params": {
+    "speed": 1.25,
+    "preservePitch": false,
+    "bassDb": 6,
+    "satDrive": 0.15
+   }
+  },
+  {
+   "id": "super-sped",
+   "name": "Super Sped Up",
+   "category": "More TikTok Styles",
+   "desc": "1.5x chipmunk-fast edit",
+   "params": {
+    "speed": 1.5,
+    "preservePitch": false,
+    "trebleDb": 1
+   }
+  },
+  {
+   "id": "anime-edit",
+   "name": "Anime Edit",
+   "category": "Moods & Edits",
+   "desc": "Bright, sped and sparkly for AMV edits",
+   "params": {
+    "speed": 1.15,
+    "preservePitch": false,
+    "trebleDb": 4,
+    "reverbMix": 0.2,
+    "width": 1.3,
+    "modKind": 1,
+    "modMix": 0.2
+   }
+  },
+  {
+   "id": "sigma-phonk",
+   "name": "Sigma Phonk",
+   "category": "Phonk & Funk",
+   "desc": "Dark distorted 808s, slightly slowed",
+   "params": {
+    "speed": 0.92,
+    "preservePitch": false,
+    "bassDb": 9,
+    "satDrive": 0.6,
+    "reverbMix": 0.18,
+    "highpassHz": 30
+   }
+  },
+  {
+   "id": "drift-phonk",
+   "name": "Drift Phonk",
+   "category": "Phonk & Funk",
+   "desc": "Cowbell-era phonk: driven, wide, echoing",
+   "params": {
+    "semitones": -1,
+    "bassDb": 8,
+    "satDrive": 0.55,
+    "width": 1.3,
+    "delayMix": 0.18,
+    "delayMs": 300,
+    "delayPingPong": 1
+   }
+  },
+  {
+   "id": "funk-mandela",
+   "name": "Funk Mandela",
+   "category": "Phonk & Funk",
+   "desc": "Brazilian funk with crushed, pumping bass",
+   "params": {
+    "speed": 1.1,
+    "preservePitch": false,
+    "bassDb": 10,
+    "satDrive": 0.65,
+    "trebleDb": 3,
+    "width": 0.8
+   }
+  },
+  {
+   "id": "jersey-club",
+   "name": "Jersey Club",
+   "category": "Phonk & Funk",
+   "desc": "Bouncy and fast with tight echoes",
+   "params": {
+    "speed": 1.18,
+    "preservePitch": false,
+    "bassDb": 5,
+    "delayMix": 0.15,
+    "delayMs": 125,
+    "delayFeedback": 0.2,
+    "trebleDb": 2
+   }
+  },
+  {
+   "id": "drill-dark",
+   "name": "Dark Drill",
+   "category": "Phonk & Funk",
+   "desc": "Pitched down, sliding 808 weight",
+   "params": {
+    "semitones": -2,
+    "bassDb": 7,
+    "satDrive": 0.3,
+    "reverbMix": 0.15
+   }
+  },
+  {
+   "id": "sad-edit",
+   "name": "Sad Edit",
+   "category": "Moods & Edits",
+   "desc": "Slowed, soft and distant",
+   "params": {
+    "speed": 0.85,
+    "preservePitch": false,
+    "lowpassHz": 7000,
+    "reverbMix": 0.5,
+    "reverbSize": 0.85,
+    "trebleDb": -2
+   }
+  },
+  {
+   "id": "heartbreak-lofi",
+   "name": "Heartbreak Lo-fi",
+   "category": "Moods & Edits",
+   "desc": "Warm, dusty, a little wobbly",
+   "params": {
+    "speed": 0.9,
+    "preservePitch": false,
+    "satDrive": 0.2,
+    "wow": 0.3,
+    "vinylNoise": 0.2,
+    "lowpassHz": 6000
+   }
+  },
+  {
+   "id": "late-night-drive",
+   "name": "Late Night Drive",
+   "category": "Moods & Edits",
+   "desc": "Slowed, deep and echoing for night drives",
+   "params": {
+    "speed": 0.86,
+    "preservePitch": false,
+    "bassDb": 5,
+    "reverbMix": 0.4,
+    "delayMix": 0.18,
+    "delayMs": 400,
+    "delayPingPong": 1
+   }
+  },
+  {
+   "id": "2am-bedroom",
+   "name": "2am Bedroom",
+   "category": "Moods & Edits",
+   "desc": "Quiet, muffled, intimate",
+   "params": {
+    "speed": 0.94,
+    "lowpassHz": 4500,
+    "reverbMix": 0.22,
+    "reverbSize": 0.3,
+    "width": 0.8
+   }
+  },
+  {
+   "id": "party-next-door",
+   "name": "Party Next Door",
+   "category": "Rooms & Places",
+   "desc": "Music through the wall",
+   "params": {
+    "lowpassHz": 450,
+    "bassDb": 6,
+    "reverbMix": 0.2,
+    "reverbSize": 0.4,
+    "width": 0.3
+   }
+  },
+  {
+   "id": "airpods-in-pocket",
+   "name": "AirPods in Pocket",
+   "category": "Rooms & Places",
+   "desc": "Tiny, muffled and far away",
+   "params": {
+    "lowpassHz": 900,
+    "highpassHz": 250,
+    "reverbMix": 0.1,
+    "width": 0
+   }
+  },
+  {
+   "id": "bathroom-acoustics",
+   "name": "Bathroom Acoustics",
+   "category": "Rooms & Places",
+   "desc": "Small tiled room reverb",
+   "params": {
+    "reverbMix": 0.5,
+    "reverbSize": 0.35,
+    "trebleDb": 2,
+    "width": 0.9
+   }
+  },
+  {
+   "id": "cathedral",
+   "name": "Cathedral",
+   "category": "Rooms & Places",
+   "desc": "Enormous, slow-decaying space",
+   "params": {
+    "speed": 0.92,
+    "reverbMix": 0.8,
+    "reverbSize": 1,
+    "highpassHz": 50,
+    "width": 1.4
+   }
+  },
+  {
+   "id": "walkie-talkie",
+   "name": "Walkie Talkie",
+   "category": "Rooms & Places",
+   "desc": "Crunchy, band-limited radio voice",
+   "params": {
+    "highpassHz": 900,
+    "lowpassHz": 2600,
+    "satDrive": 0.7,
+    "width": 0,
+    "vinylNoise": 0.2
+   }
+  },
+  {
+   "id": "cassette-90s",
+   "name": "90s Cassette",
+   "category": "More TikTok Styles",
+   "desc": "Hiss, wobble and soft highs",
+   "params": {
+    "satDrive": 0.3,
+    "wow": 0.5,
+    "vinylNoise": 0.3,
+    "lowpassHz": 9000,
+    "width": 0.85
+   }
+  },
+  {
+   "id": "dreamy-chorus",
+   "name": "Dreamy Chorus",
+   "category": "Moods & Edits",
+   "desc": "Lush chorus and shimmer",
+   "params": {
+    "modKind": 1,
+    "modMix": 0.55,
+    "modRate": 0.4,
+    "modDepth": 0.7,
+    "reverbMix": 0.35,
+    "trebleDb": 2,
+    "width": 1.4
+   }
+  },
+  {
+   "id": "wobble-bass",
+   "name": "Wobble Bass",
+   "category": "Phonk & Funk",
+   "desc": "Pulsing tremolo over heavy lows",
+   "params": {
+    "modKind": 3,
+    "modRate": 2,
+    "modDepth": 0.55,
+    "bassDb": 7,
+    "satDrive": 0.2
+   }
+  },
+  {
+   "id": "reverse-reverb",
+   "name": "Reverse Reverb",
+   "category": "More TikTok Styles",
+   "desc": "Ghostly reversed swells",
+   "params": {
+    "reverseMix": 0.5,
+    "reverseMs": 900,
+    "reverbMix": 0.55,
+    "reverbSize": 0.95
+   }
+  },
+  {
+   "id": "glitchcore",
+   "name": "Glitchcore",
+   "category": "More TikTok Styles",
+   "desc": "Fast, stuttering and crunchy",
+   "params": {
+    "speed": 1.2,
+    "preservePitch": false,
+    "glitchRate": 2.5,
+    "glitchMs": 70,
+    "satDrive": 0.35,
+    "trebleDb": 3
+   }
+  },
+  {
+   "id": "hyper-nightcore",
+   "name": "Hyper Nightcore",
+   "category": "More TikTok Styles",
+   "desc": "1.45x with a bright, saturated edge",
+   "params": {
+    "speed": 1.45,
+    "preservePitch": false,
+    "trebleDb": 3,
+    "satDrive": 0.2,
+    "reverbMix": 0.08
+   }
+  },
+  {
+   "id": "slowed-8d-bass",
+   "name": "Slowed 8D + Bass",
+   "category": "Phonk & Funk",
+   "desc": "Slowed, circling and heavy",
+   "params": {
+    "speed": 0.82,
+    "preservePitch": false,
+    "autopanRate": 0.1,
+    "bassDb": 6,
+    "reverbMix": 0.35
+   }
+  },
+  {
+   "id": "echo-vocals",
+   "name": "Echo Vocals",
+   "category": "Moods & Edits",
+   "desc": "Clear vocals with a slap-back echo",
+   "params": {
+    "highpassHz": 90,
+    "trebleDb": 2,
+    "delayMix": 0.25,
+    "delayMs": 180,
+    "delayFeedback": 0.25
+   }
+  },
+  {
+   "id": "deep-voice",
+   "name": "Deep Voice",
+   "category": "More TikTok Styles",
+   "desc": "Same speed, much lower pitch",
+   "params": {
+    "semitones": -5,
+    "bassDb": 3
+   }
+  },
+  {
+   "id": "high-voice",
+   "name": "High Voice",
+   "category": "More TikTok Styles",
+   "desc": "Same speed, higher pitch",
+   "params": {
+    "semitones": 5,
+    "trebleDb": 1
+   }
+  },
+  {
+   "id": "gym-hype",
+   "name": "Gym Hype",
+   "category": "Phonk & Funk",
+   "desc": "Faster, punchy and loud-feeling",
+   "params": {
+    "speed": 1.1,
+    "bassDb": 6,
+    "trebleDb": 3,
+    "satDrive": 0.25,
+    "width": 1.15
    }
   }
  ]

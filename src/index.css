@@ -18,6 +18,40 @@
 :root[data-accent="rose"] { --accent: 236 72 153; --accent2: 167 139 250; }
 :root[data-accent="amber"] { --accent: 245 158 11; --accent2: 244 114 182; }
 :root[data-theme="midnight"] { --bg: #000000; }
+:root { --glass-blur: 24px; --panel-alpha: 1; }
+:root[data-theme="slate"] { --bg: #111827; }
+:root[data-theme="deep-ocean"] { --bg: #06131f; }
+:root[data-theme="plum"] { --bg: #140a1c; }
+:root[data-accent="emerald"] { --accent: 16 185 129; --accent2: 163 230 53; }
+:root[data-accent="sunset"] { --accent: 249 115 22; --accent2: 236 72 153; }
+:root[data-accent="ice"] { --accent: 125 211 252; --accent2: 196 181 253; }
+:root[data-accent="crimson"] { --accent: 225 29 72; --accent2: 251 146 60; }
+:root[data-accent="mono"] { --accent: 148 163 184; --accent2: 226 232 240; }
+
+/* App backgrounds */
+:root[data-background="aurora"] .app-bg, .app-bg {
+  background:
+    radial-gradient(1200px 700px at 10% -10%, rgb(var(--accent) / 0.16), transparent 60%),
+    radial-gradient(900px 600px at 100% 110%, rgb(var(--accent2) / 0.12), transparent 60%),
+    var(--bg);
+}
+:root[data-background="mesh"] .app-bg {
+  background:
+    radial-gradient(600px 400px at 20% 20%, rgb(var(--accent) / 0.22), transparent 70%),
+    radial-gradient(700px 500px at 80% 30%, rgb(var(--accent2) / 0.18), transparent 70%),
+    radial-gradient(800px 600px at 50% 100%, rgb(var(--accent) / 0.14), transparent 70%),
+    var(--bg);
+}
+:root[data-background="solid"] .app-bg, :root[data-background="artwork"] .app-bg { background: var(--bg); }
+.app-art-bg { position: absolute; inset: -10%; background-size: cover; background-position: center; filter: blur(80px) saturate(140%); opacity: 0.32; pointer-events: none; transition: background-image 0.6s; }
+
+/* Corner styles */
+:root[data-corners="soft"] [class*="rounded-"]:not(.rounded-full):not([class*="rounded-md"]) { border-radius: 12px !important; }
+:root[data-corners="sharp"] [class*="rounded-"]:not(.rounded-full) { border-radius: 4px !important; }
+
+/* Lite mode: no blur, no shadows, no ambient layers — cheapest possible rendering. */
+:root[data-lite="on"] .ambient, :root[data-lite="on"] .app-art-bg { display: none !important; }
+:root[data-lite="on"] * { box-shadow: none !important; text-shadow: none !important; }
 
 html, body, #root { height: 100%; }
 body {
@@ -46,15 +80,15 @@ input, textarea, [contenteditable] { user-select: text; }
 
 @layer components {
   .glass {
-    background: linear-gradient(180deg, rgba(255,255,255,0.055), rgba(255,255,255,0.025));
+    background: linear-gradient(180deg, rgba(255,255,255,calc(0.055 * var(--panel-alpha))), rgba(255,255,255,calc(0.025 * var(--panel-alpha))));
     border: 1px solid rgba(255,255,255,0.075);
-    backdrop-filter: blur(22px) saturate(140%);
+    backdrop-filter: blur(var(--glass-blur)) saturate(140%);
     box-shadow: 0 1px 0 0 rgba(255,255,255,0.05) inset, 0 20px 50px -24px rgba(0,0,0,0.75);
   }
   .glass-strong {
-    background: linear-gradient(180deg, rgba(22,23,34,0.86), rgba(14,15,23,0.9));
+    background: linear-gradient(180deg, rgba(22,23,34,calc(0.86 * var(--panel-alpha) + 0.1)), rgba(14,15,23,calc(0.9 * var(--panel-alpha) + 0.08)));
     border: 1px solid rgba(255,255,255,0.08);
-    backdrop-filter: blur(28px) saturate(150%);
+    backdrop-filter: blur(calc(var(--glass-blur) + 4px)) saturate(150%);
   }
   .hairline { border-color: rgba(255,255,255,0.07); }
   .btn {

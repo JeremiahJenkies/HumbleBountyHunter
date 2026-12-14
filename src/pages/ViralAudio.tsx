@@ -2,15 +2,14 @@
 // Every control drives the Rust engine; this page only chooses parameter values.
 import { AudioLines, Check, Disc3, Heart, Link2, Pause, RotateCcw, Save, Search, Sparkles, Trash2 } from "lucide-react";
 import { useEffect, useMemo, useState, type ReactNode } from "react";
-import { create } from "zustand";
 import { api, type AudioParams, type Playlist } from "../lib/api";
-import { BUILTIN_PACKS, matchPack, PACK_CATEGORIES, packParams, snapshotPack, type AudioPack } from "../lib/packs";
+import { BUILTIN_PACKS, usePackUi, matchPack, PACK_CATEGORIES, packParams, snapshotPack, type AudioPack } from "../lib/packs";
 import { usePlayer } from "../store/player";
 import { toast, useUi } from "../store/ui";
 import { PageHeader, Slider, Toggle } from "../components/ui";
 
 /** Which pack was last chosen and at what intensity (kept while the app runs). */
-export const usePackUi = create<{ packId: string | null; intensity: number }>(() => ({ packId: null, intensity: 1 }));
+export { usePackUi };
 
 export function allPacks(): AudioPack[] {
   return [...useUi.getState().settings.customPacks, ...BUILTIN_PACKS];

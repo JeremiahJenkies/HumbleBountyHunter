@@ -1,6 +1,7 @@
 // Audio Packs: named combinations of speed, pitch, tone and effects. Built-ins live in
 // audio-packs.json (shared with the Rust engine tests, so every shipped pack is tested to change
 // the audio). All processing happens in the Rust engine; a pack is only a set of parameter values.
+import { create } from "zustand";
 import data from "./audio-packs.json";
 import type { AudioParams } from "./api";
 
@@ -17,6 +18,9 @@ export interface AudioPack {
 }
 
 export const PACK_CATEGORIES: string[] = data.categories;
+
+/** The pack currently chosen and its intensity (recorded with each play for stats/Wrapped). */
+export const usePackUi = create<{ packId: string | null; intensity: number }>(() => ({ packId: null, intensity: 1 }));
 export const BUILTIN_PACKS: AudioPack[] = data.packs as AudioPack[];
 
 /** Creative-effect defaults (everything off). Mirrors `FX` in engine/src/params.rs. */
@@ -109,6 +113,7 @@ export function onPlayContext(ctx: PlayContext | null) {
     const saved = linked?.saved ?? Object.fromEntries(PACK_KEYS.map((k) => [k, cur[k]]));
     linked = { playlistId: ctx.playlistId, saved };
     hooks.setParams(packParams(pack));
+    usePackUi.setState({ packId: pack.id, intensity: 1 });
     hooks.notify(`Playlist sound: ${pack.name}`);
   } else if (linked) {
     hooks.setParams(linked.saved);
