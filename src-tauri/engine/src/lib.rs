@@ -19,6 +19,7 @@ mod fx;
 mod output;
 pub mod params;
 mod renderer;
+pub mod resample;
 pub mod source;
 pub mod tone;
 
@@ -32,6 +33,7 @@ use crossbeam_channel::{bounded, unbounded, Receiver, Sender};
 use parking_lot::Mutex;
 
 pub use analysis::{Analyzer, VizFrame, BANDS, WAVE_POINTS};
+pub use renderer::PathKind;
 pub use output::list_devices;
 pub use params::{Params, PeqBand, PeqKind, EQ_FREQS, FX, MAX_SPEED, MIN_SPEED, PEQ_BANDS};
 pub use renderer::Renderer;
@@ -89,6 +91,8 @@ pub struct Diag {
     pub limiter_gr_db: params::AtomicF32,
     pub true_peak_db: params::AtomicF32,
     pub src_rate: AtomicU32,
+    /// [`PathKind`] of the sound being heard.
+    pub path: AtomicU8,
 }
 
 impl Default for Diag {
@@ -106,12 +110,13 @@ impl Default for Diag {
             limiter_gr_db: F::zero(),
             true_peak_db: F::new(-120.0),
             src_rate: AtomicU32::new(0),
+            path: AtomicU8::new(0),
         }
     }
 }
 
 /// Snapshot of [`Diag`] for the UI.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug)]
 pub struct Diagnostics {
     pub underruns: u64,
     pub missed_callbacks: u64,
@@ -126,6 +131,8 @@ pub struct Diagnostics {
     pub src_rate: u32,
     pub out_rate: u32,
     pub bypass: bool,
+    /// What the signal path is doing right now.
+    pub path: PathKind,
 }
 
 /// Values the audio thread publishes for the UI.
@@ -178,6 +185,9 @@ pub struct LoadRequest {
     /// Content whose licence forbids modification: speed, pitch and effects are bypassed.
     pub locked: bool,
     pub autoplay: bool,
+    /// Integrated loudness (LUFS) measured in advance. Normalisation then applies one fixed
+    /// gain to the whole track instead of adapting while it plays.
+    pub loudness: Option<f32>,
 }
 
 /// Cloneable handle that drives playback. Shared by [`Engine`] and [`OfflinePlayer`].
@@ -210,12 +220,18 @@ impl Controller {
             track: req.track,
             path: req.path,
             start_secs: req.start_secs,
+            loudness: req.loudness,
         });
     }
 
     /// Queue the track to continue into gaplessly (or clear it).
     pub fn set_next(&self, next: Option<(u64, PathBuf)>) {
-        let _ = self.dec_tx.send(DecCmd::SetNext(next));
+        self.set_next_with(next, None);
+    }
+
+    /// [`Controller::set_next`] with the next track's measured loudness (LUFS), if known.
+    pub fn set_next_with(&self, next: Option<(u64, PathBuf)>, loudness: Option<f32>) {
+        let _ = self.dec_tx.send(DecCmd::SetNext(next.map(|(t, p)| (t, p, loudness))));
     }
 
     pub fn seek(&self, secs: f64) {
@@ -267,6 +283,11 @@ impl Controller {
             src_rate: d.src_rate.load(Relaxed),
             out_rate: self.shared.out_rate.load(Relaxed),
             bypass: self.params.bypass(),
+            path: match d.path.load(Relaxed) {
+                0 => PathKind::BitExact,
+                1 => PathKind::Resampled,
+                _ => PathKind::Stretched,
+            },
         }
     }
 

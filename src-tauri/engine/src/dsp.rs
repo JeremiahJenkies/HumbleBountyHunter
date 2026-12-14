@@ -306,22 +306,15 @@ impl Smooth {
     }
     #[inline]
     pub fn next(&mut self, target: f32) -> f32 {
-        self.value = target + (self.value - target) * self.coef;
+        let v = target + (self.value - target) * self.coef;
+        // Land exactly on the target: in floating point an exponential stalls a few ulps short
+        // (a "unity" gain stuck at 0.99996). Snapping keeps untouched audio bit-exact.
+        self.value = if v == self.value || (v - target).abs() < 1e-6 { target } else { v };
         self.value
     }
-}
-
-/// Soft knee limiter: transparent below 0.9, smoothly bounded above, never exceeds 1.0.
-#[inline]
-pub fn soft_clip(x: f32) -> f32 {
-    const T: f32 = 0.9;
-    let a = x.abs();
-    if a <= T {
-        x
-    } else {
-        let over = (a - T) / (1.0 - T);
-        let y = T + (1.0 - T) * (over / (1.0 + over));
-        y.copysign(x)
+    /// Change the time constant, keeping the current value.
+    pub fn set_ms(&mut self, ms: f32, rate: u32) {
+        self.coef = (-1.0 / (ms * 0.001 * rate as f32)).exp();
     }
 }
 
@@ -515,6 +508,11 @@ impl Limiter {
         self.n
     }
 
+    /// Look-ahead delay in frames.
+    pub fn lookahead(&self) -> usize {
+        self.n
+    }
+
     pub fn begin_block(&mut self) {
         self.gr_db = 0.0;
         self.peak_db = -120.0;
@@ -564,7 +562,13 @@ impl Limiter {
         self.box_buf[self.box_idx] = held;
         self.box_idx = (self.box_idx + 1) % n;
         let target = ((self.box_sum / n as f64) as f32).min(1.0);
-        self.env = if target < self.env { target } else { target + (self.env - target) * self.rel };
+        self.env = if target < self.env {
+            target
+        } else {
+            let e = target + (self.env - target) * self.rel;
+            // Snap when the release stalls short of the target in floating point.
+            if e == self.env || target - e < 1e-6 { target } else { e }
+        };
 
         // Delay the audio by n frames.
         let i = self.d_idx;
@@ -605,14 +609,6 @@ mod tests {
         }
     }
 
-    #[test]
-    fn soft_clip_bounded() {
-        for i in -100..100 {
-            let y = soft_clip(i as f32 * 0.1);
-            assert!(y.abs() <= 1.0);
-        }
-        assert_eq!(soft_clip(0.5), 0.5);
-    }
 
     #[test]
     fn reverb_is_stable() {

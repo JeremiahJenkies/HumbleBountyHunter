@@ -51,7 +51,7 @@ fn fixture(name: &str) -> PathBuf {
 }
 
 fn load(p: &OfflinePlayer, path: &Path) {
-    p.load(LoadRequest { path: path.into(), track: 1, start_secs: 0.0, locked: false, autoplay: true });
+    p.load(LoadRequest { path: path.into(), track: 1, start_secs: 0.0, locked: false, autoplay: true, loudness: None });
 }
 
 /// Render until the engine reports the end (or `max_secs`). Returns the left channel.
@@ -243,7 +243,7 @@ fn locked_tracks_ignore_speed_and_pitch() {
     let mut p = OfflinePlayer::new(OUT_RATE);
     p.params.set_speed(2.0);
     p.params.set_semitones(5.0);
-    p.load(LoadRequest { path: file, track: 9, start_secs: 0.0, locked: true, autoplay: true });
+    p.load(LoadRequest { path: file, track: 9, start_secs: 0.0, locked: true, autoplay: true, loudness: None });
     let (out, ended) = render_all(&mut p, 10.0);
     assert!(ended);
     let secs = out.len() as f32 / OUT_RATE as f32;
@@ -768,4 +768,229 @@ fn delay_and_effect_extremes_stay_bounded_for_minutes() {
             p.set_next(Some((3 + i as u64, file.clone())));
         }
     }
+}
+
+// ------------------------------------------------------------ Transparent signal path
+
+fn write_wav16(path: &Path, rate: u32, frames: usize, f: impl Fn(usize) -> (f32, f32)) {
+    let mut data = Vec::with_capacity(frames * 4);
+    for i in 0..frames {
+        let (l, r) = f(i);
+        data.extend_from_slice(&((l * 32767.0) as i16).to_le_bytes());
+        data.extend_from_slice(&((r * 32767.0) as i16).to_le_bytes());
+    }
+    let mut out = std::fs::File::create(path).unwrap();
+    out.write_all(b"RIFF").unwrap();
+    out.write_all(&(36 + data.len() as u32).to_le_bytes()).unwrap();
+    out.write_all(b"WAVEfmt ").unwrap();
+    out.write_all(&16u32.to_le_bytes()).unwrap();
+    out.write_all(&1u16.to_le_bytes()).unwrap();
+    out.write_all(&2u16.to_le_bytes()).unwrap();
+    out.write_all(&rate.to_le_bytes()).unwrap();
+    out.write_all(&(rate * 4).to_le_bytes()).unwrap();
+    out.write_all(&4u16.to_le_bytes()).unwrap();
+    out.write_all(&16u16.to_le_bytes()).unwrap();
+    out.write_all(b"data").unwrap();
+    out.write_all(&(data.len() as u32).to_le_bytes()).unwrap();
+    out.write_all(&data).unwrap();
+}
+
+/// Deterministic broadband stereo noise (the hardest material for a time-stretcher).
+fn noise_file(rate: u32, secs: f32) -> PathBuf {
+    let p = tmp(&format!("noise_{rate}_{secs}.wav"));
+    if !p.exists() {
+        let mut s = 0x9E37_79B9u32;
+        let mut next = move || {
+            s ^= s << 13;
+            s ^= s >> 17;
+            s ^= s << 5;
+            (s as f32 / u32::MAX as f32 - 0.5) * 0.5
+        };
+        let v: Vec<(f32, f32)> = (0..(rate as f32 * secs) as usize).map(|_| (next(), next())).collect();
+        write_wav16(&p, rate, v.len(), |i| v[i]);
+    }
+    p
+}
+
+/// Every decoded sample of a file, interleaved stereo.
+fn decode_all(path: &Path) -> Vec<f32> {
+    let mut src = sonora_engine::source::Source::open(path).unwrap();
+    let mut out = Vec::new();
+    while let Ok(sonora_engine::source::Read::Data) = src.read(&mut out) {}
+    out
+}
+
+fn render_interleaved(p: &mut OfflinePlayer, secs: f32) -> Vec<f32> {
+    let mut out = Vec::new();
+    let mut buf = vec![0f32; 480 * 2];
+    while out.len() < (secs * OUT_RATE as f32) as usize * 2 {
+        p.render(&mut buf);
+        out.extend_from_slice(&buf);
+    }
+    out
+}
+
+/// Frame offset at which `out` (interleaved) best matches `reference`, searched up to `max`.
+fn best_offset(out: &[f32], reference: &[f32], from: usize, max: usize) -> (usize, f32) {
+    let mut best = (0, -1f32);
+    for k in 0..max {
+        let (mut s, mut a, mut b) = (0f64, 0f64, 0f64);
+        for i in (from..from + 4000).step_by(2) {
+            let (x, y) = (out[i * 2] as f64, reference[(i - k) * 2] as f64);
+            s += x * y;
+            a += x * x;
+            b += y * y;
+        }
+        let c = (s / (a * b).sqrt().max(1e-12)) as f32;
+        if c > best.1 {
+            best = (k, c);
+        }
+    }
+    best
+}
+
+fn quiet_neutral(p: &OfflinePlayer) {
+    p.params.set_volume(1.0);
+    p.params.set_normalize(false);
+}
+
+#[test]
+fn original_speed_at_the_device_rate_is_bit_exact() {
+    let file = noise_file(48_000, 3.0);
+    let reference = decode_all(&file);
+    let mut p = OfflinePlayer::new(OUT_RATE);
+    quiet_neutral(&p);
+    load(&p, &file);
+    let out = render_interleaved(&mut p, 2.5);
+    let (k, c) = best_offset(&out, &reference, 24_000, 400);
+    assert!(c > 0.999, "no alignment found (corr {c})");
+    // Once the fade-in and the volume glide are done, every sample is identical to the file.
+    for i in 24_000..(OUT_RATE as usize * 2) {
+        assert_eq!(out[i * 2], reference[(i - k) * 2], "left differs at frame {i}");
+        assert_eq!(out[i * 2 + 1], reference[(i - k) * 2 + 1], "right differs at frame {i}");
+    }
+    assert_eq!(p.diagnostics().path, sonora_engine::PathKind::BitExact);
+    assert!(k < 200, "direct path adds latency: {k} frames");
+}
+
+#[test]
+fn other_rates_are_converted_cleanly_not_through_the_vocoder() {
+    // 44.1 kHz noise on a 48 kHz device. The old path (phase vocoder) correlated ~0.36.
+    let file = noise_file(44_100, 3.0);
+    let reference = decode_all(&file);
+    let mut p = OfflinePlayer::new(OUT_RATE);
+    quiet_neutral(&p);
+    load(&p, &file);
+    let out = render_interleaved(&mut p, 2.5);
+    assert_eq!(p.diagnostics().path, sonora_engine::PathKind::Resampled);
+    // Compare with the same file through the reference resampler at a matching offset.
+    let mut rs = sonora_engine::resample::Resampler::new(1 << 18);
+    rs.begin_segment(1, 44_100, 0.0, None);
+    rs.push(&reference);
+    rs.set_eof();
+    let mut ideal = vec![0f32; OUT_RATE as usize * 2 * 2];
+    rs.produce(44_100.0 / 48_000.0, &mut ideal, |_, _, _| {});
+    let (k, c) = best_offset(&out, &ideal, 24_000, 400);
+    assert!(c > 0.9999, "correlation with ideal conversion {c}");
+    let mut err = 0f64;
+    let mut sig = 0f64;
+    for i in 24_000..(OUT_RATE as usize * 2) {
+        let d = (out[i * 2] - ideal[(i - k) * 2]) as f64;
+        err += d * d;
+        sig += (ideal[(i - k) * 2] as f64).powi(2);
+    }
+    let db = 10.0 * (err / sig).log10();
+    assert!(db < -120.0, "differs from the reference conversion by {db:.1} dB");
+}
+
+#[test]
+fn slowed_with_pitch_following_uses_clean_varispeed() {
+    let file = noise_file(48_000, 3.0);
+    let reference = decode_all(&file);
+    let mut p = OfflinePlayer::new(OUT_RATE);
+    quiet_neutral(&p);
+    p.params.set_preserve_pitch(false);
+    p.params.set_speed(0.8);
+    load(&p, &file);
+    let out = render_interleaved(&mut p, 2.0);
+    assert_eq!(p.diagnostics().path, sonora_engine::PathKind::Resampled, "varispeed should not need the vocoder");
+    // Identical to turntable-style resampling of the file at 0.8x (the phase vocoder is not used).
+    let mut rs = sonora_engine::resample::Resampler::new(1 << 18);
+    rs.begin_segment(1, 48_000, 0.0, None);
+    rs.push(&reference);
+    rs.set_eof();
+    let mut ideal = vec![0f32; OUT_RATE as usize * 2 * 2];
+    // The engine's speed control is f32.
+    rs.produce(0.8f32 as f64, &mut ideal, |_, _, _| {});
+    let (k, c) = best_offset(&out, &ideal, 24_000, 400);
+    assert!(c > 0.9999, "correlation with ideal varispeed {c}");
+    for i in 24_000..(OUT_RATE as usize * 3 / 2) {
+        assert!((out[i * 2] - ideal[(i - k) * 2]).abs() < 1e-6, "differs at frame {i}");
+    }
+    // And the pitch really follows: 0.8x of a 1 kHz tone is 800 Hz.
+    let mut p = OfflinePlayer::new(OUT_RATE);
+    p.params.set_preserve_pitch(false);
+    p.params.set_speed(0.8);
+    load(&p, &sine_file(1000.0, 48_000, 4.0));
+    let s = render_secs(&mut p, 1.5);
+    let f = measure_freq(&s[24_000..]);
+    assert!((f - 800.0).abs() < 0.5, "pitch {f}");
+}
+
+#[test]
+fn stretcher_switches_in_and_out_seamlessly_and_realigns() {
+    let file = sine_file(200.0, 48_000, 8.0);
+    let reference = decode_all(&file);
+    let mut p = OfflinePlayer::new(OUT_RATE);
+    quiet_neutral(&p);
+    load(&p, &file);
+    let mut x = render_interleaved(&mut p, 1.0);
+    assert_eq!(p.diagnostics().path, sonora_engine::PathKind::BitExact);
+    p.params.set_semitones(3.0);
+    x.extend(render_interleaved(&mut p, 1.5));
+    assert_eq!(p.diagnostics().path, sonora_engine::PathKind::Stretched);
+    p.params.set_semitones(0.0);
+    x.extend(render_interleaved(&mut p, 2.0));
+    assert_eq!(p.diagnostics().path, sonora_engine::PathKind::BitExact, "did not return to the direct path");
+    // No clicks anywhere (200 Hz moves at most ~0.013 per sample at this level).
+    let left: Vec<f32> = x.chunks_exact(2).map(|f| f[0]).collect();
+    let max_step = left[4800..].windows(2).map(|w| (w[1] - w[0]).abs()).fold(0f32, f32::max);
+    assert!(max_step < 0.03, "discontinuity {max_step}");
+    // A pitch shift keeps time: back on the direct path, samples line up with the file again.
+    let (k0, _) = best_offset(&x, &reference, 12_000, 400);
+    let end = left.len() - 4800;
+    for i in end - 9600..end {
+        assert_eq!(x[i * 2], reference[(i - k0) * 2], "not realigned at frame {i}");
+    }
+}
+
+#[test]
+fn pitch_preserving_speed_change_returns_to_bit_exact_without_a_jump() {
+    let file = sine_file(200.0, 48_000, 10.0);
+    let mut p = OfflinePlayer::new(OUT_RATE);
+    quiet_neutral(&p);
+    p.params.set_preserve_pitch(true);
+    load(&p, &file);
+    let mut x = render_secs(&mut p, 0.8);
+    p.params.set_speed(0.85);
+    x.extend(render_secs(&mut p, 1.5));
+    p.params.set_speed(1.0);
+    x.extend(render_secs(&mut p, 1.5));
+    assert_eq!(p.diagnostics().path, sonora_engine::PathKind::BitExact);
+    let max_step = x[4800..].windows(2).map(|w| (w[1] - w[0]).abs()).fold(0f32, f32::max);
+    assert!(max_step < 0.03, "discontinuity {max_step}");
+    let pos = p.status().position;
+    // 0.8 s + 1.5 s at ~0.85x + 1.5 s: the playhead tracks the slowdown.
+    assert!((pos - (0.8 + 1.5 * 0.85 + 1.5)).abs() < 0.2, "playhead {pos}");
+}
+
+#[test]
+fn starting_at_original_speed_has_no_vocoder_latency() {
+    let file = sine_file(440.0, 48_000, 2.0);
+    let mut p = OfflinePlayer::new(OUT_RATE);
+    quiet_neutral(&p);
+    load(&p, &file);
+    let out = render_secs(&mut p, 0.2);
+    let first = out.iter().position(|v| v.abs() > 1e-4).unwrap_or(usize::MAX);
+    assert!(first < 480, "first sound after {first} frames");
 }
