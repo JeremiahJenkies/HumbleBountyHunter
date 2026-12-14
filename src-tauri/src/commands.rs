@@ -1513,3 +1513,67 @@ pub fn discord_configure(s: S, enabled: bool, app_id: Option<String>) -> AppResu
 pub fn discord_presence(s: S, presence: Option<crate::discord::Presence>) {
     let _ = s.discord.lock().send(crate::discord::Msg::Update(presence));
 }
+
+// ============================================================ phone remote & wi-fi sharing
+
+fn inbox_dir(app: &AppHandle) -> PathBuf {
+    app.path().audio_dir().unwrap_or_else(|_| app.state::<AppState>().data_dir.clone()).join("SONORA Inbox")
+}
+
+pub fn remote_start(app: &AppHandle) -> Result<crate::remote::RemoteInfo, String> {
+    let s = app.state::<AppState>();
+    if let Some(r) = s.remote.lock().as_ref() {
+        return Ok(r.info(&inbox_dir(app)));
+    }
+    let inbox = inbox_dir(app);
+    std::fs::create_dir_all(&inbox).map_err(|e| format!("Couldn't create {}: {e}", inbox.display()))?;
+    // The inbox is a normal library folder, so uploads are imported by the folder watcher.
+    {
+        let c = s.db.lock();
+        let p = inbox.to_string_lossy().to_string();
+        let known = db::folders(&c).map(|f| f.iter().any(|x| x.path == p)).unwrap_or(false);
+        if !known {
+            let _ = db::add_folder(&c, &p);
+        }
+    }
+    refresh_watch(&s);
+    let tokens: Vec<String> = db::setting_get(&s.db.lock(), "remoteTokens").ok().flatten()
+        .and_then(|v| serde_json::from_value(v).ok()).unwrap_or_default();
+    let r = crate::remote::Remote::start(app, tokens, inbox.clone())?;
+    let info = r.info(&inbox);
+    *s.remote.lock() = Some(r);
+    Ok(info)
+}
+
+#[tauri::command]
+pub fn remote_set(app: AppHandle, s: S, enabled: bool) -> AppResult<crate::remote::RemoteInfo> {
+    db::setting_set(&s.db.lock(), "remoteEnabled", &json!(enabled))?;
+    if enabled {
+        return remote_start(&app).map_err(AppError::msg);
+    }
+    if let Some(r) = s.remote.lock().take() {
+        r.stop();
+    }
+    Ok(crate::remote::RemoteInfo { running: false, url: None, pair_url: None, pin: None, qr_svg: None, devices: 0, inbox: Some(inbox_dir(&app).to_string_lossy().to_string()), error: None })
+}
+
+#[tauri::command]
+pub fn remote_info(app: AppHandle, s: S) -> crate::remote::RemoteInfo {
+    match s.remote.lock().as_ref() {
+        Some(r) => r.info(&inbox_dir(&app)),
+        None => crate::remote::RemoteInfo { running: false, url: None, pair_url: None, pin: None, qr_svg: None, devices: 0, inbox: Some(inbox_dir(&app).to_string_lossy().to_string()), error: None },
+    }
+}
+
+/// Unpair every phone (they'll need the PIN or QR code again).
+#[tauri::command]
+pub fn remote_forget(app: AppHandle, s: S) -> AppResult<crate::remote::RemoteInfo> {
+    db::setting_set(&s.db.lock(), "remoteTokens", &json!([]))?;
+    let running = s.remote.lock().take();
+    if let Some(r) = running {
+        r.stop();
+        std::thread::sleep(std::time::Duration::from_millis(500));
+        return remote_start(&app).map_err(AppError::msg);
+    }
+    Ok(remote_info(app.clone(), s))
+}

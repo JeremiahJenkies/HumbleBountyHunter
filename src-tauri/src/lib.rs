@@ -11,6 +11,7 @@ mod watcher;
 mod stats;
 mod discord;
 mod smart;
+mod remote;
 mod tray;
 
 use std::path::PathBuf;
@@ -35,6 +36,7 @@ pub struct AppState {
     /// Folder watcher control (None when watching is off).
     pub watch_tx: Mutex<Option<std::sync::mpsc::Sender<watcher::WatchCmd>>>,
     pub discord: Mutex<std::sync::mpsc::Sender<discord::Msg>>,
+    pub remote: Mutex<Option<remote::Remote>>,
     pub scan_cancel: Mutex<Option<Arc<AtomicBool>>>,
     pub current_track: AtomicI64,
     pub gaming: AtomicBool,
@@ -178,6 +180,7 @@ pub fn run() {
                 jamendo: providers::jamendo::Jamendo::new(jamendo_id),
                 watch_tx: Mutex::new(None),
                 discord: Mutex::new(discord::spawn()),
+                remote: Mutex::new(None),
                 cache_dir,
                 data_dir,
                 engine,
@@ -192,6 +195,9 @@ pub fn run() {
             commands::restore_audio_settings(&state);
             app.manage(state);
             commands::set_watching(&handle, app.state::<AppState>().setting_bool("watchFolders", true));
+            if app.state::<AppState>().setting_bool("remoteEnabled", false) {
+                let _ = commands::remote_start(&handle);
+            }
             {
                 let st = app.state::<AppState>();
                 let id = db::setting_get(&st.db.lock(), "discordAppId").ok().flatten().and_then(|v| v.as_str().map(String::from));
@@ -276,6 +282,9 @@ pub fn run() {
             commands::listening_summary,
             commands::discord_configure,
             commands::discord_presence,
+            commands::remote_set,
+            commands::remote_info,
+            commands::remote_forget,
             commands::library_set_favourite,
             commands::library_edit_track,
             commands::library_remove_tracks,

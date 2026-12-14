@@ -1,0 +1,243 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+<meta name="theme-color" content="#0b0c12" />
+<meta name="apple-mobile-web-app-capable" content="yes" />
+<link rel="manifest" href="/manifest.webmanifest" />
+<link rel="icon" href="/icon.svg" />
+<title>SONORA Remote</title>
+<style>
+  :root { --a: #8b5cf6; --b: #38bdf8; --bg: #0b0c12; }
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  html, body { margin: 0; height: 100%; background: radial-gradient(900px 600px at 10% -10%, rgba(139,92,246,.22), transparent 60%), radial-gradient(700px 500px at 110% 110%, rgba(56,189,248,.16), transparent 60%), var(--bg); color: #e7e8f2; font: 15px/1.4 -apple-system, "Segoe UI", Inter, Roboto, sans-serif; }
+  body { padding: max(16px, env(safe-area-inset-top)) 16px calc(84px + env(safe-area-inset-bottom)); }
+  .glass { background: linear-gradient(180deg, rgba(255,255,255,.07), rgba(255,255,255,.03)); border: 1px solid rgba(255,255,255,.08); border-radius: 24px; backdrop-filter: blur(20px); -webkit-backdrop-filter: blur(20px); }
+  .grad { background: linear-gradient(135deg, var(--a), var(--b)); }
+  .brand { display: flex; align-items: center; gap: 10px; font-weight: 700; letter-spacing: .2em; font-size: 14px; margin-bottom: 14px; }
+  .brand i { width: 26px; height: 26px; border-radius: 8px; display: block; }
+  h2 { font-size: 15px; margin: 22px 4px 10px; color: rgba(255,255,255,.85); }
+  .muted { color: rgba(255,255,255,.5); font-size: 13px; }
+  button { font: inherit; color: inherit; border: 0; background: none; cursor: pointer; }
+  .btn { border-radius: 14px; padding: 12px 16px; background: rgba(255,255,255,.08); border: 1px solid rgba(255,255,255,.08); }
+  .btn.primary { background: linear-gradient(135deg, var(--a), var(--b)); border: 0; font-weight: 600; }
+  input { font: inherit; color: inherit; width: 100%; padding: 12px 14px; border-radius: 14px; border: 1px solid rgba(255,255,255,.1); background: rgba(255,255,255,.05); outline: none; }
+  input:focus { border-color: var(--a); }
+  .now { padding: 18px; }
+  .art { width: 100%; aspect-ratio: 1; border-radius: 20px; background: linear-gradient(135deg, #3b2a6b, #123a52); background-size: cover; background-position: center; box-shadow: 0 30px 60px -30px #000; display: grid; place-items: center; font-size: 56px; color: rgba(255,255,255,.4); }
+  .title { font-size: 20px; font-weight: 700; margin-top: 14px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .artist { color: rgba(255,255,255,.6); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  input[type=range] { -webkit-appearance: none; appearance: none; height: 6px; padding: 0; border: 0; border-radius: 3px; background: rgba(255,255,255,.12); }
+  input[type=range]::-webkit-slider-thumb { -webkit-appearance: none; width: 18px; height: 18px; border-radius: 50%; background: #fff; box-shadow: 0 2px 8px rgba(0,0,0,.4); }
+  .times { display: flex; justify-content: space-between; font-size: 12px; color: rgba(255,255,255,.45); margin-top: 4px; font-variant-numeric: tabular-nums; }
+  .controls { display: flex; align-items: center; justify-content: space-around; margin-top: 12px; }
+  .controls button { width: 52px; height: 52px; display: grid; place-items: center; border-radius: 50%; }
+  .controls .play { width: 68px; height: 68px; background: #fff; color: #0b0c12; }
+  svg { width: 26px; height: 26px; fill: currentColor; }
+  .row { display: flex; align-items: center; gap: 12px; margin-top: 14px; }
+  .row label { width: 64px; font-size: 13px; color: rgba(255,255,255,.6); }
+  .row output { width: 52px; text-align: right; font-size: 13px; font-variant-numeric: tabular-nums; }
+  .chips { display: flex; gap: 8px; overflow-x: auto; padding-bottom: 6px; scrollbar-width: none; }
+  .chip { flex: none; padding: 9px 14px; border-radius: 999px; background: rgba(255,255,255,.07); border: 1px solid rgba(255,255,255,.08); font-size: 13.5px; white-space: nowrap; }
+  .chip.on { background: linear-gradient(135deg, var(--a), var(--b)); border-color: transparent; }
+  .list .item { display: flex; align-items: center; gap: 12px; padding: 10px 6px; border-bottom: 1px solid rgba(255,255,255,.05); }
+  .list .thumb { width: 44px; height: 44px; border-radius: 10px; flex: none; background: linear-gradient(135deg, #3b2a6b, #123a52); background-size: cover; }
+  .list .meta { flex: 1; min-width: 0; }
+  .list .meta div { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .tabs { position: fixed; left: 12px; right: 12px; bottom: max(12px, env(safe-area-inset-bottom)); display: flex; padding: 6px; gap: 6px; z-index: 5; background: rgba(16,17,26,.85); }
+  .tabs button { flex: 1; padding: 10px; border-radius: 16px; font-size: 13px; color: rgba(255,255,255,.6); }
+  .tabs button.on { background: rgba(255,255,255,.1); color: #fff; }
+  .view:not(.on) { display: none !important; } .view.on:not(.center) { display: block; }
+  .toast { position: fixed; left: 50%; transform: translateX(-50%); bottom: 96px; padding: 10px 16px; border-radius: 14px; background: rgba(30,31,44,.95); border: 1px solid rgba(255,255,255,.1); font-size: 13.5px; opacity: 0; transition: opacity .2s; z-index: 9; pointer-events: none; }
+  .toast.show { opacity: 1; }
+  .bar { height: 6px; border-radius: 3px; background: rgba(255,255,255,.1); overflow: hidden; margin-top: 8px; } .bar i { display: block; height: 100%; width: 0; }
+  .center { min-height: 70vh; display: grid; place-items: center; text-align: center; }
+  .pin { font-size: 28px; letter-spacing: .5em; text-align: center; }
+</style>
+</head>
+<body>
+<div class="brand"><i class="grad"></i>SONORA</div>
+
+<section id="pairView" class="view center">
+  <div class="glass" style="padding:24px;width:100%;max-width:360px">
+    <div style="font-size:18px;font-weight:700">Connect to your PC</div>
+    <p class="muted">Open SONORA on your PC → Settings → Phone &amp; Wi-Fi, then scan the QR code or type the 6-digit PIN.</p>
+    <input id="pin" class="pin" inputmode="numeric" maxlength="6" placeholder="••••••" autocomplete="one-time-code" />
+    <button class="btn primary" style="width:100%;margin-top:12px" id="pairBtn">Connect</button>
+    <p class="muted" id="pairErr" style="color:#fca5a5"></p>
+  </div>
+</section>
+
+<section id="nowView" class="view">
+  <div class="glass now">
+    <div class="art" id="art">♪</div>
+    <div class="title" id="title">Nothing playing</div>
+    <div class="artist" id="artist">Pick something in Library</div>
+    <input type="range" id="seek" min="0" max="1000" value="0" style="width:100%;margin-top:16px" aria-label="Position" />
+    <div class="times"><span id="pos">0:00</span><span id="dur">0:00</span></div>
+    <div class="controls">
+      <button id="prev" aria-label="Previous"><svg viewBox="0 0 24 24"><path d="M6 5h2v14H6zM20 5v14L9 12z"/></svg></button>
+      <button id="play" class="play" aria-label="Play or pause"><svg viewBox="0 0 24 24" id="playIcon"><path d="M8 5v14l11-7z"/></svg></button>
+      <button id="next" aria-label="Next"><svg viewBox="0 0 24 24"><path d="M16 5h2v14h-2zM4 5v14l11-7z"/></svg></button>
+    </div>
+    <div class="row"><label>Speed</label><input type="range" id="speed" min="50" max="200" value="100" aria-label="Speed" /><output id="speedOut">1.00x</output></div>
+    <div class="row"><label>Volume</label><input type="range" id="vol" min="0" max="100" value="80" aria-label="Volume" /><output id="volOut">80</output></div>
+    <div class="row" style="flex-wrap:wrap;gap:8px">
+      <button class="chip" id="bypass">A/B Original</button>
+      <button class="chip" id="fav">♡ Like</button>
+      <button class="chip" id="dl">⇩ Save to phone</button>
+    </div>
+  </div>
+  <h2>Audio Packs</h2>
+  <div class="chips" id="cats"></div>
+  <div class="chips" id="packs" style="margin-top:8px"></div>
+</section>
+
+<section id="libView" class="view">
+  <input id="q" placeholder="Search your library" />
+  <div class="list" id="results" style="margin-top:8px"></div>
+</section>
+
+<section id="sendView" class="view">
+  <div class="glass" style="padding:20px">
+    <div style="font-size:17px;font-weight:700">Send music to your PC</div>
+    <p class="muted">Pick songs on your phone. They're copied over Wi-Fi into the <b>SONORA Inbox</b> folder and appear in your library automatically.</p>
+    <input type="file" id="files" accept="audio/*,.mp3,.m4a,.flac,.wav,.ogg,.opus,.aac" multiple style="display:none" />
+    <button class="btn primary" style="width:100%" id="pick">Choose songs</button>
+    <div id="upl"></div>
+  </div>
+  <p class="muted" style="margin:16px 4px">To get a song onto this phone, open it in Now playing and tap “Save to phone”. Only songs from your own library can be sent — never streams.</p>
+</section>
+
+<nav class="tabs glass" id="tabs">
+  <button data-v="nowView" class="on">Now playing</button>
+  <button data-v="libView">Library</button>
+  <button data-v="sendView">Send to PC</button>
+</nav>
+<div class="toast" id="toast"></div>
+
+<script>
+const $ = (id) => document.getElementById(id);
+let token = localStorage.getItem("sonora-token");
+let st = null, seeking = false, packs = null, cat = null;
+const fmt = (s) => { s = Math.max(0, Math.floor(s || 0)); return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`; };
+const toast = (t) => { const el = $("toast"); el.textContent = t; el.classList.add("show"); clearTimeout(toast.t); toast.t = setTimeout(() => el.classList.remove("show"), 2200); };
+async function api(path, opts = {}) {
+  const r = await fetch(path, { ...opts, headers: { ...(opts.headers || {}), "X-Sonora-Token": token || "" } });
+  if (r.status === 401) { localStorage.removeItem("sonora-token"); token = null; show("pairView"); throw new Error("not paired"); }
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(j.error || r.statusText);
+  return j;
+}
+const cmd = (action, value) => api("/api/cmd", { method: "POST", body: JSON.stringify({ action, value }) }).then(render).catch((e) => toast(e.message));
+
+function show(v) {
+  document.querySelectorAll(".view").forEach((x) => x.classList.toggle("on", x.id === v));
+  document.querySelectorAll("#tabs button").forEach((b) => b.classList.toggle("on", b.dataset.v === v));
+  $("tabs").style.display = v === "pairView" ? "none" : "flex";
+}
+document.querySelectorAll("#tabs button").forEach((b) => (b.onclick = () => show(b.dataset.v)));
+
+async function pair(body) {
+  try {
+    const r = await fetch("/api/pair", { method: "POST", body: JSON.stringify(body) });
+    const j = await r.json();
+    if (!r.ok) throw new Error(j.error || "Couldn't connect");
+    token = j.token; localStorage.setItem("sonora-token", token);
+    history.replaceState(null, "", "/"); start();
+  } catch (e) { $("pairErr").textContent = e.message; }
+}
+$("pairBtn").onclick = () => pair({ pin: $("pin").value });
+$("pin").addEventListener("keydown", (e) => e.key === "Enter" && pair({ pin: $("pin").value }));
+
+function render(s) {
+  st = s;
+  const t = s.track;
+  $("title").textContent = t ? t.title : "Nothing playing";
+  $("artist").textContent = t ? (t.artist || "Unknown artist") : "Pick something in Library";
+  const art = $("art");
+  if (t && t.art) { art.style.backgroundImage = `url(/api/art/${t.id}?t=${token})`; art.textContent = ""; } else { art.style.backgroundImage = ""; art.textContent = "♪"; }
+  if (!seeking) $("seek").value = s.duration ? (s.position / s.duration) * 1000 : 0;
+  $("pos").textContent = fmt(s.position); $("dur").textContent = fmt(s.duration);
+  $("playIcon").innerHTML = s.state === "playing" ? '<path d="M6 5h4v14H6zm8 0h4v14h-4z"/>' : '<path d="M8 5v14l11-7z"/>';
+  if (document.activeElement !== $("speed")) $("speed").value = Math.round(s.speed * 100);
+  $("speedOut").textContent = s.speed.toFixed(2) + "x";
+  if (document.activeElement !== $("vol")) $("vol").value = Math.round(s.volume * 100);
+  $("volOut").textContent = Math.round(s.volume * 100);
+  $("bypass").classList.toggle("on", s.bypass);
+  $("fav").textContent = t && t.favourite ? "♥ Liked" : "♡ Like";
+  $("dl").style.display = t && t.local ? "" : "none";
+}
+
+$("play").onclick = () => cmd("toggle");
+$("prev").onclick = () => cmd("previous");
+$("next").onclick = () => cmd("next");
+$("seek").oninput = () => (seeking = true);
+$("seek").onchange = () => { seeking = false; if (st && st.duration) cmd("seek", ($("seek").value / 1000) * st.duration); };
+let speedT; $("speed").oninput = () => { $("speedOut").textContent = ($("speed").value / 100).toFixed(2) + "x"; clearTimeout(speedT); speedT = setTimeout(() => cmd("speed", $("speed").value / 100), 120); };
+let volT; $("vol").oninput = () => { $("volOut").textContent = $("vol").value; clearTimeout(volT); volT = setTimeout(() => cmd("volume", $("vol").value / 100), 80); };
+$("bypass").onclick = () => cmd("bypass", !(st && st.bypass));
+$("fav").onclick = () => st && st.track && cmd("favourite", !st.track.favourite);
+$("dl").onclick = () => { if (st && st.track) location.href = `/api/download/${st.track.id}?t=${token}`; };
+
+async function loadPacks() {
+  packs = await api("/api/packs");
+  cat = packs.categories[0];
+  $("cats").innerHTML = packs.categories.map((c) => `<button class="chip" data-c="${c}">${c}</button>`).join("");
+  $("cats").querySelectorAll("button").forEach((b) => (b.onclick = () => { cat = b.dataset.c; drawPacks(); }));
+  drawPacks();
+}
+function drawPacks() {
+  $("cats").querySelectorAll("button").forEach((b) => b.classList.toggle("on", b.dataset.c === cat));
+  const list = packs.packs.filter((p) => p.category === cat);
+  $("packs").innerHTML = `<button class="chip" data-id="">Normal</button>` + list.map((p) => `<button class="chip" data-id="${p.id}" title="${p.desc.replace(/"/g, "")}">${p.name}</button>`).join("");
+  $("packs").querySelectorAll("button").forEach((b) => (b.onclick = () => {
+    if (b.dataset.id) { cmd("pack", b.dataset.id); toast(b.textContent); } else { cmd("speed", 1); cmd("bypass", false); }
+  }));
+}
+
+let qT, lastList = [];
+$("q").oninput = () => { clearTimeout(qT); qT = setTimeout(search, 220); };
+async function search() {
+  const rows = await api("/api/search?q=" + encodeURIComponent($("q").value)).catch(() => []);
+  lastList = rows;
+  $("results").innerHTML = rows.map((t, i) => `<div class="item" data-i="${i}"><div class="thumb" style="${t.art ? `background-image:url(/api/art/${t.id}?t=${token})` : ""}"></div><div class="meta"><div>${esc(t.title)}</div><div class="muted">${esc(t.artist || "Unknown artist")} · ${fmt(t.duration)}</div></div></div>`).join("") || `<p class="muted" style="padding:12px">No songs found.</p>`;
+  $("results").querySelectorAll(".item").forEach((el) => (el.onclick = () => { const i = +el.dataset.i; cmd("playTracks", { ids: lastList.map((x) => x.id), start: i }); show("nowView"); }));
+}
+const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+
+$("pick").onclick = () => $("files").click();
+$("files").onchange = async () => {
+  const files = [...$("files").files];
+  for (const f of files) {
+    const row = document.createElement("div");
+    row.innerHTML = `<div class="muted" style="margin-top:12px">${esc(f.name)}</div><div class="bar"><i class="grad"></i></div>`;
+    $("upl").prepend(row);
+    await new Promise((res) => {
+      const x = new XMLHttpRequest();
+      x.open("POST", "/api/upload?name=" + encodeURIComponent(f.name));
+      x.setRequestHeader("X-Sonora-Token", token);
+      x.upload.onprogress = (e) => { if (e.lengthComputable) row.querySelector("i").style.width = (e.loaded / e.total) * 100 + "%"; };
+      x.onload = () => { const ok = x.status === 200; row.querySelector(".muted").textContent = `${ok ? "✓" : "✗"} ${f.name}${ok ? "" : " — " + (JSON.parse(x.responseText || "{}").error || "failed")}`; res(); };
+      x.onerror = () => { row.querySelector(".muted").textContent = `✗ ${f.name} — connection lost`; res(); };
+      x.send(f);
+    });
+  }
+  $("files").value = "";
+  toast("Sent to your PC");
+};
+
+function start() {
+  show("nowView");
+  loadPacks().catch(() => {});
+  search();
+  const tick = () => api("/api/state").then(render).catch(() => {});
+  tick(); clearInterval(start.t); start.t = setInterval(tick, 1000);
+}
+const pairCode = new URLSearchParams(location.hash.slice(1)).get("pair");
+if (pairCode && !token) pair({ code: pairCode });
+else if (token) start(); else show("pairView");
+</script>
+</body>
+</html>

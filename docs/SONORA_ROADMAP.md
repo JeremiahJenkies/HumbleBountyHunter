@@ -11,9 +11,27 @@ IDs refer to `SONORA_MASTER_SPEC.md`.
 | 4 | Providers & discovery | M1/M2 provider trait + unified model → L1 licence store → local + SoundCloud adapters → J1 Jamendo → U1 universal search → D1 Discover | — | **BUILT** (2026-12-14); Jamendo live test needs a `client_id`, SoundCloud needs app approval |
 | 5 | Library | LB1 watched folders, LB2 TikTok data-export import (ALT-1), LB3 queue/smart playlists/artwork, LB4 add-to-playlist redesign | 4 (matching against providers for LB2) | TODO |
 | 6 | Stats, Wrapped, profiles | W1 stats → W2 Wrapped (needs pack usage from 3) → PR1 local profiles → DC1 Discord Rich Presence → TH1 themes | 3, 5 | **DONE** (2026-12-14); Discord needs the user's app ID |
-| 7 | Performance & Lite mode | LT1 Lite mode + tray-only engine (ALT-2), LT2 optimisation toggles, memory/CPU profiling | 1–6 | TODO |
-| 8 | Cross-device | X1 LAN companion PWA (ALT-3), X2 LAN file sharing; **decision point**: hosted backend for accounts/sync/public profiles/Top listener (ALT-4) | 6, 7 | TODO; needs owner decision |
+| 7 ← NEXT | Performance & Lite mode | LT1 Lite mode + tray-only engine (ALT-2), LT2 optimisation toggles, memory/CPU profiling | 1–6 | TODO |
+| 8 | Cross-device (local) | X1 LAN companion PWA (ALT-3), X2 LAN file sharing; **decision point**: hosted backend for accounts/sync/public profiles/Top listener (ALT-4) | 6, 7 | **DONE** (LAN); owner chose local-only, no server |
 | 9 | Polish & release | Windows test matrix, device-switching tests, installer + auto-update, UI refinements, 0.3.0 release | all | TODO |
+
+## Phase 8 delivered (local-only, by the owner's decision)
+
+- `src-tauri/src/remote.rs` + `remote.html`: phone remote served on the LAN (tiny_http, port
+  47900+), off by default. Pairing by QR link (one-time code) or 6-digit PIN; 48-hex tokens kept
+  in settings; 5 wrong PINs → 60 s lock; every API call needs the token.
+- Phone app (installable PWA): now playing with art, seek, play/pause/next/previous, speed,
+  volume, Original A/B, like, Audio Packs by category, library search → play, send songs to the
+  PC with progress, save local songs to the phone.
+- Wi-Fi sharing: uploads go to Music/SONORA Inbox (a library folder; the watcher imports them),
+  audio files only, sanitised names, never overwrites, 600 MB cap. Downloads: local library
+  files only — Jamendo/SoundCloud streams are never shared.
+- Queue-aware commands are forwarded to the app's player (`remote-command`), so the queue stays
+  correct; params changes save and sync to every window.
+- Settings → Phone & Wi-Fi: on/off, QR code, address, PIN, paired devices, forget all, inbox.
+- Tests: upload name sanitising (path traversal, non-audio), URL decoding, PIN/token format;
+  phone UI walked through in a browser (pair, controls, pack, library play, send screen).
+- Not live-tested yet: a real phone over Wi-Fi to a Windows PC (Windows Firewall prompt).
 
 ## Phase 6 delivered
 

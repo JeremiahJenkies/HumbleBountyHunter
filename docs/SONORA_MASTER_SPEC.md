@@ -95,7 +95,7 @@ effect, plus a per-pack *intensity* macro. Built-ins are read-only; edits save a
 | W2 | Wrapped (week, month, year) | Generated at period end: minutes, top songs/artists, top Audio Packs, favourite speed, recommended songs and packs; shareable image | DONE (shareable image → backlog) |
 | W3 | "Top 1 listener" | Needs listening data from other users → only with a server (§12 ALT-4); locally shows "your #1 artist" | ALT (local: “Your #1 artist” with share of listening) |
 | PR1 | Customisable profiles with chosen image | Local profile: name, picture, banner, accent, public library toggle | DONE (local) |
-| PR2 | See other users' sound libraries, profiles on all devices | Needs accounts + server (§12 ALT-4) | ALT |
+| PR2 | See other users' sound libraries, profiles on all devices | Needs accounts + server (§12 ALT-4) | ALT — local-only decision |
 | DC1 | Discord Rich Presence + connect to Discord | Local IPC Rich Presence (track, artist, pack, elapsed); toggle; needs a Discord application ID | DONE (needs the user's Discord application ID) |
 | TH1 | More appearance/theme settings | More accents, custom gradient, glass blur/opacity, background art blur, font size, density, animations level, compact player | DONE |
 
@@ -103,9 +103,9 @@ effect, plus a per-pack *intensity* macro. Built-ins are read-only; edits save a
 
 | ID | Requirement | Acceptance criteria | Status |
 |---|---|---|---|
-| X1 | Accessible on phone | §12 ALT-3: LAN remote/companion PWA first; native mobile later | ALT |
-| X2 | Wi-Fi file sharing between devices | LAN transfer with pairing code, encrypted, user-approved | TODO |
-| X3 | Same account on two devices syncs | Needs a sync server (§12 ALT-4) | ALT |
+| X1 | Accessible on phone | §12 ALT-3: LAN remote/companion PWA first; native mobile later | DONE (ALT-3: LAN phone remote web app, PWA-installable) |
+| X2 | Wi-Fi file sharing between devices | LAN transfer with pairing code, encrypted, user-approved | DONE (phone → PC into SONORA Inbox; PC → phone for local songs only) |
+| X3 | Same account on two devices syncs | Needs a sync server (§12 ALT-4) | ALT — owner decided local-only (2026-12-14) |
 | LT1 | Ultra-light mode "< 5 MB RAM" | §12 ALT-2 | ALT |
 | LT2 | Many optimisation features you can enable/disable | Toggles: visualiser, animations, blur, artwork size, analysis FPS, background analysis, tray-only playback | DONE |
 

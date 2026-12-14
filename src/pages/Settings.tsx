@@ -1,9 +1,9 @@
 // Settings: audio, appearance, gaming & shortcuts, library, SoundCloud, about.
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { disable as autostartOff, enable as autostartOn, isEnabled as autostartIs } from "@tauri-apps/plugin-autostart";
-import { Check, Cloud, Radio, ExternalLink, FolderOpen, Gamepad2, Info, Keyboard, Library, LogOut, Palette, RefreshCw, Speaker, Trash2 } from "lucide-react";
+import { Check, Cloud, Radio, Smartphone, ExternalLink, FolderOpen, Gamepad2, Info, Keyboard, Library, LogOut, Palette, RefreshCw, Speaker, Trash2 } from "lucide-react";
 import { useEffect, useState, type ReactNode } from "react";
-import { api, type ProviderInfo, type AudioDiagnostics, type TrackFileInfo, type Folder, type ScAccount, type ScStatus, type ShortcutConfig } from "../lib/api";
+import { api, on, type RemoteInfo, type ProviderInfo, type AudioDiagnostics, type TrackFileInfo, type Folder, type ScAccount, type ScStatus, type ShortcutConfig } from "../lib/api";
 import { fmtAgo, fmtSpeed, SPEED_PRESETS } from "../lib/format";
 import { audioEventLog, usePlayer } from "../store/player";
 import { toast, useUi, type Settings } from "../store/ui";
@@ -17,6 +17,7 @@ const SECTIONS = [
   { id: "gaming", label: "Gaming & shortcuts", icon: Gamepad2 },
   { id: "library", label: "Library", icon: Library },
   { id: "sources", label: "Sources & Discord", icon: Radio },
+  { id: "phone", label: "Phone & Wi-Fi", icon: Smartphone },
   { id: "soundcloud", label: "SoundCloud", icon: Cloud },
   { id: "about", label: "About", icon: Info },
 ];
@@ -59,6 +60,7 @@ export function SettingsPage() {
         {section === "gaming" && <GamingSettings />}
         {section === "library" && <LibrarySettings />}
         {section === "sources" && <><SourcesSettings /><DiscordSettings /></>}
+        {section === "phone" && <PhoneSettings />}
         {section === "soundcloud" && <SoundCloudSettings />}
         {section === "about" && <About />}
       </div>
@@ -222,6 +224,54 @@ function SourcesSettings() {
           <span className="text-[12px] text-white/40">Automatic</span>
         </Line>
       </Card>
+    </>
+  );
+}
+
+/** Phone remote and Wi-Fi file sharing (local network only). */
+function PhoneSettings() {
+  const [info, setInfo] = useState<RemoteInfo | null>(null);
+  const [busy, setBusy] = useState(false);
+  const reload = () => api.remoteInfo().then(setInfo).catch(() => {});
+  useEffect(() => {
+    reload();
+    const u = on("remote-paired", reload);
+    return () => { u.then((f) => f()); };
+  }, []);
+  const set = async (v: boolean) => {
+    setBusy(true);
+    try { setInfo(await api.remoteSet(v)); } catch (e) { toast(String(e), "error", 7000); } finally { setBusy(false); }
+  };
+  const on_ = !!info?.running;
+  return (
+    <>
+      <Card title="Phone & Wi-Fi" desc="Use your phone as a remote and send songs between your phone and PC over your home Wi-Fi. Everything stays on your network — no internet or account.">
+        <Line label="Phone remote & file sharing" desc={on_ ? `Running at ${info?.url}` : "Off. When you turn it on, Windows may ask to allow SONORA on private networks — choose Allow."}>
+          <Toggle label="Phone remote" on={on_} onChange={(v) => !busy && set(v)} />
+        </Line>
+      </Card>
+      {on_ && info && (
+        <Card title="Connect your phone" desc="Phone and PC must be on the same Wi-Fi.">
+          <div className="grid gap-6 py-3 md:grid-cols-[240px_1fr]">
+            <div className="rounded-2xl bg-white p-2.5 [&_svg]:h-auto [&_svg]:w-full" aria-label="QR code to connect your phone" dangerouslySetInnerHTML={{ __html: info.qrSvg ?? "" }} />
+            <div className="space-y-4">
+              <div><div className="label">1 · Scan the QR code</div><div className="text-[13px] text-white/60">Open your phone camera and tap the link. It connects instantly.</div></div>
+              <div><div className="label">…or open this address on your phone</div><div className="mt-1 font-mono text-[15px] text-accent2">{info.url}</div><div className="text-[12.5px] text-white/50">and enter the PIN</div>
+                <div className="mt-1 font-display text-[30px] font-semibold tracking-[0.35em] grad-text">{info.pin}</div></div>
+              <div className="text-[12.5px] text-white/50">Tip: on the phone, use “Add to Home Screen” to get SONORA Remote as an app.</div>
+            </div>
+          </div>
+          <Line label="Connected phones" desc={info.devices ? `${info.devices} device${info.devices > 1 ? "s" : ""} paired. Forgetting them makes every phone pair again.` : "None yet."}>
+            <button className="btn" disabled={!info.devices || busy} onClick={async () => { setInfo(await api.remoteForget()); toast("All phones disconnected"); }}>Forget all</button>
+          </Line>
+          <Line label="Songs from your phone go to" desc="This folder is part of your library, so sent songs show up automatically.">
+            <span className="max-w-[320px] truncate text-[12px] text-white/50" title={info.inbox ?? ""}>{info.inbox}</span>
+          </Line>
+          <Line label="What phones can do" desc="Play, pause, skip, seek, speed, volume, Original A/B, Audio Packs, favourite, search and play your library, send songs to the PC, and save your own local songs to the phone. Jamendo and SoundCloud streams are never shared.">
+            <span />
+          </Line>
+        </Card>
+      )}
     </>
   );
 }

@@ -25,6 +25,23 @@ import { toast } from "./store/ui";
 function useKeyboard() {
   useEffect(() => {
     // Playlist-linked Audio Packs (applied when that playlist plays, undone when you leave it).
+    // Phone remote: queue-aware commands run in this player so the queue stays right.
+    const unRemote = on<{ action: string; value?: unknown }>("remote-command", async (c) => {
+      const p = usePlayer.getState();
+      switch (c.action) {
+        case "toggle": p.toggle(); break;
+        case "play": if (p.status.state !== "playing") p.toggle(); break;
+        case "pause": if (p.status.state === "playing") p.toggle(); break;
+        case "next": p.next(); break;
+        case "previous": p.previous(); break;
+        case "seek": p.seek(Number(c.value) || 0); break;
+        case "playTracks": { const v = c.value as { ids: number[]; start: number }; if (v?.ids?.length) p.playTracks(v.ids, v.start ?? 0); break; }
+        case "favourite": if (p.current) p.toggleFavourite(p.current.id); break;
+        case "packApplied": usePackUi.setState({ packId: String(c.value), intensity: 1 }); break;
+      }
+    });
+    const unUp = on<{ name: string }>("remote-upload", (u) => toast(`Received “${u.name}” from your phone`, "success", 3500));
+    const unPair = on("remote-paired", () => toast("Phone connected", "success"));
     // Watched folders: new/removed music appears without a rescan.
     const un = on<{ added: string[]; updated: number; moved: number; removed: number }>("library-changed", (c) => {
       useUi.getState().bumpLibrary();
@@ -43,7 +60,7 @@ function useKeyboard() {
       },
       notify: (m) => toast(m, "info", 2500),
     });
-    return () => { un.then((f) => f()); };
+    return () => { un.then((f) => f()); unRemote.then((f) => f()); unUp.then((f) => f()); unPair.then((f) => f()); };
   }, []);
   useEffect(() => {
     const k = (e: KeyboardEvent) => {

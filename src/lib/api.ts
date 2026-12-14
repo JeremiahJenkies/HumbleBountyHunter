@@ -113,6 +113,7 @@ export interface ListeningSummary {
   peakHour: number | null; byHour: number[]; byDay: number[]; topTracks: Ranked<Track>[]; topArtists: Ranked<{ name: string; artwork: string | null; share: number }>[];
   topGenres: Ranked<string>[]; topPacks: Ranked<string>[]; favouriteSpeed: number | null; alteredSpeedShare: number; newDiscoveries: number; recommended: Track[];
 }
+export interface RemoteInfo { running: boolean; url: string | null; pairUrl: string | null; pin: string | null; qrSvg: string | null; devices: number; inbox: string | null; error: string | null }
 export interface DiscoverSection { id: string; title: string; subtitle: string; provider: string; tracks: UnifiedTrack[]; error: string | null }
 export interface VizFrame { bands: number[]; wave: number[]; bass: number; mid: number; treble: number; level: number; beat: boolean }
 export type EngineEvent =
@@ -195,6 +196,9 @@ export const api = {
   discordConfigure: (enabled: boolean, appId: string | null) => invoke<void>("discord_configure", { enabled, appId }),
   discordPresence: (presence: { title: string; artist: string | null; detail: string | null; playing: boolean; position: number; duration: number | null; url: string | null } | null) =>
     invoke<void>("discord_presence", { presence }),
+  remoteSet: (enabled: boolean) => invoke<RemoteInfo>("remote_set", { enabled }),
+  remoteInfo: () => invoke<RemoteInfo>("remote_info"),
+  remoteForget: () => invoke<RemoteInfo>("remote_forget"),
   tapeStop: () => invoke<void>("player_tape_stop"),
   providers: () => invoke<ProviderInfo[]>("providers_list"),
   jamendoSetClientId: (clientId: string | null) => invoke<boolean>("jamendo_set_client_id", { clientId }),
