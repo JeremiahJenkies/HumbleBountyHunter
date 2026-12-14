@@ -7,7 +7,9 @@ import { Sidebar, TitleBar } from "./components/Chrome";
 import { PlayerBar } from "./components/PlayerBar";
 import { Dialogs, MiniPlayer, QueuePanel } from "./components/Overlays";
 import { Toasts } from "./components/ui";
-import { DiscoverPage, HomePage } from "./pages/Home";
+import { HomePage } from "./pages/Home";
+import { DiscoverPage } from "./pages/Discover";
+import { SearchPage } from "./pages/Search";
 import { FavouritesPage, LibraryPage, PlaylistPage, PlaylistsPage, RecentPage } from "./pages/Library";
 import { EqualizerPage, NowPlayingPage } from "./pages/NowPlaying";
 import { SettingsPage } from "./pages/Settings";
@@ -70,6 +72,7 @@ function Page() {
     case "recent": return <RecentPage />;
     case "equalizer": return <EqualizerPage />;
     case "viral": return <ViralAudioPage />;
+    case "search": return <SearchPage initial={route.q} />;
     case "settings": return <SettingsPage />;
     case "nowplaying": return <NowPlayingPage />;
   }
@@ -77,7 +80,7 @@ function Page() {
 
 function MainApp() {
   const route = useUi((s) => s.route);
-  const fullHeight = ["library", "playlist", "favourites", "settings", "recent", "equalizer", "soundcloud", "viral"].includes(route.name);
+  const fullHeight = ["library", "playlist", "favourites", "settings", "recent", "equalizer", "soundcloud", "viral", "search", "discover"].includes(route.name);
   useKeyboard();
   useEffect(() => {
     (async () => {

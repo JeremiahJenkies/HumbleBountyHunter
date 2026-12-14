@@ -8,12 +8,34 @@ IDs refer to `SONORA_MASTER_SPEC.md`.
 | 1 | Audio foundation | A1–A7: RT-safe output, LUFS normalisation, true-peak limiter, Original Audio bypass, dropout counters/tests, coefficient glide, distortion fix | — | **DONE** (2026-12-14) |
 | 2 | Professional audio | P1 parametric EQ, P2 response graph, P3 quality panel (format/bit depth), P4 native sample rate, P5 exclusive-mode findings, P6 diagnostics export | 1 (glide, limiter) | **DONE** (2026-12-14) |
 | 3 | Viral Audio & Audio Packs | V3 new engine stages (delay, saturation, width, modulation, tape stop, reverse, glitch) → V1/V1b built-in packs → V2 per-pack tests → V5/V6 editor, custom & favourite packs → V8 link packs to playlists | 1, 2 (parametric EQ used by packs) | **DONE** (2026-12-14) |
-| 4 ← NEXT | Providers & discovery | M1/M2 provider trait + unified model → L1 licence store → local + SoundCloud adapters → J1 Jamendo → U1 universal search → D1 Discover | — (parallel to 3 if needed) | TODO; Jamendo needs `client_id`, SoundCloud needs app approval |
-| 5 | Library | LB1 watched folders, LB2 TikTok data-export import (ALT-1), LB3 queue/smart playlists/artwork, LB4 add-to-playlist redesign | 4 (matching against providers for LB2) | TODO |
+| 4 | Providers & discovery | M1/M2 provider trait + unified model → L1 licence store → local + SoundCloud adapters → J1 Jamendo → U1 universal search → D1 Discover | — | **BUILT** (2026-12-14); Jamendo live test needs a `client_id`, SoundCloud needs app approval |
+| 5 ← NEXT | Library | LB1 watched folders, LB2 TikTok data-export import (ALT-1), LB3 queue/smart playlists/artwork, LB4 add-to-playlist redesign | 4 (matching against providers for LB2) | TODO |
 | 6 | Stats, Wrapped, profiles | W1 stats → W2 Wrapped (needs pack usage from 3) → PR1 local profiles → DC1 Discord Rich Presence → TH1 themes | 3, 5 | TODO; Discord application ID needed |
 | 7 | Performance & Lite mode | LT1 Lite mode + tray-only engine (ALT-2), LT2 optimisation toggles, memory/CPU profiling | 1–6 | TODO |
 | 8 | Cross-device | X1 LAN companion PWA (ALT-3), X2 LAN file sharing; **decision point**: hosted backend for accounts/sync/public profiles/Top listener (ALT-4) | 6, 7 | TODO; needs owner decision |
 | 9 | Polish & release | Windows test matrix, device-switching tests, installer + auto-update, UI refinements, 0.3.0 release | all | TODO |
+
+## Phase 4 delivered
+
+- `src-tauri/src/providers/`: `UnifiedTrack`, `Licence` (CC URL parsing; unknown licence =
+  no modification), `ProviderInfo`, duplicate detection that never merges remixes, live, slowed,
+  different artists or durations more than 2 s apart.
+- `providers/jamendo.rs`: official API v3.0 client (tracks, artists, albums, genre tags,
+  popularity/newest ordering), 10-minute metadata cache, header error messages, mapping tested
+  against the documented response shape.
+- DB migration v2: `external_tracks` (metadata + licence only).
+- Playback: Jamendo audio streams into a temporary buffer (current + previous file only, wiped
+  at start-up) per Jamendo's "cache only to operate, no offline access" term; ND licences play
+  locked.
+- Commands: `providers_list`, `jamendo_set_client_id` (verified before saving), `search_all`
+  (parallel, per-provider errors, paging, dedupe), `search_suggest`, `discover_sections`,
+  `providers_remember`.
+- UI: universal Search page (Enter in the title bar; suggestions + history), new Discover page
+  (Recommended For You from listening time, Recently Discovered, Trending, Recently Added, 8
+  genre shelves), Settings → Music sources (provider status, Jamendo client ID), provider and
+  licence badges, attribution + link to every Jamendo track (cards, rows, Now Playing).
+- Not done: live Jamendo test (needs a client ID); SoundCloud artist profiles/playlist discovery
+  (blocked by SoundCloud app approval).
 
 ## Phase 3 delivered
 

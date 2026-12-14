@@ -120,6 +120,22 @@ const MIGRATIONS: &[&str] = &[
         track_count  INTEGER NOT NULL DEFAULT 0
     );
     "#,
+    // v2: tracks from external providers (Jamendo now, more later). Metadata and licence only —
+    // never audio. The track row keeps source = provider id.
+    r#"
+    CREATE TABLE external_tracks (
+        track_id      INTEGER PRIMARY KEY REFERENCES tracks(id) ON DELETE CASCADE,
+        provider      TEXT NOT NULL,
+        ext_id        TEXT NOT NULL,
+        source_url    TEXT,
+        audio_url     TEXT,
+        licence_json  TEXT NOT NULL,
+        attribution   TEXT,
+        release_date  TEXT,
+        added_at      INTEGER NOT NULL,
+        UNIQUE(provider, ext_id)
+    );
+    "#,
 ];
 
 pub fn now() -> i64 {
@@ -1241,5 +1257,160 @@ mod tests {
         let per = t.elapsed().as_secs_f64() / 40.0;
         assert!(per < 0.05, "query took {per}s");
         assert_eq!(stats(&c).unwrap().tracks, 5000);
+    }
+}
+
+// ------------------------------------------------------------------ external providers
+
+#[derive(Serialize, Clone, Debug)]
+#[serde(rename_all = "camelCase")]
+pub struct ExternalRow {
+    pub provider: String,
+    pub ext_id: String,
+    pub source_url: Option<String>,
+    pub audio_url: Option<String>,
+    pub licence: serde_json::Value,
+    pub attribution: Option<String>,
+}
+
+/// Remember an external track's metadata so it can be queued, favourited and played.
+pub fn upsert_external(c: &Connection, t: &crate::providers::UnifiedTrack) -> AppResult<i64> {
+    let tx = c.unchecked_transaction()?;
+    let existing: Option<i64> = tx
+        .query_row("SELECT track_id FROM external_tracks WHERE provider = ? AND ext_id = ?", params![t.provider_id, t.ext_id], |r| r.get(0))
+        .optional()?;
+    let artist = artist_id(&tx, t.artist.as_deref())?;
+    let album = album_id(&tx, t.album.as_deref(), artist, None, t.artwork.as_deref())?;
+    let licence = serde_json::to_string(&t.licence).unwrap_or_else(|_| "{}".into());
+    let id = if let Some(id) = existing {
+        tx.execute(
+            "UPDATE tracks SET title=?, artist_id=?, album_id=?, artwork=?, genre=?, duration=? WHERE id=?",
+            params![t.title, artist, album, t.artwork, t.genre, t.duration.unwrap_or(0.0), id],
+        )?;
+        tx.execute(
+            "UPDATE external_tracks SET source_url=?, audio_url=?, licence_json=?, attribution=?, release_date=? WHERE track_id=?",
+            params![t.source_url, t.playback_ref, licence, t.attribution, t.release_date, id],
+        )?;
+        id
+    } else {
+        tx.execute(
+            "INSERT INTO tracks(source, title, artist_id, album_id, artwork, genre, duration, added_at) VALUES (?,?,?,?,?,?,?,?)",
+            params![t.provider_id, t.title, artist, album, t.artwork, t.genre, t.duration.unwrap_or(0.0), now()],
+        )?;
+        let id = tx.last_insert_rowid();
+        tx.execute(
+            "INSERT INTO external_tracks(track_id, provider, ext_id, source_url, audio_url, licence_json, attribution, release_date, added_at)
+             VALUES (?,?,?,?,?,?,?,?,?)",
+            params![id, t.provider_id, t.ext_id, t.source_url, t.playback_ref, licence, t.attribution, t.release_date, now()],
+        )?;
+        id
+    };
+    fts_sync(&tx, id)?;
+    tx.commit()?;
+    Ok(id)
+}
+
+pub fn external(c: &Connection, track_id: i64) -> AppResult<Option<ExternalRow>> {
+    Ok(c.query_row(
+        "SELECT provider, ext_id, source_url, audio_url, licence_json, attribution FROM external_tracks WHERE track_id = ?",
+        [track_id],
+        |r| {
+            let lj: String = r.get(4)?;
+            Ok(ExternalRow {
+                provider: r.get(0)?,
+                ext_id: r.get(1)?,
+                source_url: r.get(2)?,
+                audio_url: r.get(3)?,
+                licence: serde_json::from_str(&lj).unwrap_or(serde_json::Value::Null),
+                attribution: r.get(5)?,
+            })
+        },
+    )
+    .optional()?)
+}
+
+/// Library ids of external tracks already remembered, keyed by "provider:ext_id".
+pub fn external_ids(c: &Connection, keys: &[(String, String)]) -> AppResult<std::collections::HashMap<String, i64>> {
+    let mut out = std::collections::HashMap::new();
+    let mut st = c.prepare_cached("SELECT track_id FROM external_tracks WHERE provider = ? AND ext_id = ?")?;
+    for (p, e) in keys {
+        if let Some(id) = st.query_row(params![p, e], |r| r.get::<_, i64>(0)).optional()? {
+            out.insert(format!("{p}:{e}"), id);
+        }
+    }
+    Ok(out)
+}
+
+/// Non-local tracks first played in the last `days` days, newest first.
+pub fn recently_discovered(c: &Connection, days: i64, limit: i64) -> AppResult<Vec<TrackRow>> {
+    list(
+        c,
+        &format!(
+            "WHERE t.source != 'local' AND t.id IN (SELECT track_id FROM playback_history GROUP BY track_id
+               HAVING MIN(played_at) > strftime('%s','now') - 86400*{days})
+             ORDER BY (SELECT MIN(played_at) FROM playback_history h WHERE h.track_id = t.id) DESC"
+        ),
+        limit,
+    )
+}
+
+/// The listener's most-played genres (by listening time), for recommendations.
+pub fn top_genres(c: &Connection, limit: i64) -> AppResult<Vec<String>> {
+    let mut st = c.prepare_cached(
+        "SELECT t.genre FROM playback_history h JOIN tracks t ON t.id = h.track_id
+         WHERE t.genre IS NOT NULL AND TRIM(t.genre) != '' GROUP BY LOWER(t.genre) ORDER BY SUM(h.seconds) DESC LIMIT ?",
+    )?;
+    let rows = st.query_map([limit], |r| r.get::<_, String>(0))?.collect::<Result<Vec<_>, _>>()?;
+    Ok(rows)
+}
+
+/// Local tracks for a search, as rows (used by the universal search's local provider).
+pub fn search_local(c: &Connection, q: &str, genre: Option<&str>, limit: i64, offset: i64) -> AppResult<Vec<TrackRow>> {
+    Ok(query_tracks(
+        c,
+        &TrackQuery {
+            search: Some(q.to_string()).filter(|s| !s.trim().is_empty()),
+            genre: genre.map(String::from),
+            source: Some("local".into()),
+            limit: Some(limit),
+            offset,
+            ..Default::default()
+        },
+    )?
+    .rows)
+}
+
+#[cfg(test)]
+mod external_tests {
+    use super::*;
+    use crate::providers::{licence_from_cc_url, UnifiedTrack};
+
+    #[test]
+    fn remembers_external_tracks_once_with_licence() {
+        let c = open_memory().unwrap();
+        let t = UnifiedTrack {
+            id: "jamendo:42".into(),
+            provider_id: "jamendo".into(),
+            ext_id: "42".into(),
+            title: "Neon Rain".into(),
+            artist: Some("Kairo Lights".into()),
+            duration: Some(214.0),
+            source_url: Some("https://www.jamendo.com/track/42".into()),
+            playback_ref: Some("https://prod-1.storage.jamendo.com/?trackid=42&format=mp32".into()),
+            licence: licence_from_cc_url(Some("http://creativecommons.org/licenses/by-nd/3.0/")),
+            ..Default::default()
+        };
+        let a = upsert_external(&c, &t).unwrap();
+        let b = upsert_external(&c, &t).unwrap();
+        assert_eq!(a, b, "same Jamendo track stored twice");
+        let row = get_track(&c, a).unwrap().unwrap();
+        assert_eq!(row.source, "jamendo");
+        assert_eq!(row.artist.as_deref(), Some("Kairo Lights"));
+        let ext = external(&c, a).unwrap().unwrap();
+        assert_eq!(ext.licence["derivatives"], serde_json::json!(false));
+        // Jamendo artists don't leak into the local Artists list.
+        assert!(artists(&c).unwrap().is_empty());
+        let ids = external_ids(&c, &[("jamendo".into(), "42".into())]).unwrap();
+        assert_eq!(ids.get("jamendo:42"), Some(&a));
     }
 }

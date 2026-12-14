@@ -11,6 +11,22 @@ import { Artwork } from "./ui";
 
 export function TitleBar() {
   const { search, route, go, gaming, setGaming, settings } = useUi();
+  const [focus, setFocus] = useState(false);
+  const [suggest, setSuggest] = useState<string[]>([]);
+  useEffect(() => {
+    if (!focus || search.trim().length < 2) { setSuggest([]); return; }
+    const id = window.setTimeout(() => api.searchSuggest(search).then(setSuggest).catch(() => setSuggest([])), 120);
+    return () => window.clearTimeout(id);
+  }, [search, focus]);
+  const searchEverywhere = (q: string) => {
+    const t = q.trim();
+    if (!t) return;
+    useUi.setState({ search: t });
+    const h = [t, ...settings.searchHistory.filter((x) => x.toLowerCase() !== t.toLowerCase())].slice(0, 20);
+    useUi.getState().setSetting("searchHistory", h);
+    go({ name: "search", q: t });
+    setFocus(false);
+  };
   const ref = useRef<HTMLInputElement>(null);
   const win = isTauri ? getCurrentWindow() : null;
 
@@ -39,13 +55,38 @@ export function TitleBar() {
           value={search}
           onChange={(e) => {
             useUi.setState({ search: e.target.value });
-            if (route.name !== "library" && route.name !== "soundcloud") go({ name: "library", tab: "tracks" });
+            if (route.name !== "library" && route.name !== "soundcloud" && route.name !== "search") go({ name: "library", tab: "tracks" });
           }}
-          onKeyDown={(e) => e.key === "Escape" && useUi.setState({ search: "" })}
-          placeholder="Search title, artist, album or genre    Ctrl+F"
+          onFocus={() => setFocus(true)}
+          onBlur={() => window.setTimeout(() => setFocus(false), 150)}
+          onKeyDown={(e) => {
+            if (e.key === "Escape") useUi.setState({ search: "" });
+            if (e.key === "Enter") searchEverywhere(search);
+          }}
+          placeholder="Search everything — Enter searches all sources    Ctrl+F"
           className="input h-9 rounded-full pl-10 text-[13px]"
-          aria-label="Search library"
+          aria-label="Search"
         />
+        {focus && (search.trim().length > 1 || settings.searchHistory.length > 0) && route.name !== "search" && (
+          <div className="glass-strong absolute left-0 right-0 top-11 z-50 overflow-hidden rounded-2xl border border-white/[0.08] p-1.5 shadow-2xl">
+            {search.trim().length > 1 && (
+              <button className="flex w-full items-center gap-2 rounded-xl px-3 py-2 text-left text-[13px] hover:bg-white/[0.06]" onMouseDown={() => searchEverywhere(search)}>
+                <Search className="h-3.5 w-3.5 text-accent2" /> Search all sources for “{search.trim()}”
+              </button>
+            )}
+            {suggest.map((x) => (
+              <button key={x} className="flex w-full items-center gap-2 rounded-xl px-3 py-1.5 text-left text-[12.5px] text-white/75 hover:bg-white/[0.06]" onMouseDown={() => searchEverywhere(x)}>{x}</button>
+            ))}
+            {!search.trim() && settings.searchHistory.slice(0, 6).map((x) => (
+              <button key={x} className="flex w-full items-center gap-2 rounded-xl px-3 py-1.5 text-left text-[12.5px] text-white/60 hover:bg-white/[0.06]" onMouseDown={() => searchEverywhere(x)}>
+                <Clock className="h-3.5 w-3.5 text-white/35" /> {x}
+              </button>
+            ))}
+            {!search.trim() && settings.searchHistory.length > 0 && (
+              <button className="w-full rounded-xl px-3 py-1.5 text-left text-[11.5px] text-white/35 hover:bg-white/[0.06]" onMouseDown={() => useUi.getState().setSetting("searchHistory", [])}>Clear search history</button>
+            )}
+          </div>
+        )}
       </div>
       <div className="flex-1" />
       <div className="no-drag flex items-center gap-1">

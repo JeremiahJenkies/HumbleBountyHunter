@@ -1,9 +1,9 @@
 // Settings: audio, appearance, gaming & shortcuts, library, SoundCloud, about.
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { disable as autostartOff, enable as autostartOn, isEnabled as autostartIs } from "@tauri-apps/plugin-autostart";
-import { Check, Cloud, ExternalLink, FolderOpen, Gamepad2, Info, Keyboard, Library, LogOut, Palette, RefreshCw, Speaker, Trash2 } from "lucide-react";
+import { Check, Cloud, Radio, ExternalLink, FolderOpen, Gamepad2, Info, Keyboard, Library, LogOut, Palette, RefreshCw, Speaker, Trash2 } from "lucide-react";
 import { useEffect, useState, type ReactNode } from "react";
-import { api, type AudioDiagnostics, type TrackFileInfo, type Folder, type ScAccount, type ScStatus, type ShortcutConfig } from "../lib/api";
+import { api, type ProviderInfo, type AudioDiagnostics, type TrackFileInfo, type Folder, type ScAccount, type ScStatus, type ShortcutConfig } from "../lib/api";
 import { fmtAgo, fmtSpeed, SPEED_PRESETS } from "../lib/format";
 import { audioEventLog, usePlayer } from "../store/player";
 import { toast, useUi } from "../store/ui";
@@ -16,6 +16,7 @@ const SECTIONS = [
   { id: "appearance", label: "Appearance", icon: Palette },
   { id: "gaming", label: "Gaming & shortcuts", icon: Gamepad2 },
   { id: "library", label: "Library", icon: Library },
+  { id: "sources", label: "Music sources", icon: Radio },
   { id: "soundcloud", label: "SoundCloud", icon: Cloud },
   { id: "about", label: "About", icon: Info },
 ];
@@ -57,6 +58,7 @@ export function SettingsPage() {
         {section === "appearance" && <AppearanceSettings />}
         {section === "gaming" && <GamingSettings />}
         {section === "library" && <LibrarySettings />}
+        {section === "sources" && <SourcesSettings />}
         {section === "soundcloud" && <SoundCloudSettings />}
         {section === "about" && <About />}
       </div>
@@ -175,6 +177,52 @@ function DiagnosticsCard() {
         <button className="btn shrink-0" onClick={copyReport}>Copy report</button>
       </div>
     </Card>
+  );
+}
+
+/** Connected providers, and the Jamendo client ID. */
+function SourcesSettings() {
+  const [providers, setProviders] = useState<ProviderInfo[]>([]);
+  const [id, setId] = useState("");
+  const [busy, setBusy] = useState(false);
+  const reload = () => api.providers().then(setProviders).catch(() => {});
+  useEffect(() => { reload(); }, []);
+  const jam = providers.find((p) => p.id === "jamendo");
+  const save = async (value: string | null) => {
+    setBusy(true);
+    try {
+      const on = await api.jamendoSetClientId(value);
+      toast(on ? "Jamendo connected" : "Jamendo disconnected", "info", 2500);
+      setId("");
+      reload();
+    } catch (e) {
+      toast(String(e), "error", 6000);
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <>
+      <Card title="Music sources" desc="Search, Discover and playback use every connected source. A source is only listed as connected once it works.">
+        {providers.map((p) => (
+          <Line key={p.id} label={p.name} desc={p.connected ? `Connected · audio changes: ${p.canModifyAudio}` : p.needs === "planned" ? "Planned for a later version" : `Needs ${p.needs}`}>
+            <span className={`rounded-full px-2.5 py-1 text-[11.5px] font-semibold ${p.connected ? "bg-emerald-400/15 text-emerald-300" : "bg-white/[0.06] text-white/45"}`}>{p.connected ? "Connected" : "Not connected"}</span>
+          </Line>
+        ))}
+      </Card>
+      <Card title="Jamendo" desc="Free, legal independent music under Creative Commons licences, through Jamendo's official API. For non-commercial use. Audio is streamed and buffered only while it plays — never stored for offline use.">
+        <Line label="API client ID" desc={<>Create a free app at <button className="text-accent2 hover:underline" onClick={() => openUrl("https://devportal.jamendo.com/")}>devportal.jamendo.com</button> and paste its Client ID. SONORA checks it before saving.</>}>
+          <form className="flex gap-2" onSubmit={(e) => { e.preventDefault(); if (id.trim()) save(id.trim()); }}>
+            <input className="input w-[220px]" placeholder={jam?.connected ? "•••••••• (saved)" : "Client ID"} value={id} onChange={(e) => setId(e.target.value)} aria-label="Jamendo client ID" />
+            <button className="btn-primary" disabled={busy || !id.trim()} type="submit">{busy ? "Checking…" : "Save"}</button>
+            {jam?.connected && <button className="btn" type="button" disabled={busy} onClick={() => save(null)}>Disconnect</button>}
+          </form>
+        </Line>
+        <Line label="Licences" desc="Every Jamendo track keeps its Creative Commons licence, artist credit and a link to its Jamendo page. No-Derivatives (ND) tracks play exactly as published, without speed, pitch or effects.">
+          <span className="text-[12px] text-white/40">Automatic</span>
+        </Line>
+      </Card>
+    </>
   );
 }
 

@@ -32,6 +32,11 @@ export function NowPlayingPage() {
         <div>
           <div className="relative">
             <Artwork src={t.artwork} title={t.album ?? t.title} size="100%" rounded="rounded-[28px]" className="aspect-square shadow-[0_40px_80px_-30px_rgba(0,0,0,0.9)]" />
+            {t.source === "jamendo" && p.info?.sourceUrl && (
+              <button onClick={() => openUrl(p.info!.sourceUrl!)} title={p.info?.attribution ?? undefined} className="absolute bottom-3 left-3 flex items-center gap-1.5 rounded-full bg-black/60 px-3 py-1.5 text-[11.5px] font-medium text-accent2 backdrop-blur">
+                <ExternalLink className="h-3.5 w-3.5" /> On Jamendo · {p.info?.licence}
+              </button>
+            )}
             {t.source === "soundcloud" && (
               <button onClick={() => t.scPermalink && openUrl(t.scPermalink)} className="absolute bottom-3 left-3 flex items-center gap-1.5 rounded-full bg-black/60 px-3 py-1.5 text-[11.5px] font-medium text-orange-200 backdrop-blur">
                 <ExternalLink className="h-3.5 w-3.5" /> Listen on SoundCloud
@@ -50,7 +55,7 @@ export function NowPlayingPage() {
               <button className={`icon-btn h-11 w-11 ${t.favourite ? "text-rose-400" : ""}`} aria-label="Favourite" onClick={() => p.toggleFavourite(t.id)}><Heart className="h-5 w-5" fill={t.favourite ? "currentColor" : "none"} /></button>
             </div>
             <div className="mt-3 flex flex-wrap gap-1.5">
-              {t.source === "soundcloud" ? <Badge tone="sc">SoundCloud · {t.scUser}</Badge> : <Badge>Local file</Badge>}
+              {t.source === "soundcloud" ? <Badge tone="sc">SoundCloud · {t.scUser}</Badge> : t.source === "jamendo" ? <Badge tone="accent">Jamendo</Badge> : <Badge>Local file</Badge>}
               {p.info?.licence && <Badge tone={p.info.locked ? "neutral" : "accent"}>{p.info.licence}</Badge>}
               {p.info?.preview && <Badge tone="warn">30-second preview</Badge>}
               {t.bitrate && <Badge>{t.bitrate} kbps</Badge>}

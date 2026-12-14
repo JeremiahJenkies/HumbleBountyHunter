@@ -95,6 +95,7 @@ export function PlayerBar() {
               <div className="flex items-center gap-2">
                 <button onClick={() => go({ name: "nowplaying" })} className="truncate text-left text-[14px] font-semibold hover:underline">{t.title}</button>
                 {t.source === "soundcloud" && <Badge tone="sc">SoundCloud</Badge>}
+                {t.source === "jamendo" && <Badge tone="accent" title={p.info?.attribution ?? undefined}>Jamendo</Badge>}
                 {p.info?.preview && <Badge tone="warn">Preview</Badge>}
               </div>
               <div className="truncate text-[12.5px] text-white/50">{t.artist ?? t.scUser ?? "Unknown artist"}</div>

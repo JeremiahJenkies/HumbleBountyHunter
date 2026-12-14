@@ -4,7 +4,7 @@ import { emit, listen, type UnlistenFn } from "@tauri-apps/api/event";
 
 export interface Track {
   id: number;
-  source: "local" | "soundcloud";
+  source: "local" | "soundcloud" | "jamendo";
   path: string | null;
   title: string;
   artist: string | null;
@@ -88,7 +88,26 @@ export interface AudioDiagnostics {
   peakLoad: number; avgLoad: number; lufsMomentary: number; lufsProgramme: number; normGainDb: number;
   limiterGrDb: number; truePeakDb: number; bypass: boolean; targetLufs: number; ceilingDbtp: number;
 }
-export interface LoadInfo { trackId: number; locked: boolean; lockReason: string | null; preview: boolean; licence: string | null }
+export interface LoadInfo {
+  trackId: number; locked: boolean; lockReason: string | null; preview: boolean; licence: string | null;
+  provider?: "local" | "soundcloud" | "jamendo"; sourceUrl?: string | null; attribution?: string | null;
+}
+export interface Licence {
+  label: string; url: string | null; playbackAllowed: boolean; commercialUse: boolean | null; derivatives: boolean | null;
+  shareAlike: boolean | null; downloadAllowed: boolean | null; territory: string | null;
+}
+/** A track from any provider (local library, SoundCloud, Jamendo). Missing metadata is null, never guessed. */
+export interface UnifiedTrack {
+  id: string; providerId: "local" | "soundcloud" | "jamendo" | string; providerName: string; extId: string;
+  title: string; artist: string | null; album: string | null; artwork: string | null; duration: number | null; genre: string | null;
+  releaseDate: string | null; sourceUrl: string | null; playbackRef: string | null; licence: Licence; attribution: string | null;
+  availability: "playable" | "preview" | "blocked" | "unavailable"; audioFormat: string | null; libraryId: number | null; alsoOn: string[];
+  raw?: ScTrack;
+}
+export interface ProviderInfo { id: string; name: string; connected: boolean; needs: string | null; canSearch: boolean; canPlay: boolean; canModifyAudio: string }
+export interface ProviderEntity { id: string; extId: string; providerId: string; kind: "artist" | "album"; name: string; artist: string | null; image: string | null; url: string | null; releaseDate: string | null }
+export interface SearchResult { tracks: UnifiedTrack[]; artists: ProviderEntity[]; albums: ProviderEntity[]; errors: Record<string, string>; more: string[] }
+export interface DiscoverSection { id: string; title: string; subtitle: string; provider: string; tracks: UnifiedTrack[]; error: string | null }
 export interface VizFrame { bands: number[]; wave: number[]; bass: number; mid: number; treble: number; level: number; beat: boolean }
 export type EngineEvent =
   | { type: "trackChanged"; track: number }
@@ -163,6 +182,13 @@ export const api = {
   devices: () => invoke<{ devices: string[]; current: string | null }>("audio_devices"),
   setDevice: (name: string | null) => invoke<string>("audio_set_device", { name }),
   tapeStop: () => invoke<void>("player_tape_stop"),
+  providers: () => invoke<ProviderInfo[]>("providers_list"),
+  jamendoSetClientId: (clientId: string | null) => invoke<boolean>("jamendo_set_client_id", { clientId }),
+  searchAll: (q: string, opts: { kind?: "tracks" | "artists" | "albums"; providers?: string[]; genre?: string | null; page?: number } = {}) =>
+    invoke<SearchResult>("search_all", { q, kind: opts.kind ?? "tracks", providers: opts.providers ?? null, genre: opts.genre ?? null, page: opts.page ?? 0 }),
+  searchSuggest: (q: string) => invoke<string[]>("search_suggest", { q }),
+  discover: () => invoke<{ jamendoReady: boolean; sections: DiscoverSection[] }>("discover_sections"),
+  providersRemember: (tracks: UnifiedTrack[]) => invoke<number[]>("providers_remember", { tracks }),
   diagnostics: () => invoke<AudioDiagnostics>("audio_diagnostics"),
   trackInfo: (trackId: number) => invoke<TrackFileInfo>("audio_track_info", { trackId }),
   eqResponse: (points = 240) => invoke<{ freqs: number[]; db: number[] }>("eq_response", { points }),

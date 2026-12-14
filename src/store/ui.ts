@@ -13,6 +13,7 @@ export type Route =
   | { name: "recent" }
   | { name: "equalizer" }
   | { name: "viral" }
+  | { name: "search"; q?: string }
   | { name: "settings"; section?: string }
   | { name: "nowplaying" };
 
@@ -42,6 +43,8 @@ export interface Settings {
   favouritePacks: string[];
   /** Playlist id -> pack id: the pack applies while that playlist plays. */
   playlistPacks: Record<string, string>;
+  /** Recent universal searches, newest first. */
+  searchHistory: string[];
 }
 
 const DEFAULTS: Settings = {
@@ -64,6 +67,7 @@ const DEFAULTS: Settings = {
   customPacks: [],
   favouritePacks: [],
   playlistPacks: {},
+  searchHistory: [],
 };
 
 interface UiState {

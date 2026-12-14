@@ -343,6 +343,12 @@ pub struct LoadInfo {
     pub lock_reason: Option<String>,
     pub preview: bool,
     pub licence: Option<String>,
+    /// "local" | "soundcloud" | "jamendo"
+    pub provider: String,
+    /// The track's page on its provider (attribution link).
+    pub source_url: Option<String>,
+    /// Credit line the UI shows while it plays.
+    pub attribution: Option<String>,
 }
 
 async fn resolve_playable(s: &AppState, track: &db::TrackRow) -> AppResult<(PathBuf, LoadInfo)> {
@@ -364,6 +370,31 @@ async fn resolve_playable(s: &AppState, track: &db::TrackRow) -> AppResult<(Path
                 }),
                 preview,
                 licence: Some(soundcloud::license_label(track.sc_license.as_deref())),
+                provider: "soundcloud".into(),
+                source_url: track.sc_permalink.clone(),
+                attribution: track.sc_user.as_ref().map(|u| format!("by {u} on SoundCloud")),
+            },
+        ))
+    } else if track.source == "jamendo" {
+        let ext = db::external(&s.db.lock(), track.id)?.ok_or_else(|| AppError::msg("Jamendo track details missing"))?;
+        let licence: crate::providers::Licence = serde_json::from_value(ext.licence.clone()).unwrap_or_default();
+        let url = ext.audio_url.clone().ok_or_else(|| AppError::msg("Jamendo doesn't offer a stream for this track"))?;
+        let path = stream_buffer(s, "jamendo", &ext.ext_id, "mp3")?;
+        if !path.exists() {
+            s.jamendo.download_to(&url, &path).await?;
+        }
+        let allowed = licence.modification_allowed();
+        Ok((
+            path,
+            LoadInfo {
+                track_id: track.id,
+                locked: !allowed,
+                lock_reason: (!allowed).then(|| format!("Licence: {}. It doesn't allow adaptations, so it plays exactly as published.", licence.label)),
+                preview: false,
+                licence: Some(licence.label.clone()),
+                provider: "jamendo".into(),
+                source_url: ext.source_url.clone(),
+                attribution: ext.attribution.clone(),
             },
         ))
     } else {
@@ -371,8 +402,33 @@ async fn resolve_playable(s: &AppState, track: &db::TrackRow) -> AppResult<(Path
         if !Path::new(&p).exists() {
             return Err(AppError::msg(format!("File not found: {p}")));
         }
-        Ok((PathBuf::from(p), LoadInfo { track_id: track.id, locked: false, lock_reason: None, preview: false, licence: None }))
+        Ok((
+            PathBuf::from(p),
+            LoadInfo { track_id: track.id, locked: false, lock_reason: None, preview: false, licence: None, provider: "local".into(), source_url: None, attribution: None },
+        ))
     }
+}
+
+/// Temporary playback buffer for streamed audio. Providers like Jamendo allow caching only as far
+/// as needed to play, and no offline access: the buffer keeps the current and the previous
+/// stream, is never used for anything else, and is wiped at start-up.
+fn stream_buffer(s: &AppState, provider: &str, id: &str, ext: &str) -> AppResult<PathBuf> {
+    let dir = s.cache_dir.join("stream-buffer");
+    std::fs::create_dir_all(&dir)?;
+    let safe: String = id.chars().filter(|c| c.is_ascii_alphanumeric()).collect();
+    let path = dir.join(format!("{provider}-{safe}.{ext}"));
+    // Keep at most one other file (the one playing now while this one loads).
+    let mut others: Vec<(std::time::SystemTime, PathBuf)> = std::fs::read_dir(&dir)?
+        .filter_map(|e| e.ok())
+        .map(|e| e.path())
+        .filter(|p| p != &path)
+        .filter_map(|p| std::fs::metadata(&p).and_then(|m| m.modified()).ok().map(|t| (t, p)))
+        .collect();
+    others.sort_by(|a, b| b.0.cmp(&a.0));
+    for (_, p) in others.into_iter().skip(1) {
+        let _ = std::fs::remove_file(p);
+    }
+    Ok(path)
 }
 
 #[tauri::command]
@@ -960,4 +1016,397 @@ pub fn app_info(app: AppHandle, s: S) -> Value {
 #[tauri::command]
 pub fn tray_now_playing(app: AppHandle, text: String) {
     crate::tray::set_tooltip(&app, &text);
+}
+
+// ============================================================ providers, search, discover
+
+use crate::providers::{self, jamendo, Licence, ProviderInfo, UnifiedTrack};
+
+fn local_view(t: &db::TrackRow) -> UnifiedTrack {
+    UnifiedTrack {
+        id: format!("local:{}", t.id),
+        provider_id: "local".into(),
+        provider_name: "Your library".into(),
+        ext_id: t.id.to_string(),
+        title: t.title.clone(),
+        artist: t.artist.clone(),
+        album: t.album.clone(),
+        artwork: t.artwork.clone(),
+        duration: Some(t.duration).filter(|d| *d > 0.0),
+        genre: t.genre.clone(),
+        release_date: t.year.map(|y| y.to_string()),
+        source_url: None,
+        playback_ref: Some(format!("library:{}", t.id)),
+        licence: Licence { label: "Your file".into(), playback_allowed: true, derivatives: Some(true), ..Default::default() },
+        attribution: None,
+        availability: "playable".into(),
+        audio_format: t.path.as_deref().and_then(|p| Path::new(p).extension()).map(|e| e.to_string_lossy().to_uppercase()),
+        library_id: Some(t.id),
+        also_on: vec![],
+        raw: None,
+    }
+}
+
+/// A remembered external track (Jamendo, SoundCloud) as a unified track.
+fn row_view(c: &rusqlite::Connection, t: &db::TrackRow) -> UnifiedTrack {
+    if t.source == "local" {
+        return local_view(t);
+    }
+    let mut u = local_view(t);
+    u.provider_id = t.source.clone();
+    u.provider_name = if t.source == "soundcloud" { "SoundCloud".into() } else if t.source == "jamendo" { "Jamendo".into() } else { t.source.clone() };
+    u.audio_format = None;
+    if let Ok(Some(ext)) = db::external(c, t.id) {
+        u.id = format!("{}:{}", ext.provider, ext.ext_id);
+        u.ext_id = ext.ext_id;
+        u.source_url = ext.source_url;
+        u.playback_ref = ext.audio_url;
+        u.attribution = ext.attribution;
+        u.licence = serde_json::from_value(ext.licence).unwrap_or_default();
+    } else if t.source == "soundcloud" {
+        u.id = format!("soundcloud:{}", t.sc_urn.clone().unwrap_or_default());
+        u.artist = t.sc_user.clone();
+        u.source_url = t.sc_permalink.clone();
+        u.licence = Licence {
+            label: soundcloud::license_label(t.sc_license.as_deref()),
+            playback_allowed: true,
+            derivatives: Some(license_allows_modification(t.sc_license.as_deref())),
+            ..Default::default()
+        };
+        u.attribution = t.sc_user.as_ref().map(|x| format!("by {x} on SoundCloud"));
+    }
+    u
+}
+
+fn sc_unified(v: &Value) -> UnifiedTrack {
+    let view = sc_track_view(v);
+    let urn = view["urn"].as_str().unwrap_or_default().to_string();
+    let user = view["user"].as_str().map(String::from);
+    UnifiedTrack {
+        id: format!("soundcloud:{urn}"),
+        provider_id: "soundcloud".into(),
+        provider_name: "SoundCloud".into(),
+        ext_id: urn.clone(),
+        title: view["title"].as_str().unwrap_or("Untitled").to_string(),
+        attribution: user.as_ref().map(|u| format!("by {u} on SoundCloud")),
+        artist: user,
+        album: None,
+        artwork: view["artwork"].as_str().map(String::from),
+        duration: view["duration"].as_f64().filter(|d| *d > 0.0),
+        genre: view["genre"].as_str().filter(|g| !g.is_empty()).map(String::from),
+        release_date: view["createdAt"].as_str().map(|d| d.chars().take(10).collect()),
+        source_url: view["permalink"].as_str().map(String::from),
+        playback_ref: Some(urn),
+        licence: Licence {
+            label: view["licenseLabel"].as_str().unwrap_or("All rights reserved").to_string(),
+            playback_allowed: matches!(view["availability"].as_str(), Some("playable" | "preview")),
+            derivatives: Some(view["modifiable"].as_bool().unwrap_or(false)),
+            ..Default::default()
+        },
+        availability: view["availability"].as_str().unwrap_or("unavailable").to_string(),
+        audio_format: None,
+        library_id: None,
+        also_on: vec![],
+        raw: Some(view),
+    }
+}
+
+async fn sc_ready(s: &AppState) -> bool {
+    s.sc.status().await.has_credentials
+}
+
+#[tauri::command]
+pub async fn providers_list(s: S<'_>) -> AppResult<Vec<ProviderInfo>> {
+    let sc = sc_ready(&s).await;
+    Ok(vec![
+        ProviderInfo { id: "local", name: "Your library", connected: true, needs: None, can_search: true, can_play: true, can_modify_audio: "always" },
+        ProviderInfo {
+            id: "soundcloud",
+            name: "SoundCloud",
+            connected: sc,
+            needs: (!sc).then(|| "SoundCloud app credentials (registration needs SoundCloud Artist Pro)".to_string()),
+            can_search: true,
+            can_play: true,
+            can_modify_audio: "when the licence allows",
+        },
+        ProviderInfo {
+            id: "jamendo",
+            name: "Jamendo",
+            connected: s.jamendo.configured(),
+            needs: (!s.jamendo.configured()).then(|| "a free Jamendo API client ID".to_string()),
+            can_search: true,
+            can_play: true,
+            can_modify_audio: "unless the licence is No-Derivatives",
+        },
+        ProviderInfo { id: "uploads", name: "Artist uploads", connected: false, needs: Some("planned".into()), can_search: false, can_play: false, can_modify_audio: "planned" },
+    ])
+}
+
+/// Save a Jamendo client ID after checking it with one API request. Empty clears it.
+#[tauri::command]
+pub async fn jamendo_set_client_id(s: S<'_>, client_id: Option<String>) -> AppResult<bool> {
+    let id = client_id.map(|x| x.trim().to_string()).filter(|x| !x.is_empty());
+    let previous = db::setting_get(&s.db.lock(), "jamendoClientId").ok().flatten().and_then(|v| v.as_str().map(String::from));
+    s.jamendo.set_client_id(id.clone());
+    if id.is_some() {
+        if let Err(e) = s.jamendo.verify().await {
+            s.jamendo.set_client_id(previous);
+            return Err(e);
+        }
+    }
+    db::setting_set(&s.db.lock(), "jamendoClientId", &json!(id.clone().unwrap_or_default()))?;
+    Ok(id.is_some())
+}
+
+#[derive(Serialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct SearchResult {
+    tracks: Vec<UnifiedTrack>,
+    artists: Vec<Value>,
+    albums: Vec<Value>,
+    /// provider id -> error message (one failing provider never hides the others)
+    errors: std::collections::HashMap<String, String>,
+    /// providers that may have another page
+    more: Vec<String>,
+}
+
+fn attach_library_ids(s: &AppState, tracks: &mut [UnifiedTrack]) {
+    let keys: Vec<(String, String)> = tracks.iter().filter(|t| t.provider_id == "jamendo").map(|t| (t.provider_id.clone(), t.ext_id.clone())).collect();
+    if let Ok(map) = db::external_ids(&s.db.lock(), &keys) {
+        for t in tracks.iter_mut() {
+            if let Some(id) = map.get(&t.id) {
+                t.library_id = Some(*id);
+            }
+        }
+    }
+}
+
+/// One search across every connected provider. `kind`: tracks | artists | albums.
+#[tauri::command]
+pub async fn search_all(
+    s: S<'_>,
+    q: String,
+    kind: Option<String>,
+    providers: Option<Vec<String>>,
+    genre: Option<String>,
+    page: Option<i64>,
+) -> AppResult<SearchResult> {
+    const PAGE: i64 = 30;
+    let kind = kind.unwrap_or_else(|| "tracks".into());
+    let page = page.unwrap_or(0).max(0);
+    let want = |p: &str| providers.as_ref().map_or(true, |v| v.iter().any(|x| x == p));
+    let q = q.trim().to_string();
+    let mut out = SearchResult::default();
+    if q.is_empty() && genre.is_none() {
+        return Ok(out);
+    }
+
+    let local_fut = async {
+        if !want("local") || kind != "tracks" {
+            return None;
+        }
+        Some(db::search_local(&s.db.lock(), &q, genre.as_deref(), PAGE, page * PAGE).map(|rows| rows.iter().map(local_view).collect::<Vec<_>>()))
+    };
+    let jam_fut = async {
+        if !want("jamendo") || !s.jamendo.configured() {
+            return None;
+        }
+        let mut p: Vec<(&str, String)> = vec![("limit", PAGE.to_string()), ("offset", (page * PAGE).to_string())];
+        if !q.is_empty() {
+            p.push(if kind == "tracks" { ("search", q.clone()) } else { ("namesearch", q.clone()) });
+        }
+        if let Some(g) = &genre {
+            p.push(("tags", g.to_lowercase()));
+            if q.is_empty() {
+                p.push(("order", "popularity_month".into()));
+            }
+        }
+        Some(match kind.as_str() {
+            "artists" => s.jamendo.get("artists", &p).await.map(|r| (vec![], r.iter().filter_map(|v| jamendo::map_entity("artist", v)).collect())),
+            "albums" => s.jamendo.get("albums", &[p.clone(), vec![("imagesize", "300".into())]].concat()).await.map(|r| (vec![], r.iter().filter_map(|v| jamendo::map_entity("album", v)).collect())),
+            _ => s.jamendo.tracks(&p).await.map(|t| (t, vec![])),
+        })
+    };
+    let sc_fut = async {
+        if !want("soundcloud") || kind != "tracks" || q.is_empty() || !sc_ready(&s).await {
+            return None;
+        }
+        Some(s.sc.search("tracks", &q, genre.as_deref(), None).await.map(|res| {
+            res["collection"].as_array().map(|a| a.iter().map(sc_unified).collect::<Vec<_>>()).unwrap_or_default()
+        }))
+    };
+    let (local, jam, sc) = futures::join!(local_fut, jam_fut, sc_fut);
+
+    let mut tracks = vec![];
+    match local {
+        Some(Ok(t)) => {
+            if t.len() as i64 == PAGE {
+                out.more.push("local".into());
+            }
+            tracks.extend(t)
+        }
+        Some(Err(e)) => {
+            out.errors.insert("local".into(), e.to_string());
+        }
+        None => {}
+    }
+    match jam {
+        Some(Ok((t, ents))) => {
+            if t.len() as i64 == PAGE || ents.len() as i64 == PAGE {
+                out.more.push("jamendo".into());
+            }
+            tracks.extend(t);
+            if kind == "artists" {
+                out.artists = ents;
+            } else {
+                out.albums = ents;
+            }
+        }
+        Some(Err(e)) => {
+            out.errors.insert("jamendo".into(), e.to_string());
+        }
+        None => {}
+    }
+    match sc {
+        Some(Ok(t)) => tracks.extend(t),
+        Some(Err(e)) => {
+            out.errors.insert("soundcloud".into(), e.to_string());
+        }
+        None => {}
+    }
+    attach_library_ids(&s, &mut tracks);
+    out.tracks = providers::dedupe(tracks);
+    Ok(out)
+}
+
+/// Instant suggestions from the local library (titles and artists), as you type.
+#[tauri::command]
+pub fn search_suggest(s: S, q: String) -> AppResult<Vec<String>> {
+    let q = q.trim();
+    if q.len() < 2 {
+        return Ok(vec![]);
+    }
+    let rows = db::search_local(&s.db.lock(), q, None, 12, 0)?;
+    let mut out: Vec<String> = vec![];
+    for r in rows {
+        for cand in [Some(r.title.clone()), r.artist.clone()].into_iter().flatten() {
+            if cand.to_lowercase().contains(&q.to_lowercase()) && !out.iter().any(|x| x.eq_ignore_ascii_case(&cand)) {
+                out.push(cand);
+            }
+        }
+    }
+    out.truncate(8);
+    Ok(out)
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DiscoverSection {
+    id: String,
+    title: String,
+    subtitle: String,
+    provider: String,
+    tracks: Vec<UnifiedTrack>,
+    error: Option<String>,
+}
+
+/// The Discover page. Only real catalogue data: Jamendo's own popularity ordering, the local
+/// library and your listening history. No invented counts or trends.
+#[tauri::command]
+pub async fn discover_sections(s: S<'_>) -> AppResult<Value> {
+    let jam = s.jamendo.configured();
+    let genres = db::top_genres(&s.db.lock(), 3).unwrap_or_default();
+    let tag_sets: Vec<(&str, &str, &str, Vec<(&str, String)>)> = vec![
+        ("trending", "Trending Independent Music", "Most popular on Jamendo this week", vec![("order", "popularity_week".into())]),
+        ("new", "Recently Added", "Newest releases on Jamendo", vec![("order", "releasedate_desc".into())]),
+        ("electronic", "Popular Electronic", "Jamendo · electronic", vec![("tags", "electronic".into()), ("order", "popularity_month".into())]),
+        ("hiphop", "Hip-Hop", "Jamendo · hip-hop", vec![("tags", "hiphop".into()), ("order", "popularity_month".into())]),
+        ("phonk", "Phonk", "Jamendo · phonk", vec![("tags", "phonk".into()), ("order", "popularity_month".into())]),
+        ("pop", "Pop", "Jamendo · pop", vec![("tags", "pop".into()), ("order", "popularity_month".into())]),
+        ("rock", "Rock", "Jamendo · rock", vec![("tags", "rock".into()), ("order", "popularity_month".into())]),
+        ("ambient", "Ambient", "Jamendo · ambient", vec![("tags", "ambient".into()), ("order", "popularity_month".into())]),
+        ("classical", "Classical", "Jamendo · classical", vec![("tags", "classical".into()), ("order", "popularity_month".into())]),
+        ("instrumental", "Instrumental", "Jamendo · no vocals", vec![("vocalinstrumental", "instrumental".into()), ("order", "popularity_month".into())]),
+    ];
+    let jam_futs = tag_sets.iter().map(|(_, _, _, p)| {
+        let mut p = p.clone();
+        p.push(("limit", "16".into()));
+        let s = &s;
+        async move {
+            if jam {
+                Some(s.jamendo.tracks(&p).await)
+            } else {
+                None
+            }
+        }
+    });
+    let rec_fut = async {
+        if !jam || genres.is_empty() {
+            return None;
+        }
+        let tags = genres.iter().map(|g| g.to_lowercase().replace([' ', '-'], "")).collect::<Vec<_>>().join(" ");
+        Some(s.jamendo.tracks(&[("fuzzytags", tags), ("order", "popularity_month".into()), ("limit", "16".into())]).await)
+    };
+    let (results, rec) = futures::join!(futures::future::join_all(jam_futs), rec_fut);
+
+    let mut sections: Vec<DiscoverSection> = vec![];
+    // Recommended For You: your most-listened genres, from your library and (if set up) Jamendo.
+    {
+        let c = s.db.lock();
+        let mut tracks: Vec<UnifiedTrack> = vec![];
+        for g in &genres {
+            if let Ok(rows) = db::query_tracks(&c, &TrackQuery { genre: Some(g.clone()), source: Some("local".into()), sort: Some("plays".into()), desc: false, limit: Some(8), ..Default::default() }) {
+                tracks.extend(rows.rows.iter().filter(|t| t.play_count == 0).map(local_view));
+            }
+        }
+        drop(c);
+        let mut err = None;
+        match rec {
+            Some(Ok(t)) => tracks.extend(t),
+            Some(Err(e)) => err = Some(e.to_string()),
+            None => {}
+        }
+        attach_library_ids(&s, &mut tracks);
+        let subtitle = if genres.is_empty() {
+            "Listen to a few tracks and SONORA will learn what you like".to_string()
+        } else {
+            format!("Because you listen to {}", genres.join(", "))
+        };
+        sections.push(DiscoverSection { id: "for-you".into(), title: "Recommended For You".into(), subtitle, provider: "mixed".into(), tracks: providers::dedupe(tracks), error: err });
+    }
+    {
+        let c = s.db.lock();
+        let rows = db::recently_discovered(&c, 30, 16).unwrap_or_default();
+        let tracks = rows.iter().map(|r| row_view(&c, r)).collect();
+        sections.push(DiscoverSection { id: "discovered".into(), title: "Recently Discovered".into(), subtitle: "Streamed tracks you first played in the last 30 days".into(), provider: "mixed".into(), tracks, error: None });
+    }
+    for ((id, title, sub, _), r) in tag_sets.iter().zip(results) {
+        let (mut tracks, error) = match r {
+            Some(Ok(t)) => (t, None),
+            Some(Err(e)) => (vec![], Some(e.to_string())),
+            None => (vec![], None),
+        };
+        attach_library_ids(&s, &mut tracks);
+        sections.push(DiscoverSection { id: (*id).into(), title: (*title).into(), subtitle: (*sub).into(), provider: "jamendo".into(), tracks, error });
+    }
+    Ok(json!({ "jamendoReady": jam, "sections": sections }))
+}
+
+/// Remember streamed tracks (metadata + licence only) and return their library ids for playback.
+#[tauri::command]
+pub fn providers_remember(s: S, tracks: Vec<UnifiedTrack>) -> AppResult<Vec<i64>> {
+    let c = s.db.lock();
+    tracks
+        .iter()
+        .map(|t| match t.provider_id.as_str() {
+            "local" => t.library_id.ok_or_else(|| AppError::msg("missing library id")),
+            "jamendo" => {
+                if t.playback_ref.as_deref().map_or(true, |u| !u.starts_with("https://")) {
+                    return Err(AppError::msg(format!("“{}” has no stream on Jamendo", t.title)));
+                }
+                db::upsert_external(&c, t)
+            }
+            other => Err(AppError::msg(format!("{other} tracks are played through their own page"))),
+        })
+        .collect()
 }

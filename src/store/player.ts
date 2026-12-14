@@ -1,7 +1,7 @@
 // Playback state: queue, shuffle/repeat, gapless hand-over, history recording and engine sync.
 import { create } from "zustand";
 import { FX_DEFAULTS, onPlayContext, type PlayContext } from "../lib/packs";
-import { api, emit, on, type AudioParams, type EngineEvent, type LoadInfo, type ScTrack, type Status, type Track } from "../lib/api";
+import { api, emit, on, type AudioParams, type EngineEvent, type UnifiedTrack, type LoadInfo, type ScTrack, type Status, type Track } from "../lib/api";
 import { clampSpeed, shuffleOrder, stepSpeed } from "../lib/format";
 import { toast } from "./ui";
 
@@ -39,6 +39,8 @@ interface PlayerState {
   init(): Promise<void>;
   /** `ctx` tells linked sounds where playback came from (e.g. a playlist with an Audio Pack). */
   playTracks(ids: number[], start?: number, startSecs?: number, ctx?: PlayContext): Promise<void>;
+  /** Play tracks from any provider in one queue (unplayable ones are skipped). */
+  playUnified(tracks: UnifiedTrack[], start?: number): Promise<void>;
   playSc(tracks: ScTrack[], start?: number): Promise<void>;
   enqueue(ids: number[], playNext?: boolean): Promise<void>;
   jumpTo(orderIndex: number): Promise<void>;
@@ -269,6 +271,30 @@ export const usePlayer = create<PlayerState>((set, get) => ({
     set({ queue: ids, order, pos: shuffle ? 0 : start });
     ensureTracks(ids.slice(0, 2000));
     await loadAt(shuffle ? 0 : start, true, startSecs);
+  },
+
+  async playUnified(tracks, start = 0) {
+    const target = tracks[start];
+    const playable = tracks.filter((t) => t.availability === "playable" || t.availability === "preview");
+    if (!playable.length) {
+      toast("None of these tracks can be played here.", "error");
+      return;
+    }
+    try {
+      // Resolve every track to a library id, keeping queue order.
+      const ids: number[] = [];
+      const sc = playable.filter((t) => t.providerId === "soundcloud" && t.raw);
+      const scIds = sc.length ? await api.scRemember(sc.map((t) => t.raw!)) : [];
+      const rest = playable.filter((t) => t.providerId !== "soundcloud");
+      const restIds = rest.length ? await api.providersRemember(rest) : [];
+      for (const t of playable) {
+        const id = t.providerId === "soundcloud" ? scIds[sc.indexOf(t)] : restIds[rest.indexOf(t)];
+        if (id != null) ids.push(id);
+      }
+      await get().playTracks(ids, Math.max(0, playable.indexOf(target)));
+    } catch (e) {
+      toast(String(e), "error", 6000);
+    }
   },
 
   async playSc(tracks, start = 0) {

@@ -6,6 +6,7 @@ mod error;
 mod library;
 mod shortcuts;
 mod soundcloud;
+pub mod providers;
 mod tray;
 
 use std::path::PathBuf;
@@ -26,6 +27,7 @@ pub struct AppState {
     pub data_dir: PathBuf,
     pub engine: Engine,
     pub sc: soundcloud::SoundCloud,
+    pub jamendo: providers::jamendo::Jamendo,
     pub scan_cancel: Mutex<Option<Arc<AtomicBool>>>,
     pub current_track: AtomicI64,
     pub gaming: AtomicBool,
@@ -156,11 +158,15 @@ pub fn run() {
                 },
             );
 
+            let jamendo_id = db::setting_get(&conn, "jamendoClientId").ok().flatten().and_then(|v| v.as_str().map(String::from));
+            // Streamed audio is only buffered while it plays; clear anything left from last run.
+            let _ = std::fs::remove_dir_all(cache_dir.join("stream-buffer"));
             let state = AppState {
                 db: Mutex::new(conn),
                 db_path,
                 art_dir: cache_dir.join("artwork"),
                 sc: soundcloud::SoundCloud::new(cache_dir.clone()),
+                jamendo: providers::jamendo::Jamendo::new(jamendo_id),
                 cache_dir,
                 data_dir,
                 engine,
@@ -278,6 +284,12 @@ pub fn run() {
             commands::player_toggle,
             commands::player_stop,
             commands::player_tape_stop,
+            commands::providers_list,
+            commands::jamendo_set_client_id,
+            commands::search_all,
+            commands::search_suggest,
+            commands::discover_sections,
+            commands::providers_remember,
             commands::player_seek,
             commands::player_set_next,
             commands::player_status,
