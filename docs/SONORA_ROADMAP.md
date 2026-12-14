@@ -9,7 +9,7 @@ IDs refer to `SONORA_MASTER_SPEC.md`.
 | 2 | Professional audio | P1 parametric EQ, P2 response graph, P3 quality panel (format/bit depth), P4 native sample rate, P5 exclusive-mode findings, P6 diagnostics export | 1 (glide, limiter) | **DONE** (2026-12-14) |
 | 3 | Viral Audio & Audio Packs | V3 new engine stages (delay, saturation, width, modulation, tape stop, reverse, glitch) → V1/V1b built-in packs → V2 per-pack tests → V5/V6 editor, custom & favourite packs → V8 link packs to playlists | 1, 2 (parametric EQ used by packs) | **DONE** (2026-12-14) |
 | 4 | Providers & discovery | M1/M2 provider trait + unified model → L1 licence store → local + SoundCloud adapters → J1 Jamendo → U1 universal search → D1 Discover | — | **BUILT** (2026-12-14); Jamendo live test needs a `client_id`, SoundCloud needs app approval |
-| 5 ← IN PROGRESS | Library | LB1 watched folders, LB2 TikTok data-export import (ALT-1), LB3 queue/smart playlists/artwork, LB4 add-to-playlist redesign | 4 (matching against providers for LB2) | TODO |
+| 5 | Library | LB1 watched folders, LB2 TikTok data-export import (ALT-1), LB3 queue/smart playlists/artwork, LB4 add-to-playlist redesign | 4 (matching against providers for LB2) | TODO |
 | 6 | Stats, Wrapped, profiles | W1 stats → W2 Wrapped (needs pack usage from 3) → PR1 local profiles → DC1 Discord Rich Presence → TH1 themes | 3, 5 | **DONE** (2026-12-14); Discord needs the user's app ID |
 | 7 | Performance & Lite mode | LT1 Lite mode + tray-only engine (ALT-2), LT2 optimisation toggles, memory/CPU profiling | 1–6 | TODO |
 | 8 | Cross-device | X1 LAN companion PWA (ALT-3), X2 LAN file sharing; **decision point**: hosted backend for accounts/sync/public profiles/Top listener (ALT-4) | 6, 7 | TODO; needs owner decision |
@@ -53,7 +53,7 @@ IDs refer to `SONORA_MASTER_SPEC.md`.
   strict title check, play matches / save as playlist / match again. Liked videos are counted
   but can't be matched (the export has no sound info, and SONORA doesn't scrape TikTok).
 - Tests: watcher add/rename/delete-folder, membership toggling, TikTok parser + matcher.
-- Still to do in Phase 5: LB3 (smart playlists, advanced queue, artwork fallback).
+- LB3: smart playlists (`smart.rs`: 12 rule fields, all/any, sort, limit, live preview, 7 templates, injection-safe), queue: save as playlist + recently played tab.
 
 ## Phase 4 delivered
 

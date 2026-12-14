@@ -84,7 +84,7 @@ effect, plus a per-pack *intensity* macro. Built-ins are read-only; edits save a
 |---|---|---|---|
 | LB1 | Watched music folders | Any audio file added/changed/removed in a library folder appears/updates/disappears automatically within ~3 s, debounced, no full rescan | DONE |
 | LB2 | TikTok favourites | See §12 ALT-1 | DONE (ALT-1: TikTok data export import) |
-| LB3 | Improved artwork, advanced queue, smart playlists | Artwork fallback chain; queue drag/save/history; rule-based smart playlists | TODO (next) |
+| LB3 | Improved artwork, advanced queue, smart playlists | Artwork fallback chain; queue drag/save/history; rule-based smart playlists | DONE (smart playlists, queue save/history; artwork already falls back to folder images) |
 | LB4 | "Add to playlist" redesign | Owner supplied an example image (not in this repo yet): searchable picker, recent playlists, create inline | DONE (matches the owner's reference screenshot) |
 
 ## 6. Stats, Wrapped and profiles (Phase 6)

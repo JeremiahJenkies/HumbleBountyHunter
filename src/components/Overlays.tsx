@@ -3,17 +3,30 @@ import { AnimatePresence, motion } from "framer-motion";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { Check, GripVertical, Heart, Maximize2, Minus, Search, Pause, Pin, PinOff, Play, Plus, SkipBack, SkipForward, Volume2, X } from "lucide-react";
 import { useEffect, useState } from "react";
-import { api, emit, on, type AudioParams, type Playlist, type Status, type Track } from "../lib/api";
+import { api, emit, on, type AudioParams, type HistoryEntry, type Playlist, type Status, type Track } from "../lib/api";
 import { fmtSpeed, fmtTime } from "../lib/format";
 import { usePlayer } from "../store/player";
 import { toast, useUi } from "../store/ui";
 import { Artwork, Modal, Slider, Toggle } from "./ui";
+import { SmartPlaylistDialog } from "./SmartPlaylist";
 
 export function QueuePanel() {
   const open = useUi((s) => s.queueOpen);
   const { queue, order, pos, tracks, jumpTo, removeAt, moveInQueue, clearQueue } = usePlayer();
   const [dragFrom, setDragFrom] = useState<number | null>(null);
+  const [tab, setTab] = useState<"next" | "history">("next");
+  const [history, setHistory] = useState<HistoryEntry[]>([]);
   const current = usePlayer((s) => s.current);
+  useEffect(() => { if (open && tab === "history") api.history(30).then(setHistory).catch(() => {}); }, [open, tab, current?.id]);
+  const saveQueue = async () => {
+    const ids = [current?.id, ...upcoming.map((u) => u.t?.id)].filter((x): x is number => x != null);
+    if (!ids.length) return;
+    const id = await api.createPlaylist(`Queue ${new Date().toLocaleDateString()}`, Array.from(new Set(ids)));
+    useUi.getState().bumpLibrary();
+    toast(`Saved ${ids.length} songs as a playlist`, "success");
+    useUi.setState({ queueOpen: false });
+    useUi.getState().go({ name: "playlist", id });
+  };
   const upcoming = order.slice(pos + 1, pos + 300).map((qi, k) => ({ t: tracks[queue[qi]], oi: pos + 1 + k }));
   return (
     <AnimatePresence>
@@ -29,6 +42,7 @@ export function QueuePanel() {
           <div className="mb-3 flex items-center justify-between">
             <h2 className="font-display text-[16px] font-semibold">Queue</h2>
             <div className="flex items-center gap-1">
+              <button className="chip" onClick={saveQueue} title="Save now playing + up next as a playlist">Save</button>
               <button className="chip" onClick={clearQueue}>Clear</button>
               <button className="icon-btn" aria-label="Close queue" onClick={() => useUi.setState({ queueOpen: false })}><X className="h-4 w-4" /></button>
             </div>
@@ -45,7 +59,25 @@ export function QueuePanel() {
               </div>
             </>
           )}
-          <div className="label mb-2">Up next · {Math.max(0, order.length - pos - 1)}</div>
+          <div className="mb-2 flex gap-1.5">
+            <button className={`chip h-7 text-[12px] ${tab === "next" ? "chip-on" : ""}`} onClick={() => setTab("next")}>Up next · {Math.max(0, order.length - pos - 1)}</button>
+            <button className={`chip h-7 text-[12px] ${tab === "history" ? "chip-on" : ""}`} onClick={() => setTab("history")}>Recently played</button>
+          </div>
+          {tab === "history" ? (
+            <div className="-mx-1 flex-1 space-y-0.5 overflow-y-auto px-1">
+              {history.map((h, i) => (
+                <div key={`${h.playedAt}-${i}`} className="group flex items-center gap-2.5 rounded-xl px-1.5 py-1.5 hover:bg-white/[0.05]" onDoubleClick={() => usePlayer.getState().playTracks([h.track.id])}>
+                  <Artwork src={h.track.artwork} title={h.track.title} size={34} rounded="rounded-md" />
+                  <div className="min-w-0 flex-1">
+                    <div className="truncate text-[12.5px] font-medium">{h.track.title}</div>
+                    <div className="truncate text-[11.5px] text-white/40">{h.track.artist ?? h.track.scUser}</div>
+                  </div>
+                  <button className="icon-btn hidden h-7 w-7 group-hover:inline-flex" aria-label="Play next" title="Play next" onClick={() => usePlayer.getState().enqueue([h.track.id], true)}><Plus className="h-3.5 w-3.5" /></button>
+                </div>
+              ))}
+              {!history.length && <p className="px-2 py-6 text-center text-[12.5px] text-white/35">Nothing played yet.</p>}
+            </div>
+          ) : (
           <div className="-mx-1 flex-1 space-y-0.5 overflow-y-auto px-1">
             {upcoming.map(({ t, oi }) =>
               t ? (
@@ -71,6 +103,7 @@ export function QueuePanel() {
             )}
             {!upcoming.length && <p className="px-2 py-6 text-center text-[12.5px] text-white/35">Nothing queued. Right-click any track and choose “Add to queue”.</p>}
           </div>
+          )}
         </motion.aside>
       )}
     </AnimatePresence>
@@ -84,6 +117,8 @@ export function Dialogs() {
     <>
       <AddToPlaylist open={dialog?.kind === "addToPlaylist"} ids={dialog?.kind === "addToPlaylist" ? dialog.trackIds : []} onClose={close} />
       <NewPlaylist open={dialog?.kind === "newPlaylist"} ids={dialog?.kind === "newPlaylist" ? dialog.trackIds : undefined} onClose={close} />
+      <SmartPlaylistDialog open={dialog?.kind === "smartPlaylist"} id={dialog?.kind === "smartPlaylist" ? dialog.id : undefined}
+        initial={dialog?.kind === "smartPlaylist" && dialog.rules ? { name: dialog.name ?? "", rules: dialog.rules } : null} onClose={close} />
       <EditTrack open={dialog?.kind === "editTrack"} id={dialog?.kind === "editTrack" ? dialog.trackId : null} onClose={close} />
     </>
   );
@@ -108,7 +143,7 @@ function AddToPlaylist({ open, ids, onClose }: { open: boolean; ids: number[]; o
       const c = mem.find((m) => m.playlistId === p.id)?.count ?? 0;
       init[String(p.id)] = c === 0 ? "none" : c >= ids.length ? "all" : "some";
     }
-    setLists(pls);
+    setLists(pls.filter((p) => !p.rules)); // smart playlists fill themselves
     setInitial(init);
     setWant({});
   };

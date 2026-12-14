@@ -45,7 +45,7 @@ export interface TrackQuery {
 }
 
 export interface Stats { tracks: number; artists: number; albums: number; duration: number; folders: number; favourites: number; playlists: number }
-export interface Playlist { id: number; name: string; description: string | null; pinned: boolean; trackCount: number; duration: number; artworks: string[]; updatedAt: number }
+export interface Playlist { id: number; name: string; description: string | null; pinned: boolean; trackCount: number; duration: number; artworks: string[]; updatedAt: number; rules: import("../components/SmartPlaylist").Rules | null }
 export interface PlaylistEntry { entryId: number; position: number; track: Track }
 export interface Artist { id: number; name: string; trackCount: number; artwork: string | null }
 export interface Album { id: number; title: string; artist: string | null; year: number | null; artwork: string | null; trackCount: number }
@@ -162,6 +162,8 @@ export const api = {
   cancelScan: () => invoke<void>("library_cancel_scan"),
 
   playlists: () => invoke<Playlist[]>("playlists_list"),
+  setPlaylistRules: (id: number | null, name: string | null, rules: import("../components/SmartPlaylist").Rules | null) => invoke<number>("playlist_set_rules", { id, name, rules }),
+  smartPreview: (rules: import("../components/SmartPlaylist").Rules) => invoke<Track[]>("smart_preview", { rules }),
   playlistMembership: (trackIds: number[]) => invoke<{ playlistId: number; count: number }[]>("playlist_membership", { trackIds }),
   playlistSetMembership: (id: number, trackIds: number[], on: boolean) => invoke<void>("playlist_set_membership", { id, trackIds, on }),
   createPlaylist: (name: string, trackIds?: number[], description?: string) => invoke<number>("playlist_create", { name, description, trackIds }),

@@ -10,6 +10,7 @@ pub mod providers;
 mod watcher;
 mod stats;
 mod discord;
+mod smart;
 mod tray;
 
 use std::path::PathBuf;
@@ -293,6 +294,8 @@ pub fn run() {
             commands::playlist_tracks,
             commands::playlist_add,
             commands::playlist_membership,
+            commands::playlist_set_rules,
+            commands::smart_preview,
             commands::playlist_set_membership,
             commands::playlist_remove,
             commands::playlist_move,

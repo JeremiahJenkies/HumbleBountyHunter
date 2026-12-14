@@ -140,6 +140,10 @@ const MIGRATIONS: &[&str] = &[
     r#"
     ALTER TABLE playback_history ADD COLUMN pack TEXT;
     "#,
+    // v4: smart playlists keep their rules as JSON; their tracks are computed live.
+    r#"
+    ALTER TABLE playlists ADD COLUMN rules TEXT;
+    "#,
 ];
 
 pub fn now() -> i64 {
@@ -213,16 +217,16 @@ pub struct TrackRow {
     pub sc_user_url: Option<String>,
 }
 
-const TRACK_COLS: &str = "t.id, t.source, t.path, t.title, ar.name, t.artist_id, al.title, t.album_id, t.genre, t.year,
+pub const TRACK_COLS: &str = "t.id, t.source, t.path, t.title, ar.name, t.artist_id, al.title, t.album_id, t.genre, t.year,
     t.track_no, t.duration, t.bitrate, COALESCE(t.artwork, al.artwork), t.added_at, t.play_count, t.last_played,
     (f.track_id IS NOT NULL), t.sc_urn, t.sc_permalink, t.sc_license, t.sc_access, t.sc_user, t.sc_user_url";
 
-const TRACK_FROM: &str = "FROM tracks t
+pub const TRACK_FROM: &str = "FROM tracks t
     LEFT JOIN artists ar ON ar.id = t.artist_id
     LEFT JOIN albums al ON al.id = t.album_id
     LEFT JOIN favourites f ON f.track_id = t.id";
 
-fn track_from_row(r: &Row) -> rusqlite::Result<TrackRow> {
+pub fn track_from_row(r: &Row) -> rusqlite::Result<TrackRow> {
     Ok(TrackRow {
         id: r.get(0)?,
         source: r.get(1)?,
@@ -632,11 +636,13 @@ pub struct PlaylistRow {
     pub duration: f64,
     pub artworks: Vec<String>,
     pub updated_at: i64,
+    /// Smart playlist rules (None for normal playlists).
+    pub rules: Option<serde_json::Value>,
 }
 
 pub fn playlists(c: &Connection) -> AppResult<Vec<PlaylistRow>> {
     let mut st = c.prepare_cached(
-        "SELECT p.id, p.name, p.description, p.pinned, COUNT(pt.id), COALESCE(SUM(t.duration),0), p.updated_at
+        "SELECT p.id, p.name, p.description, p.pinned, COUNT(pt.id), COALESCE(SUM(t.duration),0), p.updated_at, p.rules
          FROM playlists p LEFT JOIN playlist_tracks pt ON pt.playlist_id = p.id
          LEFT JOIN tracks t ON t.id = pt.track_id
          GROUP BY p.id ORDER BY p.pinned DESC, p.updated_at DESC",
@@ -652,6 +658,7 @@ pub fn playlists(c: &Connection) -> AppResult<Vec<PlaylistRow>> {
                 duration: r.get(5)?,
                 artworks: vec![],
                 updated_at: r.get(6)?,
+                rules: r.get::<_, Option<String>>(7)?.and_then(|s| serde_json::from_str(&s).ok()),
             })
         })?
         .collect::<Result<Vec<_>, _>>()?;
@@ -661,6 +668,22 @@ pub fn playlists(c: &Connection) -> AppResult<Vec<PlaylistRow>> {
          WHERE pt.playlist_id = ? AND COALESCE(t.artwork, al.artwork) IS NOT NULL ORDER BY pt.position LIMIT 4",
     )?;
     for p in rows.iter_mut() {
+        if let Some(rules) = p.rules.clone().and_then(|r| serde_json::from_value::<crate::smart::Rules>(r).ok()) {
+            let t = crate::smart::tracks(c, &rules).unwrap_or_default();
+            p.track_count = t.len() as i64;
+            p.duration = t.iter().map(|x| x.duration).sum();
+            let mut arts: Vec<String> = vec![];
+            for a in t.iter().filter_map(|x| x.artwork.clone()) {
+                if !arts.contains(&a) {
+                    arts.push(a);
+                }
+                if arts.len() == 4 {
+                    break;
+                }
+            }
+            p.artworks = arts;
+            continue;
+        }
         p.artworks = art.query_map([p.id], |r| r.get(0))?.collect::<Result<Vec<String>, _>>()?;
     }
     Ok(rows)
@@ -702,7 +725,22 @@ pub struct PlaylistEntry {
     pub track: TrackRow,
 }
 
+/// Set (or clear) a playlist's smart rules.
+pub fn set_playlist_rules(c: &Connection, id: i64, rules: Option<&crate::smart::Rules>) -> AppResult<()> {
+    let json = rules.map(|r| serde_json::to_string(r).unwrap_or_default());
+    c.execute("UPDATE playlists SET rules = ?, updated_at = ? WHERE id = ?", params![json, now(), id])?;
+    Ok(())
+}
+
 pub fn playlist_tracks(c: &Connection, id: i64) -> AppResult<Vec<PlaylistEntry>> {
+    let rules: Option<String> = c.query_row("SELECT rules FROM playlists WHERE id = ?", [id], |r| r.get(0)).optional()?.flatten();
+    if let Some(r) = rules.and_then(|s| serde_json::from_str::<crate::smart::Rules>(&s).ok()) {
+        return Ok(crate::smart::tracks(c, &r)?
+            .into_iter()
+            .enumerate()
+            .map(|(i, track)| PlaylistEntry { entry_id: -(i as i64) - 1, position: i as i64, track })
+            .collect());
+    }
     let mut st = c.prepare_cached("SELECT id, position, track_id FROM playlist_tracks WHERE playlist_id = ? ORDER BY position")?;
     let entries: Vec<(i64, i64, i64)> = st
         .query_map([id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?

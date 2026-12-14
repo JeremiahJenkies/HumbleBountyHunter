@@ -285,6 +285,29 @@ pub fn playlist_add(s: S, id: i64, track_ids: Vec<i64>) -> AppResult<usize> {
     db::add_to_playlist(&s.db.lock(), id, &track_ids)
 }
 
+/// Create a smart playlist, or change an existing playlist's rules (None turns it back to normal).
+#[tauri::command]
+pub fn playlist_set_rules(s: S, id: Option<i64>, name: Option<String>, rules: Option<crate::smart::Rules>) -> AppResult<i64> {
+    let c = s.db.lock();
+    if let Some(r) = &rules {
+        crate::smart::tracks(&c, r)?; // validate before saving
+    }
+    let id = match id {
+        Some(id) => id,
+        None => db::create_playlist(&c, name.as_deref().unwrap_or("Smart playlist"), None)?,
+    };
+    db::set_playlist_rules(&c, id, rules.as_ref())?;
+    Ok(id)
+}
+
+/// Preview how many tracks a set of rules matches (for the rule builder).
+#[tauri::command]
+pub fn smart_preview(s: S, rules: crate::smart::Rules) -> AppResult<Vec<db::TrackRow>> {
+    let mut r = rules;
+    r.limit = Some(r.limit.unwrap_or(500).min(500));
+    crate::smart::tracks(&s.db.lock(), &r)
+}
+
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Membership {

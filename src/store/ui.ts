@@ -117,7 +117,7 @@ interface UiState {
   queueOpen: boolean;
   search: string;
   libraryVersion: number;
-  dialog: null | { kind: "addToPlaylist"; trackIds: number[] } | { kind: "editTrack"; trackId: number } | { kind: "newPlaylist"; trackIds?: number[] };
+  dialog: null | { kind: "addToPlaylist"; trackIds: number[] } | { kind: "editTrack"; trackId: number } | { kind: "newPlaylist"; trackIds?: number[] } | { kind: "smartPlaylist"; id?: number; name?: string; rules?: import("../components/SmartPlaylist").Rules };
   go(r: Route): void;
   back(): void;
   setSetting<K extends keyof Settings>(k: K, v: Settings[K]): void;
