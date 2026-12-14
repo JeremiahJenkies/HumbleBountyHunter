@@ -115,6 +115,10 @@ fn folder_for(watched: &[(i64, PathBuf)], p: &Path) -> Option<i64> {
 pub fn apply(db_path: &Path, art_dir: &Path, watched: &[(i64, PathBuf)], paths: &[PathBuf]) -> crate::error::AppResult<LibraryChange> {
     let conn = db::open(db_path)?;
     let mut ch = LibraryChange::default();
+    // Rebuild each path from its components so separators are native ("a/b" -> "a\\b" on Windows),
+    // matching how scanned paths are stored.
+    let paths: Vec<PathBuf> = paths.iter().map(|p| p.components().collect()).collect();
+    let paths = &paths[..];
 
     // Present on disk: audio files directly, or every audio file inside a new/moved folder.
     let mut present: Vec<PathBuf> = vec![];
