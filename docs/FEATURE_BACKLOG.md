@@ -44,3 +44,6 @@ current phase. ★ = recommended next to its phase.
 32. Phone as remote via QR pairing (part of ALT-3) — V5 E3
 33. Opt-in WASAPI exclusive "bit-perfect" output (see `WASAPI_EXCLUSIVE.md`) — V3 E4
 34. Parametric EQ presets + import AutoEQ headphone curves into the 8 bands — V4 E2
+35. Whole-track reverse for local files (decode to a temp file in the background, then play it) — V3 E3
+36. Beat-synced glitch and echo times once BPM detection (item 2) lands — V4 E2
+37. Share packs as a short code (settings only) — V4 E1

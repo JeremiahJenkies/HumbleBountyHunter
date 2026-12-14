@@ -56,13 +56,13 @@ effect, plus a per-pack *intensity* macro. Built-ins are read-only; edits save a
 
 | ID | Requirement | Acceptance criteria | Status |
 |---|---|---|---|
-| V2 | Real processing for every pack | Engine test renders each built-in pack and asserts measurable change vs. original (spectrum, pitch, duration, stereo or envelope); no cosmetic packs | TODO |
-| V3 | New engine stages | Delay (tempo-free ms + feedback, ping-pong), saturation (tape/tube, oversampled, gain-compensated), stereo width (M/S), modulation (chorus/flanger/wobble LFO), tape stop, reverse (buffered, local files only), glitch/stutter (beat-length repeats) | TODO |
-| V4 | Safe limits | Each stage clamped; total processing stays under the limiter; long session + extreme pack tests | TODO |
-| V5 | Editable controls for every pack | Speed, pitch, reverb, bass, treble, effect intensity; reset to pack default | TODO |
-| V6 | Save custom packs, favourite packs | Stored in SQLite; favourites row at top | TODO |
+| V2 | Real processing for every pack | Engine test renders each built-in pack and asserts measurable change vs. original (spectrum, pitch, duration, stereo or envelope); no cosmetic packs | DONE |
+| V3 | New engine stages | Delay (tempo-free ms + feedback, ping-pong), saturation (tape/tube, anti-aliased with ADAA instead of oversampling, gain-compensated), stereo width (M/S), modulation (chorus/flanger/wobble LFO), tape stop, reverse (grain reverse: slices play backwards — whole-track reverse would need the full file decoded into memory, see backlog), glitch/stutter (time-based slice repeats; beat-synced once BPM detection exists) | DONE |
+| V4 | Safe limits | Each stage clamped; total processing stays under the limiter; long session + extreme pack tests | DONE |
+| V5 | Editable controls for every pack | Speed, pitch, reverb, bass, treble, effect intensity; reset to pack default | DONE |
+| V6 | Save custom packs, favourite packs | Stored in SQLite; favourites row at top | DONE |
 | V7 | Compare processed vs. unprocessed | Uses A4 bypass (A/B button in player bar) | DONE (A4) |
-| V8 | Link EQ presets, playback presets and Audio Packs to playlists | Playlist setting "Sound: <pack>"; applied on playlist play, restored after; per-track override wins | TODO |
+| V8 | Link EQ presets, playback presets and Audio Packs to playlists | Playlist setting "Sound: <pack>"; applied on playlist play, restored after; per-track override wins | DONE |
 | V9 | Non-destructive, never on UI thread, locked tracks bypass | Covered by A-rules | DONE (architecture) |
 
 ## 4. Music providers and discovery (Phase 4)

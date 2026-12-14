@@ -1,5 +1,6 @@
 // Playback state: queue, shuffle/repeat, gapless hand-over, history recording and engine sync.
 import { create } from "zustand";
+import { FX_DEFAULTS, onPlayContext, type PlayContext } from "../lib/packs";
 import { api, emit, on, type AudioParams, type EngineEvent, type LoadInfo, type ScTrack, type Status, type Track } from "../lib/api";
 import { clampSpeed, shuffleOrder, stepSpeed } from "../lib/format";
 import { toast } from "./ui";
@@ -15,6 +16,7 @@ const DEFAULT_PARAMS: AudioParams = {
   eqEnabled: true, eq: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0], bassDb: 0, trebleDb: 0, reverbMix: 0, reverbSize: 0.5,
   autopanRate: 0, autopanDepth: 1, lowpassHz: 20000, highpassHz: 20, bypass: false, autoHeadroom: true,
   eqParametric: false, peq: DEFAULT_PEQ,
+  ...FX_DEFAULTS,
 };
 
 interface PlayerState {
@@ -35,7 +37,8 @@ interface PlayerState {
   lastPos: number;
 
   init(): Promise<void>;
-  playTracks(ids: number[], start?: number, startSecs?: number): Promise<void>;
+  /** `ctx` tells linked sounds where playback came from (e.g. a playlist with an Audio Pack). */
+  playTracks(ids: number[], start?: number, startSecs?: number, ctx?: PlayContext): Promise<void>;
   playSc(tracks: ScTrack[], start?: number): Promise<void>;
   enqueue(ids: number[], playNext?: boolean): Promise<void>;
   jumpTo(orderIndex: number): Promise<void>;
@@ -258,8 +261,9 @@ export const usePlayer = create<PlayerState>((set, get) => ({
     }, 10_000);
   },
 
-  async playTracks(ids, start = 0, startSecs = 0) {
+  async playTracks(ids, start = 0, startSecs = 0, ctx) {
     if (!ids.length) return;
+    onPlayContext(ctx ?? null);
     const shuffle = get().shuffle;
     const order = shuffle ? shuffleOrder(ids.length, start) : ids.map((_, i) => i);
     set({ queue: ids, order, pos: shuffle ? 0 : start });

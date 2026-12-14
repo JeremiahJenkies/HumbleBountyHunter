@@ -277,6 +277,7 @@ pub fn run() {
             commands::player_pause,
             commands::player_toggle,
             commands::player_stop,
+            commands::player_tape_stop,
             commands::player_seek,
             commands::player_set_next,
             commands::player_status,

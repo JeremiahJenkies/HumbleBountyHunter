@@ -104,6 +104,53 @@ struct AtomicBand {
 /// Default parametric layout: low shelf, six peaks spread over the spectrum, high shelf. All flat.
 pub const PEQ_DEFAULT_FREQS: [f32; PEQ_BANDS] = [80.0, 160.0, 400.0, 1000.0, 2500.0, 5000.0, 8000.0, 12000.0];
 
+/// Creative effect parameters (Viral Audio / Audio Packs). Name, min, max, default.
+/// Stored as floats (switches are 0/1) so packs can set them generically by name.
+pub const FX: &[(&str, f32, f32, f32)] = &[
+    ("delayMs", 1.0, 1500.0, 350.0),
+    ("delayFeedback", 0.0, 0.9, 0.35),
+    ("delayMix", 0.0, 1.0, 0.0),
+    ("delayPingPong", 0.0, 1.0, 0.0),
+    ("satDrive", 0.0, 1.0, 0.0),
+    ("satMix", 0.0, 1.0, 1.0),
+    ("width", 0.0, 2.0, 1.0),
+    ("modKind", 0.0, 3.0, 0.0),
+    ("modRate", 0.05, 10.0, 0.8),
+    ("modDepth", 0.0, 1.0, 0.5),
+    ("modMix", 0.0, 1.0, 0.5),
+    ("wow", 0.0, 1.0, 0.0),
+    ("vinylNoise", 0.0, 1.0, 0.0),
+    ("reverseMix", 0.0, 1.0, 0.0),
+    ("reverseMs", 100.0, 2000.0, 600.0),
+    ("glitchRate", 0.0, 4.0, 0.0),
+    ("glitchMs", 20.0, 500.0, 120.0),
+    ("tapeStopOnPause", 0.0, 1.0, 0.0),
+    ("tapeStopSecs", 0.2, 3.0, 0.9),
+];
+
+/// Index of each [`FX`] entry.
+pub mod fx_id {
+    pub const DELAY_MS: usize = 0;
+    pub const DELAY_FEEDBACK: usize = 1;
+    pub const DELAY_MIX: usize = 2;
+    pub const DELAY_PINGPONG: usize = 3;
+    pub const SAT_DRIVE: usize = 4;
+    pub const SAT_MIX: usize = 5;
+    pub const WIDTH: usize = 6;
+    pub const MOD_KIND: usize = 7;
+    pub const MOD_RATE: usize = 8;
+    pub const MOD_DEPTH: usize = 9;
+    pub const MOD_MIX: usize = 10;
+    pub const WOW: usize = 11;
+    pub const VINYL_NOISE: usize = 12;
+    pub const REVERSE_MIX: usize = 13;
+    pub const REVERSE_MS: usize = 14;
+    pub const GLITCH_RATE: usize = 15;
+    pub const GLITCH_MS: usize = 16;
+    pub const TAPE_STOP_ON_PAUSE: usize = 17;
+    pub const TAPE_STOP_SECS: usize = 18;
+}
+
 pub const MIN_SPEED: f32 = 0.5;
 pub const MAX_SPEED: f32 = 2.0;
 
@@ -133,6 +180,7 @@ pub struct Params {
     /// true = parametric EQ, false = 10-band graphic EQ.
     eq_parametric: AtomicBool,
     peq: [AtomicBand; PEQ_BANDS],
+    fx: [AtomicF32; 19],
     /// Lower the pre-amp by part of the largest EQ/shelf boost so boosts don't drive the limiter.
     auto_headroom: AtomicBool,
     /// Bumped whenever a filter setting changes so the renderer recomputes coefficients only then.
@@ -162,6 +210,7 @@ impl Default for Params {
             highpass_hz: AtomicF32::new(20.0),
             bypass: AtomicBool::new(false),
             eq_parametric: AtomicBool::new(false),
+            fx: std::array::from_fn(|i| AtomicF32::new(FX[i].3)),
             peq: std::array::from_fn(|i| AtomicBand {
                 enabled: AtomicBool::new(true),
                 kind: AtomicU32::new(match i {
@@ -213,6 +262,65 @@ impl Params {
     getter!(bypass, bool);
     getter!(auto_headroom, bool);
     getter!(eq_parametric, bool);
+
+    /// A creative effect value by index (see [`fx_id`]).
+    #[inline]
+    pub fn fx(&self, i: usize) -> f32 {
+        self.fx[i].get()
+    }
+
+    /// Set a creative effect by its [`FX`] name. Clamped; unknown names and NaN are ignored.
+    /// Returns whether the name was known.
+    pub fn set_fx(&self, name: &str, v: f32) -> bool {
+        match FX.iter().position(|e| e.0 == name) {
+            Some(i) => {
+                if v.is_finite() {
+                    let (_, lo, hi, _) = FX[i];
+                    self.fx[i].set(v.clamp(lo, hi));
+                }
+                true
+            }
+            None => false,
+        }
+    }
+
+    /// Every creative effect back to its default (off).
+    pub fn reset_fx(&self) {
+        for (i, e) in FX.iter().enumerate() {
+            self.fx[i].set(e.3);
+        }
+    }
+
+    /// Set any scalar parameter by its UI/pack name (numbers; switches as 0/1). One mapping used
+    /// by the app, Audio Packs and tests. Returns whether the name was known.
+    pub fn set_by_name(&self, name: &str, v: f64) -> bool {
+        let f = v as f32;
+        let b = v != 0.0;
+        match name {
+            "speed" => self.set_speed(f),
+            "semitones" => self.set_semitones(f),
+            "preservePitch" => self.set_preserve_pitch(b),
+            "volume" => self.set_volume(f),
+            "muted" => self.set_muted(b),
+            "gainDb" => self.set_gain_db(f),
+            "balance" => self.set_balance(f),
+            "normalize" => self.set_normalize(b),
+            "eqEnabled" => self.set_eq_enabled(b),
+            "bassDb" => self.set_bass_db(f),
+            "trebleDb" => self.set_treble_db(f),
+            "reverbMix" => self.set_reverb_mix(f),
+            "reverbSize" => self.set_reverb_size(f),
+            "autopanRate" => self.set_autopan_rate(f),
+            "autopanDepth" => self.set_autopan_depth(f),
+            "lowpassHz" => self.set_lowpass_hz(f),
+            "highpassHz" => self.set_highpass_hz(f),
+            "bypass" => self.set_bypass(b),
+            "autoHeadroom" => self.set_auto_headroom(b),
+            "eqParametric" => self.set_eq_parametric(b),
+            other => return self.set_fx(other, f),
+        }
+        true
+    }
 
     pub fn set_eq_parametric(&self, v: bool) {
         self.eq_parametric.store(v, Relaxed);

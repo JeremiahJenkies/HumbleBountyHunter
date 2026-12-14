@@ -72,6 +72,13 @@ export interface AudioParams {
   /** true = 8-band parametric EQ, false = 10-band graphic EQ. */
   eqParametric: boolean;
   peq: PeqBand[];
+  // Creative effects (Viral Audio / Audio Packs). Switches are 0/1.
+  delayMs: number; delayFeedback: number; delayMix: number; delayPingPong: number;
+  satDrive: number; satMix: number; width: number;
+  /** 0 off, 1 chorus, 2 flanger, 3 tremolo */
+  modKind: number; modRate: number; modDepth: number; modMix: number;
+  wow: number; vinylNoise: number; reverseMix: number; reverseMs: number; glitchRate: number; glitchMs: number;
+  tapeStopOnPause: number; tapeStopSecs: number;
 }
 export type PeqKind = "peak" | "lowShelf" | "highShelf" | "lowPass" | "highPass" | "notch";
 export interface PeqBand { enabled: boolean; kind: PeqKind; freq: number; gainDb: number; q: number }
@@ -155,6 +162,7 @@ export const api = {
   waveform: (trackId: number, points = 600) => invoke<number[]>("player_waveform", { trackId, points }),
   devices: () => invoke<{ devices: string[]; current: string | null }>("audio_devices"),
   setDevice: (name: string | null) => invoke<string>("audio_set_device", { name }),
+  tapeStop: () => invoke<void>("player_tape_stop"),
   diagnostics: () => invoke<AudioDiagnostics>("audio_diagnostics"),
   trackInfo: (trackId: number) => invoke<TrackFileInfo>("audio_track_info", { trackId }),
   eqResponse: (points = 240) => invoke<{ freqs: number[]; db: number[] }>("eq_response", { points }),

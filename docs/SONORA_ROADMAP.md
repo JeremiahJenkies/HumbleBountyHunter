@@ -7,13 +7,33 @@ IDs refer to `SONORA_MASTER_SPEC.md`.
 |---|---|---|---|---|
 | 1 | Audio foundation | A1–A7: RT-safe output, LUFS normalisation, true-peak limiter, Original Audio bypass, dropout counters/tests, coefficient glide, distortion fix | — | **DONE** (2026-12-14) |
 | 2 | Professional audio | P1 parametric EQ, P2 response graph, P3 quality panel (format/bit depth), P4 native sample rate, P5 exclusive-mode findings, P6 diagnostics export | 1 (glide, limiter) | **DONE** (2026-12-14) |
-| 3 ← NEXT | Viral Audio & Audio Packs | V3 new engine stages (delay, saturation, width, modulation, tape stop, reverse, glitch) → V1/V1b built-in packs → V2 per-pack tests → V5/V6 editor, custom & favourite packs → V8 link packs to playlists | 1, 2 (parametric EQ used by packs) | TODO |
-| 4 | Providers & discovery | M1/M2 provider trait + unified model → L1 licence store → local + SoundCloud adapters → J1 Jamendo → U1 universal search → D1 Discover | — (parallel to 3 if needed) | TODO; Jamendo needs `client_id`, SoundCloud needs app approval |
+| 3 | Viral Audio & Audio Packs | V3 new engine stages (delay, saturation, width, modulation, tape stop, reverse, glitch) → V1/V1b built-in packs → V2 per-pack tests → V5/V6 editor, custom & favourite packs → V8 link packs to playlists | 1, 2 (parametric EQ used by packs) | **DONE** (2026-12-14) |
+| 4 ← NEXT | Providers & discovery | M1/M2 provider trait + unified model → L1 licence store → local + SoundCloud adapters → J1 Jamendo → U1 universal search → D1 Discover | — (parallel to 3 if needed) | TODO; Jamendo needs `client_id`, SoundCloud needs app approval |
 | 5 | Library | LB1 watched folders, LB2 TikTok data-export import (ALT-1), LB3 queue/smart playlists/artwork, LB4 add-to-playlist redesign | 4 (matching against providers for LB2) | TODO |
 | 6 | Stats, Wrapped, profiles | W1 stats → W2 Wrapped (needs pack usage from 3) → PR1 local profiles → DC1 Discord Rich Presence → TH1 themes | 3, 5 | TODO; Discord application ID needed |
 | 7 | Performance & Lite mode | LT1 Lite mode + tray-only engine (ALT-2), LT2 optimisation toggles, memory/CPU profiling | 1–6 | TODO |
 | 8 | Cross-device | X1 LAN companion PWA (ALT-3), X2 LAN file sharing; **decision point**: hosted backend for accounts/sync/public profiles/Top listener (ALT-4) | 6, 7 | TODO; needs owner decision |
 | 9 | Polish & release | Windows test matrix, device-switching tests, installer + auto-update, UI refinements, 0.3.0 release | all | TODO |
+
+## Phase 3 delivered
+
+- `engine/src/fx.rs`: saturation (ADAA tanh, gain-compensated), tape wow & flutter, chorus /
+  flanger / tremolo, vinyl crackle + hiss, grain reverse, glitch stutter, damped delay with
+  ping-pong, mid/side width. All buffers pre-allocated; every amount smoothed; neutral on
+  Original Audio / licence lock.
+- Tape stop (`Controller::tape_stop`, *tape stop on pause* setting): speed and pitch sink together,
+  then pause; play spins back up.
+- `params.rs`: named effect table `FX` + `Params::set_by_name` — one name→setter mapping used by
+  the backend, packs and tests.
+- `src/lib/audio-packs.json`: 52 built-in packs (all 27 requested + 25 more TikTok styles),
+  shared by the UI and the Rust tests.
+- `src/lib/packs.ts`: pack model, intensity 0–150 %, snapshot/match, playlist-linked sounds.
+- UI: *Viral Audio* page (categories, search, favourites, my packs, intensity, reset, save as
+  my pack, link to playlist, compare original, full effect editor, tape-stop button); playlist
+  *Sound* selector; quick pack chips on the Equalizer page and player-bar speed panel.
+- Tests: every pack measurably changes the audio (weakest 25 % different from original), effects
+  bypass click-free, tape stop behaviour, 2 minutes of extreme settings stay valid and ≤ 0 dBFS;
+  pack logic unit tests (requested names present, intensity, reset, match/snapshot).
 
 ## Phase 2 delivered
 

@@ -12,6 +12,7 @@ export type Route =
   | { name: "favourites" }
   | { name: "recent" }
   | { name: "equalizer" }
+  | { name: "viral" }
   | { name: "settings"; section?: string }
   | { name: "nowplaying" };
 
@@ -35,6 +36,12 @@ export interface Settings {
   defaultSpeed: number;
   /** Open the output device at each file's own sample rate when it supports it. */
   matchSourceRate: boolean;
+  /** User-made Audio Packs. */
+  customPacks: import("../lib/packs").AudioPack[];
+  /** Favourite pack ids (built-in or custom). */
+  favouritePacks: string[];
+  /** Playlist id -> pack id: the pack applies while that playlist plays. */
+  playlistPacks: Record<string, string>;
 }
 
 const DEFAULTS: Settings = {
@@ -54,6 +61,9 @@ const DEFAULTS: Settings = {
   autoScan: true,
   defaultSpeed: 1,
   matchSourceRate: false,
+  customPacks: [],
+  favouritePacks: [],
+  playlistPacks: {},
 };
 
 interface UiState {

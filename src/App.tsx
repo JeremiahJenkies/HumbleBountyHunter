@@ -12,8 +12,23 @@ import { FavouritesPage, LibraryPage, PlaylistPage, PlaylistsPage, RecentPage } 
 import { EqualizerPage, NowPlayingPage } from "./pages/NowPlaying";
 import { SettingsPage } from "./pages/Settings";
 import { SoundCloudPage } from "./pages/SoundCloud";
+import { allPacks, ViralAudioPage } from "./pages/ViralAudio";
+import { registerPackHooks } from "./lib/packs";
+import { toast } from "./store/ui";
 
 function useKeyboard() {
+  useEffect(() => {
+    // Playlist-linked Audio Packs (applied when that playlist plays, undone when you leave it).
+    registerPackHooks({
+      getParams: () => usePlayer.getState().params,
+      setParams: (p) => usePlayer.getState().setParams(p),
+      linkFor: (id) => {
+        const packId = useUi.getState().settings.playlistPacks[String(id)];
+        return packId ? allPacks().find((p) => p.id === packId) ?? null : null;
+      },
+      notify: (m) => toast(m, "info", 2500),
+    });
+  }, []);
   useEffect(() => {
     const k = (e: KeyboardEvent) => {
       const el = e.target as HTMLElement;
@@ -54,6 +69,7 @@ function Page() {
     case "favourites": return <FavouritesPage />;
     case "recent": return <RecentPage />;
     case "equalizer": return <EqualizerPage />;
+    case "viral": return <ViralAudioPage />;
     case "settings": return <SettingsPage />;
     case "nowplaying": return <NowPlayingPage />;
   }
@@ -61,7 +77,7 @@ function Page() {
 
 function MainApp() {
   const route = useUi((s) => s.route);
-  const fullHeight = ["library", "playlist", "favourites", "settings", "recent", "equalizer", "soundcloud"].includes(route.name);
+  const fullHeight = ["library", "playlist", "favourites", "settings", "recent", "equalizer", "soundcloud", "viral"].includes(route.name);
   useKeyboard();
   useEffect(() => {
     (async () => {

@@ -426,6 +426,12 @@ pub fn player_toggle(s: S) -> bool {
     }
 }
 
+/// Pause with a tape-stop slowdown.
+#[tauri::command]
+pub fn player_tape_stop(s: S) {
+    s.engine.tape_stop();
+}
+
 #[tauri::command]
 pub fn player_stop(s: S) {
     s.engine.stop();
@@ -459,47 +465,7 @@ pub fn player_status(s: S) -> StatusPayload {
 
 pub fn apply_param(s: &AppState, key: &str, v: &Value) {
     let p = s.engine.params();
-    let f = || v.as_f64().unwrap_or(0.0) as f32;
-    let b = || v.as_bool().unwrap_or(false);
     match key {
-        "speed" => p.set_speed(f()),
-        "semitones" => p.set_semitones(f()),
-        "preservePitch" => p.set_preserve_pitch(b()),
-        "volume" => p.set_volume(f()),
-        "muted" => p.set_muted(b()),
-        "gainDb" => p.set_gain_db(f()),
-        "balance" => p.set_balance(f()),
-        "normalize" => p.set_normalize(b()),
-        "eqEnabled" => p.set_eq_enabled(b()),
-        "bassDb" => p.set_bass_db(f()),
-        "trebleDb" => p.set_treble_db(f()),
-        "reverbMix" => p.set_reverb_mix(f()),
-        "reverbSize" => p.set_reverb_size(f()),
-        "autopanRate" => p.set_autopan_rate(f()),
-        "autopanDepth" => p.set_autopan_depth(f()),
-        "lowpassHz" => p.set_lowpass_hz(f()),
-        "highpassHz" => p.set_highpass_hz(f()),
-        "bypass" => p.set_bypass(b()),
-        "autoHeadroom" => p.set_auto_headroom(b()),
-        "eqParametric" => p.set_eq_parametric(b()),
-        "peq" => {
-            if let Some(a) = v.as_array() {
-                for (i, x) in a.iter().take(sonora_engine::PEQ_BANDS).enumerate() {
-                    let cur = p.peq_band(i);
-                    let num = |k: &str, d: f32| x.get(k).and_then(|v| v.as_f64()).map(|v| v as f32).unwrap_or(d);
-                    p.set_peq_band(
-                        i,
-                        sonora_engine::PeqBand {
-                            enabled: x.get("enabled").and_then(|v| v.as_bool()).unwrap_or(cur.enabled),
-                            kind: x.get("kind").and_then(|v| v.as_str()).map(sonora_engine::PeqKind::from_name).unwrap_or(cur.kind),
-                            freq: num("freq", cur.freq),
-                            gain_db: num("gainDb", cur.gain_db),
-                            q: num("q", cur.q),
-                        },
-                    );
-                }
-            }
-        }
         "eq" => {
             if let Some(a) = v.as_array() {
                 for (i, x) in a.iter().take(10).enumerate() {
@@ -507,12 +473,27 @@ pub fn apply_param(s: &AppState, key: &str, v: &Value) {
                 }
             }
         }
-        _ => {}
+        // Every scalar (numbers and switches) goes through the engine's single name mapping.
+        _ => {
+            if let Some(n) = v.as_f64().or_else(|| v.as_bool().map(|b| if b { 1.0 } else { 0.0 })) {
+                p.set_by_name(key, n);
+            }
+        }
     }
 }
 
 pub fn params_json(s: &AppState) -> Value {
     let p = s.engine.params();
+    let mut v = params_core_json(p);
+    if let Value::Object(m) = &mut v {
+        for (i, (name, ..)) in sonora_engine::FX.iter().enumerate() {
+            m.insert((*name).to_string(), json!(p.fx(i)));
+        }
+    }
+    v
+}
+
+fn params_core_json(p: &sonora_engine::Params) -> Value {
     json!({
         "speed": p.speed(), "semitones": p.semitones(), "preservePitch": p.preserve_pitch(),
         "volume": p.volume(), "muted": p.muted(), "gainDb": p.gain_db(), "balance": p.balance(),

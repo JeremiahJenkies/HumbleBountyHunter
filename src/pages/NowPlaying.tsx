@@ -2,7 +2,9 @@
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { ExternalLink, Heart, ListPlus, Pause, Play, Repeat, Repeat1, Shuffle, SkipBack, SkipForward, SlidersHorizontal, Volume2 } from "lucide-react";
 import { artSrc } from "../lib/api";
-import { activePresetId, EQ_LABELS, EQ_PRESETS, fmtTime, PRESET_BASE, SOUND_PRESETS } from "../lib/format";
+import { EQ_LABELS, EQ_PRESETS, fmtTime, PRESET_BASE } from "../lib/format";
+import { BUILTIN_PACKS, matchPack, type AudioPack } from "../lib/packs";
+import { applyPack } from "./ViralAudio";
 import { DEFAULT_PEQ, usePlayer } from "../store/player";
 import { BAND_COLORS, EqGraph, fmtHz, usesGain } from "../components/EqGraph";
 import type { PeqBand, PeqKind } from "../lib/api";
@@ -213,43 +215,37 @@ function Row({ label, value, children }: { label: string; value: string; childre
 }
 
 /** One-click edit styles (slowed + reverb, nightcore, 8D, …). */
+/** Quick Audio Pack chips (favourites first, else popular packs) with a link to Viral Audio. */
 export function SoundPresets({ compact = false, onPick }: { compact?: boolean; onPick?: () => void }) {
   const params = usePlayer((s) => s.params);
-  const setParams = usePlayer((s) => s.setParams);
-  const active = activePresetId(params);
-  const list = compact ? SOUND_PRESETS.filter((x) => ["normal", "tiktok-slowed", "sped-up", "nightcore", "daycore", "8d", "bass-boosted", "underwater"].includes(x.id)) : SOUND_PRESETS;
-  const apply = (id: string) => {
-    const pr = SOUND_PRESETS.find((x) => x.id === id)!;
-    setParams({ ...PRESET_BASE, ...pr.params });
-    onPick?.();
-  };
-  if (compact)
-    return (
-      <div className="flex flex-wrap gap-1.5">
-        {list.map((pr) => <button key={pr.id} title={pr.desc} className={`chip h-6 px-2.5 text-[11.5px] ${active === pr.id ? "chip-on" : ""}`} onClick={() => apply(pr.id)}>{pr.name}</button>)}
-      </div>
-    );
+  const settings = useUi((s) => s.settings);
+  const go = useUi((s) => s.go);
+  const packs = [...settings.customPacks, ...BUILTIN_PACKS];
+  const active = matchPack(params, packs);
+  const favs = settings.favouritePacks.map((id) => packs.find((p) => p.id === id)).filter(Boolean) as AudioPack[];
+  const popular = ["slowed-reverb", "sped-up", "nightcore", "8d-spatial", "phonk-edit", "deep-bass", "vinyl-tape", "dreamcore"]
+    .map((id) => packs.find((p) => p.id === id)!).filter(Boolean);
+  const list = (favs.length ? favs : popular).slice(0, compact ? 8 : 12);
+  const pick = (p: AudioPack) => { applyPack(p); onPick?.(); };
   return (
-    <div className="glass mb-5 rounded-3xl p-6">
-      <div className="mb-4 flex items-baseline justify-between">
-        <h2 className="section-title">Presets</h2>
-        <span className="text-[12px] text-white/40">Popular TikTok and YouTube edit styles. Your EQ bands are kept.</span>
-      </div>
-      <div className="grid grid-cols-[repeat(auto-fill,minmax(190px,1fr))] gap-2">
-        {list.map((pr) => (
-          <button key={pr.id} onClick={() => apply(pr.id)}
-            className={`rounded-2xl border p-3 text-left transition ${active === pr.id ? "border-accent/50 bg-accent/15 shadow-glow" : "border-white/[0.07] bg-white/[0.03] hover:bg-white/[0.06]"}`}>
-            <div className="text-[13.5px] font-semibold">{pr.name}</div>
-            <div className="mt-0.5 text-[11.5px] leading-snug text-white/45">{pr.desc}</div>
-          </button>
-        ))}
+    <div className={compact ? "" : "glass mb-5 rounded-3xl p-5"}>
+      {!compact && (
+        <div className="mb-3 flex items-baseline justify-between">
+          <h2 className="section-title">{favs.length ? "Favourite packs" : "Popular packs"}</h2>
+          <button className="text-[12px] text-accent2 hover:underline" onClick={() => go({ name: "viral" })}>All {packs.length} Audio Packs →</button>
+        </div>
+      )}
+      <div className="flex flex-wrap gap-1.5">
+        <button className={`chip ${compact ? "h-6 px-2.5 text-[11.5px]" : ""} ${!active && !params.bypass && params.speed === 1 && params.reverbMix === 0 ? "chip-on" : ""}`} onClick={() => { usePlayer.getState().setParams({ ...PRESET_BASE }); onPick?.(); }}>Normal</button>
+        {list.map((pr) => <button key={pr.id} title={pr.desc} className={`chip ${compact ? "h-6 px-2.5 text-[11.5px]" : ""} ${active === pr.id ? "chip-on" : ""}`} onClick={() => pick(pr)}>{pr.name}</button>)}
+        {compact && <button className="chip h-6 px-2.5 text-[11.5px] text-accent2" onClick={() => { go({ name: "viral" }); onPick?.(); }}>More…</button>}
       </div>
     </div>
   );
 }
 
 const PEQ_KINDS: { id: PeqKind; label: string }[] = [
-  { id: "peak", label: "Bell" }, { id: "lowShelf", label: "Low shelf" }, { id: "highShelf", label: "High shelf" },
+  { id: "peak", label: "Bell" }, { id: "lowShelf", label: "Lo shelf" }, { id: "highShelf", label: "Hi shelf" },
   { id: "lowPass", label: "Low-pass" }, { id: "highPass", label: "High-pass" }, { id: "notch", label: "Notch" },
 ];
 

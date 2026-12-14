@@ -17,6 +17,8 @@ use signalsmith_stretch::Stretch;
 
 use crate::decoder::Chunk;
 use crate::dsp::{db_to_lin, volume_curve, Limiter, Loudness, Reverb, Smooth};
+use crate::fx::Fx;
+use crate::params::fx_id;
 use crate::tone::ToneChain;
 use crate::params::Params;
 use crate::{EngineEvent, PlayState, Shared, VizRing};
@@ -40,6 +42,8 @@ pub(crate) enum Ctl {
     Seek { gen: u64, secs: f64 },
     Play,
     Pause,
+    /// Pause with a tape-stop slowdown regardless of the setting.
+    TapeStop,
     Stop { gen: u64 },
     SetLocked(bool),
 }
@@ -108,6 +112,13 @@ pub struct Renderer {
 
     tone_version: u32,
     tone: ToneChain,
+    fx: Fx,
+    /// Tape-stop speed factor (1 = normal).
+    tape: f32,
+    /// 0 = none, 1 = slowing to a stop, 2 = spinning back up.
+    tape_mode: u8,
+    /// Paused by a tape stop: resume spins up from near zero.
+    tape_paused: bool,
     pan_phase: f32,
     pan_depth: Smooth,
     reverb: Reverb,
@@ -174,6 +185,10 @@ impl Renderer {
             tone_neutral: false,
             tone_version: 0,
             tone: ToneChain::default(),
+            fx: Fx::new(out_rate),
+            tape: 1.0,
+            tape_mode: 0,
+            tape_paused: false,
             pan_phase: 0.0,
             pan_depth: Smooth::new(0.0, 300.0, out_rate),
             reverb: Reverb::new(out_rate),
@@ -214,6 +229,7 @@ impl Renderer {
         self.glide_k = glide_k(rate);
         // Filters are redesigned for the new rate immediately (state from the old rate is useless).
         self.tone = ToneChain::default();
+        self.fx = Fx::new(rate);
         self.tone_version = 0;
         self.fade = 0.0;
     }
@@ -242,6 +258,14 @@ impl Renderer {
                     self.begin_fade_out(AfterFade::Reset { gen, pos: secs, play });
                 }
                 Ctl::Play => {
+                    if self.tape_mode == 1 || self.tape_paused {
+                        // Spin back up from wherever the tape stop got to.
+                        if self.tape_paused {
+                            self.tape = 0.05;
+                        }
+                        self.tape_paused = false;
+                        self.tape_mode = 2;
+                    }
                     if !self.eof || self.waiting_first_chunk || self.cur.is_some() || !self.chunk_rx.is_empty() {
                         self.playing = true;
                         if let AfterFade::Pause = self.after_fade {
@@ -257,10 +281,20 @@ impl Renderer {
                 Ctl::Pause => {
                     if let AfterFade::Reset { play, .. } = &mut self.after_fade {
                         *play = false;
-                    } else if self.playing {
-                        self.begin_fade_out(AfterFade::Pause);
+                    } else if self.playing && self.tape_mode != 1 {
+                        if self.params.fx(fx_id::TAPE_STOP_ON_PAUSE) > 0.5 && !self.neutral() {
+                            self.tape_mode = 1;
+                        } else {
+                            self.begin_fade_out(AfterFade::Pause);
+                        }
                     }
                     self.set_state(PlayState::Paused);
+                }
+                Ctl::TapeStop => {
+                    if self.playing && matches!(self.after_fade, AfterFade::Nothing) && !self.neutral() {
+                        self.tape_mode = 1;
+                        self.set_state(PlayState::Paused);
+                    }
                 }
                 Ctl::Stop { gen } => {
                     self.gen = gen;
@@ -310,6 +344,10 @@ impl Renderer {
         }
         self.cur_off = 0;
         self.stretch.reset();
+        self.fx.reset();
+        self.tape = 1.0;
+        self.tape_mode = 0;
+        self.tape_paused = false;
         self.last_transpose = -1.0;
         self.in_frames = 0;
         self.in_buf.clear();
@@ -452,12 +490,36 @@ impl Renderer {
         if (self.semis - target_semis).abs() < 1e-3 {
             self.semis = target_semis;
         }
+        // Tape stop / start: speed and pitch fall (or rise) together like a real deck.
+        match self.tape_mode {
+            1 => {
+                let secs = self.params.fx(fx_id::TAPE_STOP_SECS).max(0.1);
+                // Ease-out: slow quickly at first, then drag to a halt.
+                self.tape -= frames as f32 / (secs * self.out_rate as f32) * (0.35 + 0.65 * self.tape);
+                if self.tape <= 0.05 {
+                    self.tape = 0.05;
+                    self.tape_mode = 0;
+                    self.tape_paused = true;
+                    self.begin_fade_out(AfterFade::Pause);
+                }
+            }
+            2 => {
+                self.tape += frames as f32 / (0.35 * self.out_rate as f32);
+                if self.tape >= 1.0 {
+                    self.tape = 1.0;
+                    self.tape_mode = 0;
+                }
+            }
+            _ => {}
+        }
+        let tape = self.tape;
         let rate_ratio = self.src_rate as f64 / self.out_rate as f64;
-        let input_per_output = self.speed as f64 * rate_ratio;
+        let input_per_output = (self.speed * tape) as f64 * rate_ratio;
         let mut transpose = rate_ratio as f32 * 2f32.powf(self.semis / 12.0);
         if !preserve {
             transpose *= self.speed;
         }
+        transpose *= tape;
         if (transpose - self.last_transpose).abs() > 1e-6 {
             // Tonality limit keeps very high partials clean when transposing.
             self.stretch.set_transpose_factor(transpose, Some(8000.0 / self.out_rate as f32));
@@ -538,6 +600,8 @@ impl Renderer {
         }
         let ng_t = if normalize { db_to_lin(self.loud.correction_db()) } else { 1.0 };
         self.limiter.begin_block();
+        self.fx.begin_block(&self.params, !tone);
+        let fx_on = self.fx.active;
         self.viz_scratch.clear();
 
         for i in 0..frames {
@@ -557,6 +621,9 @@ impl Renderer {
 
             if tone_on {
                 (l, r) = self.tone.tick(l, r);
+            }
+            if fx_on {
+                (l, r) = self.fx.tick(l, r);
             }
             // "8D" auto-pan: equal-power sweep left <-> right, eased in and out.
             let depth = self.pan_depth.next(pan_t);

@@ -15,6 +15,7 @@
 mod analysis;
 mod decoder;
 pub mod dsp;
+mod fx;
 mod output;
 pub mod params;
 mod renderer;
@@ -32,7 +33,7 @@ use parking_lot::Mutex;
 
 pub use analysis::{Analyzer, VizFrame, BANDS, WAVE_POINTS};
 pub use output::list_devices;
-pub use params::{Params, PeqBand, PeqKind, EQ_FREQS, MAX_SPEED, MIN_SPEED, PEQ_BANDS};
+pub use params::{Params, PeqBand, PeqKind, EQ_FREQS, FX, MAX_SPEED, MIN_SPEED, PEQ_BANDS};
 pub use renderer::Renderer;
 pub use source::{is_supported, probe_info, waveform_overview, TrackInfo, SUPPORTED_EXTENSIONS};
 
@@ -230,6 +231,11 @@ impl Controller {
 
     pub fn pause(&self) {
         let _ = self.ctl_tx.send(Ctl::Pause);
+    }
+
+    /// Pause with a tape-stop slowdown (speed and pitch sink to a halt).
+    pub fn tape_stop(&self) {
+        let _ = self.ctl_tx.send(Ctl::TapeStop);
     }
 
     pub fn stop(&self) {

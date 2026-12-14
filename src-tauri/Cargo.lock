@@ -4370,6 +4370,7 @@ dependencies = [
  "log",
  "parking_lot",
  "rustfft",
+ "serde_json",
  "signalsmith-stretch",
  "symphonia",
  "symphonia-opus",
