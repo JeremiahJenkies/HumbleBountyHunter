@@ -573,3 +573,39 @@ fn heaviest_preset_renders_well_inside_real_time() {
     eprintln!("render: avg {:.3} ms, worst {:.3} ms per 10 ms buffer", avg * 1000.0, worst * 1000.0);
     assert_eq!(p.diagnostics().underruns, 0, "offline render underran");
 }
+
+// ------------------------------------------------------------------ 0.3.0 Phase 2: professional audio
+
+#[test]
+fn parametric_eq_boosts_and_notches_in_the_audio() {
+    use sonora_engine::{PeqBand, PeqKind};
+    let file = sine_file(1000.0, 48_000, 3.0);
+    let level = |setup: &dyn Fn(&OfflinePlayer)| {
+        let mut p = OfflinePlayer::new(OUT_RATE);
+        p.params.set_auto_headroom(false);
+        p.params.set_volume(1.0);
+        p.params.set_eq_parametric(true);
+        p.params.set_gain_db(-6.0); // keep the boosted tone under the limiter ceiling
+        setup(&p);
+        load(&p, &file);
+        rms(steady(&render_secs(&mut p, 2.0)))
+    };
+    let flat = level(&|_| {});
+    let boosted = level(&|p| p.params.set_peq_band(2, PeqBand { enabled: true, kind: PeqKind::Peak, freq: 1000.0, gain_db: 6.0, q: 1.0 }));
+    let notched = level(&|p| p.params.set_peq_band(2, PeqBand { enabled: true, kind: PeqKind::Notch, freq: 1000.0, gain_db: 0.0, q: 2.0 }));
+    let off = level(&|p| p.params.set_peq_band(2, PeqBand { enabled: false, kind: PeqKind::Peak, freq: 1000.0, gain_db: 6.0, q: 1.0 }));
+    let db = |x: f32| 20.0 * (x / flat).log10();
+    assert!((db(boosted) - 6.0).abs() < 0.7, "boost {:.2} dB", db(boosted));
+    assert!(db(notched) < -20.0, "notch {:.2} dB", db(notched));
+    assert!(db(off).abs() < 0.2, "disabled band changed level {:.2} dB", db(off));
+}
+
+#[test]
+fn file_info_reports_real_format_details() {
+    let info = sonora_engine::probe_info(&fixture("tone.flac")).unwrap();
+    assert!(info.lossless, "{info:?}");
+    assert!(info.sample_rate.is_some() && info.bits_per_sample.is_some(), "{info:?}");
+    let mp3 = sonora_engine::probe_info(&fixture("tone.mp3")).unwrap();
+    assert!(!mp3.lossless && mp3.bits_per_sample.is_none(), "{mp3:?}");
+    assert!(mp3.avg_kbps.is_some());
+}

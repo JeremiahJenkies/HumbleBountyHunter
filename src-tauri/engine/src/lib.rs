@@ -19,6 +19,7 @@ mod output;
 pub mod params;
 mod renderer;
 pub mod source;
+pub mod tone;
 
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicU8, Ordering::Relaxed};
@@ -31,9 +32,9 @@ use parking_lot::Mutex;
 
 pub use analysis::{Analyzer, VizFrame, BANDS, WAVE_POINTS};
 pub use output::list_devices;
-pub use params::{Params, EQ_FREQS, MAX_SPEED, MIN_SPEED};
+pub use params::{Params, PeqBand, PeqKind, EQ_FREQS, MAX_SPEED, MIN_SPEED, PEQ_BANDS};
 pub use renderer::Renderer;
-pub use source::{is_supported, waveform_overview, SUPPORTED_EXTENSIONS};
+pub use source::{is_supported, probe_info, waveform_overview, TrackInfo, SUPPORTED_EXTENSIONS};
 
 use decoder::{Chunk, DecCmd};
 use renderer::Ctl;
@@ -326,6 +327,7 @@ pub struct Engine {
     renderer: Arc<Mutex<Renderer>>,
     output: Arc<Mutex<Option<output::Output>>>,
     device_pref: Arc<Mutex<Option<String>>>,
+    rate_pref: Arc<Mutex<Option<u32>>>,
     lost_tx: Sender<()>,
     events_tx: Sender<EngineEvent>,
     viz_enabled: Arc<AtomicBool>,
@@ -347,6 +349,7 @@ impl Engine {
         let (lost_tx, lost_rx) = bounded::<()>(4);
         let output: Arc<Mutex<Option<output::Output>>> = Arc::new(Mutex::new(None));
         let device_pref: Arc<Mutex<Option<String>>> = Arc::new(Mutex::new(None));
+        let rate_pref: Arc<Mutex<Option<u32>>> = Arc::new(Mutex::new(None));
         drop(core.dec_handle);
 
         // Event pump.
@@ -374,6 +377,7 @@ impl Engine {
             let renderer = renderer.clone();
             let output = output.clone();
             let pref = device_pref.clone();
+            let rpref = rate_pref.clone();
             let lost_tx2 = lost_tx.clone();
             let events = core.events_tx.clone();
             let running = running.clone();
@@ -386,8 +390,9 @@ impl Engine {
                             while lost_rx.try_recv().is_ok() {}
                             *output.lock() = None;
                             let want = pref.lock().clone();
-                            let res = output::open(want.as_deref(), renderer.clone(), lost_tx2.clone())
-                                .or_else(|_| output::open(None, renderer.clone(), lost_tx2.clone()));
+                            let rate = *rpref.lock();
+                            let res = output::open(want.as_deref(), rate, renderer.clone(), lost_tx2.clone())
+                                .or_else(|_| output::open(None, rate, renderer.clone(), lost_tx2.clone()));
                             match res {
                                 Ok(o) => {
                                     let _ = events.try_send(EngineEvent::DeviceChanged {
@@ -411,6 +416,7 @@ impl Engine {
             renderer,
             output,
             device_pref,
+            rate_pref,
             lost_tx,
             events_tx: core.events_tx,
             viz_enabled,
@@ -436,11 +442,32 @@ impl Engine {
         *self.device_pref.lock() = name.clone();
         // Drop the old stream first so exclusive drivers release the device.
         *self.output.lock() = None;
-        let o = output::open(name.as_deref(), self.renderer.clone(), self.lost_tx.clone())?;
+        let rate = *self.rate_pref.lock();
+        let o = output::open(name.as_deref(), rate, self.renderer.clone(), self.lost_tx.clone())?;
         let dname = o.device_name.clone();
         let _ = self.events_tx.try_send(EngineEvent::DeviceChanged { name: dname.clone(), rate: o.rate });
         *self.output.lock() = Some(o);
         Ok(dname)
+    }
+
+    /// Native-rate output: reopen the device at `rate` if it supports it (`None` = device rate).
+    /// Reopening briefly interrupts sound, so callers do this only when a new track is loaded.
+    /// Returns the rate the device actually runs at.
+    pub fn set_preferred_rate(&self, rate: Option<u32>) -> Result<u32, EngineError> {
+        let current = self.output.lock().as_ref().map(|o| o.rate);
+        let changed = *self.rate_pref.lock() != rate;
+        *self.rate_pref.lock() = rate;
+        let target_met = match (rate, current) {
+            (Some(r), Some(c)) => r == c,
+            (None, Some(_)) => !changed,
+            _ => false,
+        };
+        if target_met {
+            return Ok(current.unwrap_or(0));
+        }
+        let name = self.device_pref.lock().clone();
+        self.set_output_device(name)?;
+        Ok(self.output.lock().as_ref().map(|o| o.rate).unwrap_or(0))
     }
 
     pub fn current_device(&self) -> Option<String> {

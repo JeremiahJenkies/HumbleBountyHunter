@@ -16,8 +16,9 @@ use crossbeam_channel::{Receiver, Sender};
 use signalsmith_stretch::Stretch;
 
 use crate::decoder::Chunk;
-use crate::dsp::{db_to_lin, volume_curve, Biquad, Limiter, Loudness, Reverb, Shape, Smooth};
-use crate::params::{Params, EQ_FREQS};
+use crate::dsp::{db_to_lin, volume_curve, Limiter, Loudness, Reverb, Smooth};
+use crate::tone::ToneChain;
+use crate::params::Params;
 use crate::{EngineEvent, PlayState, Shared, VizRing};
 
 /// Processing block size in output frames. Small blocks keep parameter changes responsive.
@@ -106,12 +107,7 @@ pub struct Renderer {
     tone_neutral: bool,
 
     tone_version: u32,
-    bass: Biquad,
-    treble: Biquad,
-    eq: [Biquad; 10],
-    eq_on: bool,
-    lowpass: Biquad,
-    highpass: Biquad,
+    tone: ToneChain,
     pan_phase: f32,
     pan_depth: Smooth,
     reverb: Reverb,
@@ -177,12 +173,7 @@ impl Renderer {
             glide_k: glide_k(out_rate),
             tone_neutral: false,
             tone_version: 0,
-            bass: Biquad::default(),
-            treble: Biquad::default(),
-            eq: [Biquad::default(); 10],
-            eq_on: true,
-            lowpass: Biquad::default(),
-            highpass: Biquad::default(),
+            tone: ToneChain::default(),
             pan_phase: 0.0,
             pan_depth: Smooth::new(0.0, 300.0, out_rate),
             reverb: Reverb::new(out_rate),
@@ -222,11 +213,7 @@ impl Renderer {
         self.limiter = Limiter::new(rate);
         self.glide_k = glide_k(rate);
         // Filters are redesigned for the new rate immediately (state from the old rate is useless).
-        self.bass = Biquad::default();
-        self.treble = Biquad::default();
-        self.eq = [Biquad::default(); 10];
-        self.lowpass = Biquad::default();
-        self.highpass = Biquad::default();
+        self.tone = ToneChain::default();
         self.tone_version = 0;
         self.fade = 0.0;
     }
@@ -426,21 +413,8 @@ impl Renderer {
         }
         self.tone_version = v;
         self.tone_neutral = neutral;
-        let r = self.out_rate as f32;
+        self.tone.design(&self.params, self.out_rate as f32, neutral);
         let p = &self.params;
-        let g = |db: f32| if neutral { 0.0 } else { db };
-        self.bass.design(Shape::LowShelf, 105.0, g(p.bass_db()), r);
-        self.treble.design(Shape::HighShelf, 7500.0, g(p.treble_db()), r);
-        self.eq_on = p.eq_enabled();
-        for (i, b) in self.eq.iter_mut().enumerate() {
-            let db = if self.eq_on { g(p.eq_band(i)) } else { 0.0 };
-            b.design(Shape::Peak { q: 1.41 }, EQ_FREQS[i], db, r);
-        }
-        // gain_db doubles as an on/off flag for the cut filters.
-        let lp = p.lowpass_hz();
-        self.lowpass.design(Shape::LowPass, lp, if lp < 19_000.0 && !neutral { 1.0 } else { 0.0 }, r);
-        let hp = p.highpass_hz();
-        self.highpass.design(Shape::HighPass, hp, if hp > 25.0 && !neutral { 1.0 } else { 0.0 }, r);
         self.reverb.set_size(p.reverb_size());
     }
 
@@ -556,7 +530,7 @@ impl Renderer {
         let pan_step = 2.0 * std::f32::consts::PI * pan_rate / self.out_rate as f32;
 
         let k = self.glide_k;
-        let (mut bass_on, mut treble_on, mut eq_on, mut lp_on, mut hp_on) = (false, false, false, false, false);
+        let mut tone_on = false;
 
         if self.loud_track != self.track {
             self.loud_track = self.track;
@@ -569,18 +543,8 @@ impl Renderer {
         for i in 0..frames {
             if i % GLIDE_EVERY == 0 {
                 // Filters glide towards their targets in small steps.
-                self.bass.glide(k);
-                self.treble.glide(k);
-                for b in self.eq.iter_mut() {
-                    b.glide(k);
-                }
-                self.lowpass.glide(k);
-                self.highpass.glide(k);
-                bass_on = self.bass.active;
-                treble_on = self.treble.active;
-                eq_on = self.eq.iter().any(|b| b.active);
-                lp_on = self.lowpass.active;
-                hp_on = self.highpass.active;
+                self.tone.glide(k);
+                tone_on = self.tone.any_active();
             }
             let mut l = self.out_buf[i * 2];
             let mut r = self.out_buf[i * 2 + 1];
@@ -591,29 +555,8 @@ impl Renderer {
             l *= g;
             r *= g;
 
-            if bass_on {
-                l = self.bass.tick(0, l);
-                r = self.bass.tick(1, r);
-            }
-            if treble_on {
-                l = self.treble.tick(0, l);
-                r = self.treble.tick(1, r);
-            }
-            if eq_on {
-                for b in self.eq.iter_mut() {
-                    if b.active {
-                        l = b.tick(0, l);
-                        r = b.tick(1, r);
-                    }
-                }
-            }
-            if hp_on {
-                l = self.highpass.tick(0, l);
-                r = self.highpass.tick(1, r);
-            }
-            if lp_on {
-                l = self.lowpass.tick(0, l);
-                r = self.lowpass.tick(1, r);
+            if tone_on {
+                (l, r) = self.tone.tick(l, r);
             }
             // "8D" auto-pan: equal-power sweep left <-> right, eased in and out.
             let depth = self.pan_depth.next(pan_t);

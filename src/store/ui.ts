@@ -33,6 +33,8 @@ export interface Settings {
   writeTagsToFiles: boolean;
   autoScan: boolean;
   defaultSpeed: number;
+  /** Open the output device at each file's own sample rate when it supports it. */
+  matchSourceRate: boolean;
 }
 
 const DEFAULTS: Settings = {
@@ -51,6 +53,7 @@ const DEFAULTS: Settings = {
   writeTagsToFiles: false,
   autoScan: true,
   defaultSpeed: 1,
+  matchSourceRate: false,
 };
 
 interface UiState {

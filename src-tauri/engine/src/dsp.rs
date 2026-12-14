@@ -38,11 +38,15 @@ pub struct Biquad {
 
 pub enum Shape {
     Peak { q: f32 },
-    LowPass,
-    HighPass,
-    LowShelf,
-    HighShelf,
+    LowPass { q: f32 },
+    HighPass { q: f32 },
+    LowShelf { q: f32 },
+    HighShelf { q: f32 },
+    Notch { q: f32 },
 }
+
+/// Butterworth Q, also the shelf Q equal to the classic slope S = 1.
+pub const Q_BUTTERWORTH: f32 = std::f32::consts::FRAC_1_SQRT_2;
 
 impl Biquad {
     pub fn design(&mut self, shape: Shape, freq: f32, gain_db: f32, rate: f32) {
@@ -63,26 +67,32 @@ impl Biquad {
                     a2: (1.0 - alpha / a) / a0,
                 }
             }
-            Shape::LowPass | Shape::HighPass => {
-                // Butterworth (Q = 0.707). "Active" means the filter is audibly in range.
+            Shape::Notch { q } => {
+                // gain_db is an on/off flag (> 0.5 = on) for the notch.
+                want = gain_db > 0.5;
+                let alpha = sn / (2.0 * q.max(0.05));
+                let a0 = 1.0 + alpha;
+                Coeffs { b0: 1.0 / a0, b1: -2.0 * cs / a0, b2: 1.0 / a0, a1: -2.0 * cs / a0, a2: (1.0 - alpha) / a0 }
+            }
+            Shape::LowPass { q } | Shape::HighPass { q } => {
+                // gain_db is an on/off flag (> 0.5 = on). "Active" means audibly in range.
                 want = match shape {
-                    Shape::LowPass => freq < rate * 0.45 && gain_db > 0.5,
+                    Shape::LowPass { .. } => freq < rate * 0.45 && gain_db > 0.5,
                     _ => gain_db > 0.5,
                 };
-                let alpha = sn / (2.0 * std::f32::consts::FRAC_1_SQRT_2);
+                let alpha = sn / (2.0 * q.max(0.05));
                 let a0 = 1.0 + alpha;
-                let (b0, b1, b2) = if matches!(shape, Shape::LowPass) {
+                let (b0, b1, b2) = if matches!(shape, Shape::LowPass { .. }) {
                     ((1.0 - cs) / 2.0, 1.0 - cs, (1.0 - cs) / 2.0)
                 } else {
                     ((1.0 + cs) / 2.0, -(1.0 + cs), (1.0 + cs) / 2.0)
                 };
                 Coeffs { b0: b0 / a0, b1: b1 / a0, b2: b2 / a0, a1: -2.0 * cs / a0, a2: (1.0 - alpha) / a0 }
             }
-            Shape::LowShelf | Shape::HighShelf => {
-                let s = 1.0f32; // shelf slope
-                let alpha = sn / 2.0 * ((a + 1.0 / a) * (1.0 / s - 1.0) + 2.0).sqrt();
+            Shape::LowShelf { q } | Shape::HighShelf { q } => {
+                let alpha = sn / (2.0 * q.max(0.05));
                 let ta = 2.0 * a.sqrt() * alpha;
-                if matches!(shape, Shape::LowShelf) {
+                if matches!(shape, Shape::LowShelf { .. }) {
                     let a0 = (a + 1.0) + (a - 1.0) * cs + ta;
                     Coeffs {
                         b0: a * ((a + 1.0) - (a - 1.0) * cs + ta) / a0,
@@ -111,6 +121,24 @@ impl Biquad {
             self.c = self.t;
         }
         self.active = self.want || self.c != IDENTITY;
+    }
+
+    /// Magnitude response of the *target* design at `freq`, in dB (for EQ curve drawing).
+    pub fn magnitude_db(&self, freq: f32, rate: f32) -> f32 {
+        if !self.want {
+            return 0.0;
+        }
+        let c = &self.t;
+        let w = 2.0 * std::f64::consts::PI * freq as f64 / rate as f64;
+        let (s1, c1) = w.sin_cos();
+        let (s2, c2) = (2.0 * w).sin_cos();
+        let (b0, b1, b2, a1, a2) = (c.b0 as f64, c.b1 as f64, c.b2 as f64, c.a1 as f64, c.a2 as f64);
+        let nr = b0 + b1 * c1 + b2 * c2;
+        let ni = -(b1 * s1 + b2 * s2);
+        let dr = 1.0 + a1 * c1 + a2 * c2;
+        let di = -(a1 * s1 + a2 * s2);
+        let mag2 = (nr * nr + ni * ni) / (dr * dr + di * di).max(1e-30);
+        (10.0 * mag2.max(1e-30).log10()) as f32
     }
 
     /// Set coefficients immediately (used for fixed analysis filters).
@@ -334,10 +362,10 @@ impl Loudness {
     pub fn new(rate: u32) -> Self {
         let r = rate as f32;
         let mut shelf = Biquad::default();
-        shelf.design(Shape::HighShelf, 1681.0, 4.0, r);
+        shelf.design(Shape::HighShelf { q: Q_BUTTERWORTH }, 1681.0, 4.0, r);
         shelf.snap();
         let mut hp = Biquad::default();
-        hp.design(Shape::HighPass, 38.0, 1.0, r);
+        hp.design(Shape::HighPass { q: 0.5 }, 38.0, 1.0, r);
         hp.snap();
         Self {
             shelf,

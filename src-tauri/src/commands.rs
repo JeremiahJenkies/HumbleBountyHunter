@@ -380,6 +380,21 @@ pub async fn player_load(s: S<'_>, track_id: i64, start_secs: Option<f64>, autop
     let track = db::get_track(&s.db.lock(), track_id)?.ok_or_else(|| AppError::msg("track not found"))?;
     let (path, info) = resolve_playable(&s, &track).await?;
     s.current_track.store(track_id, Relaxed);
+    // Native sample-rate output: switch the device to the file's own rate (if it can) before
+    // loading, so nothing is resampled. Only on an explicit load, never mid-track.
+    let match_rate = matches!(db::setting_get(&s.db.lock(), "matchSourceRate"), Ok(Some(Value::Bool(true))));
+    let want = if match_rate {
+        let p = path.clone();
+        tauri::async_runtime::spawn_blocking(move || sonora_engine::probe_info(&p).ok().and_then(|i| i.sample_rate))
+            .await
+            .ok()
+            .flatten()
+    } else {
+        None
+    };
+    if let Err(e) = s.engine.set_preferred_rate(want) {
+        log::warn!("sample-rate switch failed: {e}");
+    }
     s.engine.load(LoadRequest {
         path,
         track: track_id as u64,
@@ -466,6 +481,25 @@ pub fn apply_param(s: &AppState, key: &str, v: &Value) {
         "highpassHz" => p.set_highpass_hz(f()),
         "bypass" => p.set_bypass(b()),
         "autoHeadroom" => p.set_auto_headroom(b()),
+        "eqParametric" => p.set_eq_parametric(b()),
+        "peq" => {
+            if let Some(a) = v.as_array() {
+                for (i, x) in a.iter().take(sonora_engine::PEQ_BANDS).enumerate() {
+                    let cur = p.peq_band(i);
+                    let num = |k: &str, d: f32| x.get(k).and_then(|v| v.as_f64()).map(|v| v as f32).unwrap_or(d);
+                    p.set_peq_band(
+                        i,
+                        sonora_engine::PeqBand {
+                            enabled: x.get("enabled").and_then(|v| v.as_bool()).unwrap_or(cur.enabled),
+                            kind: x.get("kind").and_then(|v| v.as_str()).map(sonora_engine::PeqKind::from_name).unwrap_or(cur.kind),
+                            freq: num("freq", cur.freq),
+                            gain_db: num("gainDb", cur.gain_db),
+                            q: num("q", cur.q),
+                        },
+                    );
+                }
+            }
+        }
         "eq" => {
             if let Some(a) = v.as_array() {
                 for (i, x) in a.iter().take(10).enumerate() {
@@ -485,7 +519,11 @@ pub fn params_json(s: &AppState) -> Value {
         "normalize": p.normalize(), "eqEnabled": p.eq_enabled(), "eq": p.eq_bands(),
         "bassDb": p.bass_db(), "trebleDb": p.treble_db(), "reverbMix": p.reverb_mix(), "reverbSize": p.reverb_size(),
         "autopanRate": p.autopan_rate(), "autopanDepth": p.autopan_depth(), "lowpassHz": p.lowpass_hz(), "highpassHz": p.highpass_hz(),
-        "bypass": p.bypass(), "autoHeadroom": p.auto_headroom(),
+        "bypass": p.bypass(), "autoHeadroom": p.auto_headroom(), "eqParametric": p.eq_parametric(),
+        "peq": (0..sonora_engine::PEQ_BANDS).map(|i| {
+            let b = p.peq_band(i);
+            json!({ "enabled": b.enabled, "kind": b.kind.name(), "freq": b.freq, "gainDb": b.gain_db, "q": b.q })
+        }).collect::<Vec<_>>(),
     })
 }
 
@@ -533,12 +571,10 @@ pub fn player_get_params(s: S) -> Value {
     params_json(&s)
 }
 
-#[tauri::command]
-pub async fn player_waveform(s: S<'_>, track_id: i64, points: Option<usize>) -> AppResult<Vec<f32>> {
-    let points = points.unwrap_or(600);
-    let track = db::get_track(&s.db.lock(), track_id)?.ok_or_else(|| AppError::msg("track not found"))?;
-    let path = match (&track.path, &track.sc_urn) {
-        (Some(p), _) => PathBuf::from(p),
+/// The local file a track plays from (library file, or the cached SoundCloud stream).
+fn audio_path(s: &AppState, track: &db::TrackRow) -> AppResult<PathBuf> {
+    match (&track.path, &track.sc_urn) {
+        (Some(p), _) => Ok(PathBuf::from(p)),
         (None, Some(urn)) => {
             let safe: String = urn.chars().map(|c| if c.is_ascii_alphanumeric() { c } else { '_' }).collect();
             let dir = s.cache_dir.join("soundcloud");
@@ -546,10 +582,62 @@ pub async fn player_waveform(s: S<'_>, track_id: i64, points: Option<usize>) -> 
                 .iter()
                 .flat_map(|e| [dir.join(format!("{safe}.{e}")), dir.join(format!("{safe}-preview.{e}"))])
                 .find(|p| p.exists())
-                .ok_or_else(|| AppError::msg("not cached yet"))?
+                .ok_or_else(|| AppError::msg("not cached yet"))
         }
-        _ => return Err(AppError::msg("no audio")),
-    };
+        _ => Err(AppError::msg("no audio")),
+    }
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TrackInfoPayload {
+    codec: String,
+    codec_long: String,
+    sample_rate: Option<u32>,
+    bits_per_sample: Option<u32>,
+    channels: Option<usize>,
+    avg_kbps: Option<u32>,
+    lossless: bool,
+}
+
+/// Real format details of a track's audio file (nothing guessed).
+#[tauri::command]
+pub async fn audio_track_info(s: S<'_>, track_id: i64) -> AppResult<TrackInfoPayload> {
+    let track = db::get_track(&s.db.lock(), track_id)?.ok_or_else(|| AppError::msg("track not found"))?;
+    let path = audio_path(&s, &track)?;
+    let i = tauri::async_runtime::spawn_blocking(move || sonora_engine::probe_info(&path))
+        .await
+        .map_err(|e| AppError::msg(e.to_string()))??;
+    Ok(TrackInfoPayload {
+        codec: i.codec,
+        codec_long: i.codec_long,
+        sample_rate: i.sample_rate,
+        bits_per_sample: i.bits_per_sample,
+        channels: i.channels,
+        avg_kbps: i.avg_kbps,
+        lossless: i.lossless,
+    })
+}
+
+#[derive(Serialize)]
+pub struct EqResponse {
+    freqs: Vec<f32>,
+    db: Vec<f32>,
+}
+
+/// The EQ/tone curve for the current settings, from the same filter designs the engine runs.
+#[tauri::command]
+pub fn eq_response(s: S, points: Option<usize>) -> EqResponse {
+    let freqs = sonora_engine::tone::log_freqs(points.unwrap_or(240).clamp(16, 1024));
+    let db = sonora_engine::tone::response_curve(s.engine.params(), &freqs);
+    EqResponse { freqs, db }
+}
+
+#[tauri::command]
+pub async fn player_waveform(s: S<'_>, track_id: i64, points: Option<usize>) -> AppResult<Vec<f32>> {
+    let points = points.unwrap_or(600);
+    let track = db::get_track(&s.db.lock(), track_id)?.ok_or_else(|| AppError::msg("track not found"))?;
+    let path = audio_path(&s, &track)?;
     let key = format!("{}-{}", blake3::hash(path.to_string_lossy().as_bytes()).to_hex(), points);
     let cache = s.cache_dir.join("waveforms").join(format!("{}.json", &key[..40]));
     if let Ok(txt) = std::fs::read_to_string(&cache) {

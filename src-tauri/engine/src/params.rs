@@ -28,6 +28,82 @@ pub const EQ_FREQS: [f32; 10] = [
     31.0, 62.0, 125.0, 250.0, 500.0, 1000.0, 2000.0, 4000.0, 8000.0, 16000.0,
 ];
 
+/// Number of parametric EQ bands.
+pub const PEQ_BANDS: usize = 8;
+/// Parametric band gain limit, dB.
+pub const PEQ_MAX_DB: f32 = 18.0;
+
+/// Filter type of a parametric EQ band.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(u32)]
+pub enum PeqKind {
+    Peak = 0,
+    LowShelf = 1,
+    HighShelf = 2,
+    LowPass = 3,
+    HighPass = 4,
+    Notch = 5,
+}
+
+impl PeqKind {
+    pub fn from_u32(v: u32) -> Self {
+        match v {
+            1 => Self::LowShelf,
+            2 => Self::HighShelf,
+            3 => Self::LowPass,
+            4 => Self::HighPass,
+            5 => Self::Notch,
+            _ => Self::Peak,
+        }
+    }
+    pub fn from_name(s: &str) -> Self {
+        match s {
+            "lowShelf" => Self::LowShelf,
+            "highShelf" => Self::HighShelf,
+            "lowPass" => Self::LowPass,
+            "highPass" => Self::HighPass,
+            "notch" => Self::Notch,
+            _ => Self::Peak,
+        }
+    }
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Peak => "peak",
+            Self::LowShelf => "lowShelf",
+            Self::HighShelf => "highShelf",
+            Self::LowPass => "lowPass",
+            Self::HighPass => "highPass",
+            Self::Notch => "notch",
+        }
+    }
+    /// Whether the band's gain setting does anything for this type.
+    pub fn uses_gain(self) -> bool {
+        matches!(self, Self::Peak | Self::LowShelf | Self::HighShelf)
+    }
+}
+
+/// One parametric band as plain values.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct PeqBand {
+    pub enabled: bool,
+    pub kind: PeqKind,
+    pub freq: f32,
+    pub gain_db: f32,
+    pub q: f32,
+}
+
+#[derive(Debug)]
+struct AtomicBand {
+    enabled: AtomicBool,
+    kind: AtomicU32,
+    freq: AtomicF32,
+    gain: AtomicF32,
+    q: AtomicF32,
+}
+
+/// Default parametric layout: low shelf, six peaks spread over the spectrum, high shelf. All flat.
+pub const PEQ_DEFAULT_FREQS: [f32; PEQ_BANDS] = [80.0, 160.0, 400.0, 1000.0, 2500.0, 5000.0, 8000.0, 12000.0];
+
 pub const MIN_SPEED: f32 = 0.5;
 pub const MAX_SPEED: f32 = 2.0;
 
@@ -54,6 +130,9 @@ pub struct Params {
     highpass_hz: AtomicF32,
     /// "Original Audio": every speed/pitch/tone/effect stage is bypassed (crossfaded, not cut).
     bypass: AtomicBool,
+    /// true = parametric EQ, false = 10-band graphic EQ.
+    eq_parametric: AtomicBool,
+    peq: [AtomicBand; PEQ_BANDS],
     /// Lower the pre-amp by part of the largest EQ/shelf boost so boosts don't drive the limiter.
     auto_headroom: AtomicBool,
     /// Bumped whenever a filter setting changes so the renderer recomputes coefficients only then.
@@ -82,6 +161,18 @@ impl Default for Params {
             lowpass_hz: AtomicF32::new(20_000.0),
             highpass_hz: AtomicF32::new(20.0),
             bypass: AtomicBool::new(false),
+            eq_parametric: AtomicBool::new(false),
+            peq: std::array::from_fn(|i| AtomicBand {
+                enabled: AtomicBool::new(true),
+                kind: AtomicU32::new(match i {
+                    0 => PeqKind::LowShelf as u32,
+                    7 => PeqKind::HighShelf as u32,
+                    _ => PeqKind::Peak as u32,
+                }),
+                freq: AtomicF32::new(PEQ_DEFAULT_FREQS[i]),
+                gain: AtomicF32::zero(),
+                q: AtomicF32::new(if i == 0 || i == 7 { 0.71 } else { 1.0 }),
+            }),
             auto_headroom: AtomicBool::new(true),
             tone_version: AtomicU32::new(1),
         }
@@ -121,6 +212,43 @@ impl Params {
     getter!(highpass_hz, f32);
     getter!(bypass, bool);
     getter!(auto_headroom, bool);
+    getter!(eq_parametric, bool);
+
+    pub fn set_eq_parametric(&self, v: bool) {
+        self.eq_parametric.store(v, Relaxed);
+        self.bump();
+    }
+
+    pub fn peq_band(&self, i: usize) -> PeqBand {
+        let b = &self.peq[i.min(PEQ_BANDS - 1)];
+        PeqBand {
+            enabled: b.enabled.load(Relaxed),
+            kind: PeqKind::from_u32(b.kind.load(Relaxed)),
+            freq: b.freq.get(),
+            gain_db: b.gain.get(),
+            q: b.q.get(),
+        }
+    }
+
+    /// Set one parametric band. Values are clamped: 20 Hz–20 kHz, ±18 dB, Q 0.1–10.
+    pub fn set_peq_band(&self, i: usize, band: PeqBand) {
+        if i >= PEQ_BANDS {
+            return;
+        }
+        let b = &self.peq[i];
+        b.enabled.store(band.enabled, Relaxed);
+        b.kind.store(band.kind as u32, Relaxed);
+        if band.freq.is_finite() {
+            b.freq.set(band.freq.clamp(20.0, 20_000.0));
+        }
+        if band.gain_db.is_finite() {
+            b.gain.set(band.gain_db.clamp(-PEQ_MAX_DB, PEQ_MAX_DB));
+        }
+        if band.q.is_finite() {
+            b.q.set(band.q.clamp(0.1, 10.0));
+        }
+        self.bump();
+    }
 
     /// Toggle "Original Audio" (DSP bypass). Source audio is never modified either way.
     pub fn set_bypass(&self, v: bool) {
@@ -136,8 +264,17 @@ impl Params {
     pub fn max_boost_db(&self) -> f32 {
         let mut m = self.bass_db().max(self.treble_db()).max(0.0);
         if self.eq_enabled() {
-            for i in 0..10 {
-                m = m.max(self.eq_band(i));
+            if self.eq_parametric() {
+                for i in 0..PEQ_BANDS {
+                    let b = self.peq_band(i);
+                    if b.enabled && b.kind.uses_gain() {
+                        m = m.max(b.gain_db);
+                    }
+                }
+            } else {
+                for i in 0..10 {
+                    m = m.max(self.eq_band(i));
+                }
             }
         }
         m

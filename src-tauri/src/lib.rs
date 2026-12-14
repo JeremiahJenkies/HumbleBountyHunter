@@ -286,6 +286,8 @@ pub fn run() {
             commands::audio_devices,
             commands::audio_set_device,
             commands::audio_diagnostics,
+            commands::audio_track_info,
+            commands::eq_response,
             commands::visualiser_set,
             commands::sc_status,
             commands::sc_set_credentials,

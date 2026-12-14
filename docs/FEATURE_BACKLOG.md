@@ -42,3 +42,5 @@ current phase. ★ = recommended next to its phase.
 30. Portable mode (settings beside the exe) — V2 E1
 31. Auto-update channel selection (stable/beta) — V3 E2
 32. Phone as remote via QR pairing (part of ALT-3) — V5 E3
+33. Opt-in WASAPI exclusive "bit-perfect" output (see `WASAPI_EXCLUSIVE.md`) — V3 E4
+34. Parametric EQ presets + import AutoEQ headphone curves into the 8 bands — V4 E2

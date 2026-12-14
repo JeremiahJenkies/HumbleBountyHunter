@@ -52,8 +52,11 @@ pub fn list_devices() -> Vec<String> {
     names
 }
 
+/// Open `name` (or the default device). With `rate_pref`, ask for that sample rate when the
+/// device supports it (native-rate output: no resampling); otherwise use the device's own rate.
 pub fn open(
     name: Option<&str>,
+    rate_pref: Option<u32>,
     renderer: Arc<Mutex<Renderer>>,
     lost: Sender<()>,
 ) -> Result<Output, EngineError> {
@@ -68,9 +71,34 @@ pub fn open(
     }
     .ok_or_else(|| EngineError::Device("no audio output device".into()))?;
     let dname = device_name(&device);
-    let sup = device
+    let default = device
         .default_output_config()
         .map_err(|e| EngineError::Device(e.to_string()))?;
+    if let Some(want) = rate_pref.filter(|&r| r != default.sample_rate()) {
+        let pick = device.supported_output_configs().ok().and_then(|ranges| {
+            ranges
+                .filter(|r| r.channels() >= 1 && r.min_sample_rate() <= want && want <= r.max_sample_rate())
+                .max_by_key(|r| (r.sample_format() == default.sample_format(), r.channels() == default.channels()))
+        });
+        if let Some(range) = pick {
+            let cfg = range.with_sample_rate(want);
+            match start(&device, cfg, dname.clone(), renderer.clone(), lost.clone()) {
+                Ok(o) => return Ok(o),
+                Err(e) => log::warn!("native rate {want} Hz refused ({e}); using device rate"),
+            }
+        }
+    }
+    start(&device, default, dname, renderer, lost)
+}
+
+fn start(
+    device: &cpal::Device,
+    sup: cpal::SupportedStreamConfig,
+    dname: String,
+    renderer: Arc<Mutex<Renderer>>,
+    lost: Sender<()>,
+) -> Result<Output, EngineError> {
+    let device = device.clone();
     let rate = sup.sample_rate();
     let channels = sup.channels() as usize;
     let config = StreamConfig {

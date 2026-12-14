@@ -28,12 +28,12 @@ instructions. They are about the owner's notes, not the product, and are handled
 
 | ID | Requirement | Acceptance criteria | Status |
 |---|---|---|---|
-| P1 | Parametric equaliser | ≥ 8 bands, each type (peak/low shelf/high shelf/low-pass/high-pass/notch), frequency 20 Hz–20 kHz, gain ±18 dB, Q 0.1–10; graphic 10-band stays as a mode | TODO |
-| P2 | Live frequency-response graph | Curve computed from the engine's actual coefficients (shared Rust maths), live spectrum overlay, drag points to edit | TODO |
-| P3 | Audio quality information panel | Source format/bit depth/rate, output rate, resampling active, processing chain, loudness, true peak, limiter | PARTIAL (diagnostics card DONE; format/bit depth TODO) |
-| P4 | Native sample-rate output where supported | Open device at the source rate when the device supports it; fall back to mixer rate; no glitch on track change at a different rate (re-open only between tracks, optional setting) | TODO |
-| P5 | WASAPI exclusive mode investigation | Written findings: cpal has no exclusive mode; options (wasapi crate), latency/bit-perfect gains vs. losing system-mix capture (ShadowPlay) and other apps' audio. Decision recorded | TODO |
-| P6 | Improved audio diagnostics | Counters (A5), device events log, export diagnostics to clipboard | PARTIAL |
+| P1 | Parametric equaliser | ≥ 8 bands, each type (peak/low shelf/high shelf/low-pass/high-pass/notch), frequency 20 Hz–20 kHz, gain ±18 dB, Q 0.1–10; graphic 10-band stays as a mode | DONE |
+| P2 | Live frequency-response graph | Curve computed from the engine's actual coefficients (shared Rust maths), live spectrum overlay, drag points to edit | DONE |
+| P3 | Audio quality information panel | Source format/bit depth/rate, output rate, resampling active, processing chain, loudness, true peak, limiter | DONE |
+| P4 | Native sample-rate output where supported | Open device at the source rate when the device supports it; fall back to mixer rate; no glitch on track change at a different rate (re-open only between tracks, optional setting) | DONE (needs a Windows device test) |
+| P5 | WASAPI exclusive mode investigation | Written findings: cpal has no exclusive mode; options (wasapi crate), latency/bit-perfect gains vs. losing system-mix capture (ShadowPlay) and other apps' audio. Decision recorded | DONE (`docs/WASAPI_EXCLUSIVE.md`) |
+| P6 | Improved audio diagnostics | Counters (A5), device events log, export diagnostics to clipboard | DONE |
 
 ## 3. Viral Audio presets and Audio Packs (Phase 3)
 

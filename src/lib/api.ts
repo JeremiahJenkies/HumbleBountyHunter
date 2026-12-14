@@ -69,7 +69,13 @@ export interface AudioParams {
   bypass: boolean;
   /** Pre-amp drops by half the largest EQ/shelf boost so boosts don't push into the limiter. */
   autoHeadroom: boolean;
+  /** true = 8-band parametric EQ, false = 10-band graphic EQ. */
+  eqParametric: boolean;
+  peq: PeqBand[];
 }
+export type PeqKind = "peak" | "lowShelf" | "highShelf" | "lowPass" | "highPass" | "notch";
+export interface PeqBand { enabled: boolean; kind: PeqKind; freq: number; gainDb: number; q: number }
+export interface TrackFileInfo { codec: string; codecLong: string; sampleRate: number | null; bitsPerSample: number | null; channels: number | null; avgKbps: number | null; lossless: boolean }
 export interface AudioDiagnostics {
   device: string | null; outRate: number; srcRate: number; underruns: number; missedCallbacks: number; callbacks: number;
   peakLoad: number; avgLoad: number; lufsMomentary: number; lufsProgramme: number; normGainDb: number;
@@ -150,6 +156,8 @@ export const api = {
   devices: () => invoke<{ devices: string[]; current: string | null }>("audio_devices"),
   setDevice: (name: string | null) => invoke<string>("audio_set_device", { name }),
   diagnostics: () => invoke<AudioDiagnostics>("audio_diagnostics"),
+  trackInfo: (trackId: number) => invoke<TrackFileInfo>("audio_track_info", { trackId }),
+  eqResponse: (points = 240) => invoke<{ freqs: number[]; db: number[] }>("eq_response", { points }),
   visualiser: (enabled: boolean) => invoke<void>("visualiser_set", { enabled }),
 
   scStatus: () => invoke<ScStatus>("sc_status"),

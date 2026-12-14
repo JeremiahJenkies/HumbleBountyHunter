@@ -6,10 +6,15 @@ import { toast } from "./ui";
 
 export type Repeat = "off" | "all" | "one";
 
+export const DEFAULT_PEQ: AudioParams["peq"] = [80, 160, 400, 1000, 2500, 5000, 8000, 12000].map((freq, i) => ({
+  enabled: true, kind: i === 0 ? "lowShelf" : i === 7 ? "highShelf" : "peak", freq, gainDb: 0, q: i === 0 || i === 7 ? 0.71 : 1,
+}));
+
 const DEFAULT_PARAMS: AudioParams = {
   speed: 1, semitones: 0, preservePitch: true, volume: 0.8, muted: false, gainDb: 0, balance: 0, normalize: false,
   eqEnabled: true, eq: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0], bassDb: 0, trebleDb: 0, reverbMix: 0, reverbSize: 0.5,
   autopanRate: 0, autopanDepth: 1, lowpassHz: 20000, highpassHz: 20, bypass: false, autoHeadroom: true,
+  eqParametric: false, peq: DEFAULT_PEQ,
 };
 
 interface PlayerState {
@@ -52,6 +57,13 @@ interface PlayerState {
 }
 
 const blankStatus: Status = { state: "stopped", position: 0, duration: null, track: 0, buffering: false, speed: 1, outRate: 48000 };
+
+/** Recent device/engine events for the diagnostics panel (newest first, last 30). */
+export const audioEventLog: { at: number; text: string }[] = [];
+function logAudioEvent(text: string) {
+  audioEventLog.unshift({ at: Date.now(), text });
+  audioEventLog.length = Math.min(audioEventLog.length, 30);
+}
 
 /** Interpolated playhead so progress bars move smoothly between 20 Hz engine updates. */
 export function livePosition(s = usePlayer.getState()): number {
@@ -204,8 +216,10 @@ export const usePlayer = create<PlayerState>((set, get) => ({
           saveSession();
         }
       } else if (e.type === "error") {
+        logAudioEvent(`Error: ${e.message}`);
         toast(e.message, "error", 6000);
       } else if (e.type === "deviceChanged") {
+        logAudioEvent(`Output: ${e.name} at ${(e.rate / 1000).toFixed(1)} kHz`);
         toast(`Audio output: ${e.name} · ${(e.rate / 1000).toFixed(1)} kHz`, "info", 3000);
       }
     });

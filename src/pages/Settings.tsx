@@ -3,9 +3,9 @@ import { openUrl } from "@tauri-apps/plugin-opener";
 import { disable as autostartOff, enable as autostartOn, isEnabled as autostartIs } from "@tauri-apps/plugin-autostart";
 import { Check, Cloud, ExternalLink, FolderOpen, Gamepad2, Info, Keyboard, Library, LogOut, Palette, RefreshCw, Speaker, Trash2 } from "lucide-react";
 import { useEffect, useState, type ReactNode } from "react";
-import { api, type AudioDiagnostics, type Folder, type ScAccount, type ScStatus, type ShortcutConfig } from "../lib/api";
+import { api, type AudioDiagnostics, type TrackFileInfo, type Folder, type ScAccount, type ScStatus, type ShortcutConfig } from "../lib/api";
 import { fmtAgo, fmtSpeed, SPEED_PRESETS } from "../lib/format";
-import { usePlayer } from "../store/player";
+import { audioEventLog, usePlayer } from "../store/player";
 import { toast, useUi } from "../store/ui";
 import { Logo } from "../components/Chrome";
 import { Artwork, PageHeader, Slider, Toggle } from "../components/ui";
@@ -94,6 +94,7 @@ function AudioSettings() {
       <Card title="Quality & level">
         <Line label="Original Audio" desc="Bypass speed, pitch, EQ and effects to compare with the untouched track. Switching is click-free and never saved."><Toggle label="Original Audio" on={p.params.bypass} onChange={(v) => p.setParams({ bypass: v })} /></Line>
         <Line label="Loudness normalisation" desc="Measures each track's loudness (ITU-R BS.1770 K-weighting with gating) and matches it to −14 LUFS. Limited to −12 / +6 dB."><Toggle label="Normalisation" on={p.params.normalize} onChange={(v) => p.setParams({ normalize: v })} /></Line>
+        <Line label="Match source sample rate" desc="When a new track starts, open the output at the file's own rate if your device supports it, so nothing is resampled. Windows shared mode often fixes the rate to the one set in Sound settings; then SONORA's high-quality resampler is used."><Toggle label="Match source sample rate" on={settings.matchSourceRate} onChange={(v) => setSetting("matchSourceRate", v)} /></Line>
         <Line label="Automatic headroom" desc="Lowers the pre-amp by half of your largest EQ or bass boost so boosts stay clean instead of hitting the limiter."><Toggle label="Automatic headroom" on={p.params.autoHeadroom} onChange={(v) => p.setParams({ autoHeadroom: v })} /></Line>
         <Line label="Pre-amp gain" desc={`${p.params.gainDb.toFixed(1)} dB — a −1 dBTP true-peak limiter prevents clipping without distorting.`}><div className="w-[220px]"><Slider label="Pre-amp" min={-12} max={12} step={0.5} value={p.params.gainDb} onChange={(v) => p.setParams({ gainDb: v })} /></div></Line>
         <Line label="Equalizer preferences" desc="Bands, presets, bass, treble and reverb."><button className="btn" onClick={() => useUi.getState().go({ name: "equalizer" })}>Open equalizer</button></Line>
@@ -108,6 +109,12 @@ const fmtDb = (v: number, unit: string) => (v <= -119 ? "—" : `${v > 0 ? "+" :
 /** Live audio-quality and performance readout. Polls only while the Audio settings are open. */
 function DiagnosticsCard() {
   const [d, setD] = useState<AudioDiagnostics | null>(null);
+  const [file, setFile] = useState<TrackFileInfo | null>(null);
+  const current = usePlayer((s) => s.current);
+  useEffect(() => {
+    setFile(null);
+    if (current) api.trackInfo(current.id).then(setFile).catch(() => {});
+  }, [current?.id]);
   useEffect(() => {
     let alive = true;
     const tick = () => api.diagnostics().then((x) => alive && setD(x)).catch(() => {});
@@ -116,6 +123,16 @@ function DiagnosticsCard() {
     return () => { alive = false; window.clearInterval(id); };
   }, []);
   if (!d) return null;
+  const resampling = d.srcRate && d.srcRate !== d.outRate;
+  const fileText = file
+    ? [file.codec.toUpperCase(), file.sampleRate ? `${(file.sampleRate / 1000).toFixed(1)} kHz` : null, file.bitsPerSample ? `${file.bitsPerSample}-bit` : null,
+       file.channels ? (file.channels === 1 ? "mono" : file.channels === 2 ? "stereo" : `${file.channels} ch`) : null,
+       !file.lossless && file.avgKbps ? `~${file.avgKbps} kbps` : null].filter(Boolean).join(" · ")
+    : "—";
+  const copyReport = () => {
+    const report = { app: "SONORA", at: new Date().toISOString(), diagnostics: d, file, track: current ? { id: current.id, source: current.source } : null, events: audioEventLog };
+    navigator.clipboard.writeText(JSON.stringify(report, null, 2)).then(() => toast("Diagnostics copied", "info", 2000)).catch(() => toast("Couldn't copy", "error"));
+  };
   const load = Math.round(d.peakLoad * 100);
   const healthy = d.underruns === 0 && d.missedCallbacks === 0 && d.peakLoad < 0.7;
   const stat = (label: string, value: string, warn = false) => (
@@ -129,6 +146,12 @@ function DiagnosticsCard() {
       <div className="grid grid-cols-3 gap-3 py-2">
         {stat("Output", `${(d.outRate / 1000).toFixed(1)} kHz`)}
         {stat("Source", d.srcRate ? `${(d.srcRate / 1000).toFixed(1)} kHz` : "—")}
+        {stat("Resampling", resampling ? `${(d.srcRate / 1000).toFixed(1)} → ${(d.outRate / 1000).toFixed(1)} kHz` : d.srcRate ? "None (native rate)" : "—")}
+        <div className="col-span-3 rounded-2xl border border-white/[0.06] bg-white/[0.03] px-4 py-3">
+          <div className="text-[11px] uppercase tracking-wider text-white/40">Current file</div>
+          <div className="mt-1 text-[13.5px] font-medium">{fileText}{file?.lossless && <span className="ml-2 rounded-full bg-emerald-400/15 px-2 py-0.5 text-[10.5px] font-semibold text-emerald-300">Lossless</span>}</div>
+          <div className="mt-1 text-[11.5px] text-white/40">Chain: decode → {d.bypass ? "bypass (original)" : "time-stretch & pitch → tone / EQ → effects"} → loudness match → true-peak limiter → volume → {d.device ?? "output"}</div>
+        </div>
         {stat("Mode", d.bypass ? "Original" : "Processed")}
         {stat("Loudness (momentary)", fmtDb(d.lufsMomentary, "LUFS"))}
         {stat("Loudness (track)", fmtDb(d.lufsProgramme, "LUFS"))}
@@ -139,6 +162,17 @@ function DiagnosticsCard() {
         {stat("Audio thread load (peak)", `${load}%`, d.peakLoad > 0.7)}
         {stat("Dropouts", `${d.underruns + d.missedCallbacks}`, d.underruns + d.missedCallbacks > 0)}
         {stat("Device", d.device ?? "—")}
+      </div>
+      <div className="flex items-start justify-between gap-4 py-3">
+        <div className="min-w-0 flex-1">
+          <div className="text-[12px] font-medium text-white/70">Recent audio events</div>
+          {audioEventLog.length ? (
+            <ul className="mt-1 max-h-28 space-y-0.5 overflow-y-auto text-[11.5px] text-white/45">
+              {audioEventLog.slice(0, 8).map((e, i) => <li key={i}><span className="tabular-nums text-white/30">{new Date(e.at).toLocaleTimeString()}</span> {e.text}</li>)}
+            </ul>
+          ) : <div className="mt-1 text-[11.5px] text-white/35">No device changes or errors this session.</div>}
+        </div>
+        <button className="btn shrink-0" onClick={copyReport}>Copy report</button>
       </div>
     </Card>
   );
