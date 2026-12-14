@@ -6,6 +6,12 @@ mod error;
 mod library;
 mod shortcuts;
 mod soundcloud;
+pub mod providers;
+mod watcher;
+mod stats;
+mod discord;
+mod smart;
+mod remote;
 mod tray;
 
 use std::path::PathBuf;
@@ -26,6 +32,11 @@ pub struct AppState {
     pub data_dir: PathBuf,
     pub engine: Engine,
     pub sc: soundcloud::SoundCloud,
+    pub jamendo: providers::jamendo::Jamendo,
+    /// Folder watcher control (None when watching is off).
+    pub watch_tx: Mutex<Option<std::sync::mpsc::Sender<watcher::WatchCmd>>>,
+    pub discord: Mutex<std::sync::mpsc::Sender<discord::Msg>>,
+    pub remote: Mutex<Option<remote::Remote>>,
     pub scan_cancel: Mutex<Option<Arc<AtomicBool>>>,
     pub current_track: AtomicI64,
     pub gaming: AtomicBool,
@@ -43,7 +54,9 @@ impl AppState {
     /// Analysis only runs while someone can see it, and never in Gaming Mode.
     pub fn refresh_visualiser(&self) {
         let on = self.viz_wanted.load(Relaxed) && self.main_visible.load(Relaxed) && !self.gaming.load(Relaxed);
-        self.engine.set_visualiser(on, 60);
+        let fps = db::setting_get(&self.db.lock(), "visualiserFps").ok().flatten().and_then(|v| v.as_u64()).unwrap_or(60) as u32;
+        let lite = self.setting_bool("liteMode", false);
+        self.engine.set_visualiser(on, if lite { fps.min(30) } else { fps });
     }
 }
 
@@ -156,11 +169,18 @@ pub fn run() {
                 },
             );
 
+            let jamendo_id = db::setting_get(&conn, "jamendoClientId").ok().flatten().and_then(|v| v.as_str().map(String::from));
+            // Streamed audio is only buffered while it plays; clear anything left from last run.
+            let _ = std::fs::remove_dir_all(cache_dir.join("stream-buffer"));
             let state = AppState {
                 db: Mutex::new(conn),
                 db_path,
                 art_dir: cache_dir.join("artwork"),
                 sc: soundcloud::SoundCloud::new(cache_dir.clone()),
+                jamendo: providers::jamendo::Jamendo::new(jamendo_id),
+                watch_tx: Mutex::new(None),
+                discord: Mutex::new(discord::spawn()),
+                remote: Mutex::new(None),
                 cache_dir,
                 data_dir,
                 engine,
@@ -174,6 +194,15 @@ pub fn run() {
             };
             commands::restore_audio_settings(&state);
             app.manage(state);
+            commands::set_watching(&handle, app.state::<AppState>().setting_bool("watchFolders", true));
+            if app.state::<AppState>().setting_bool("remoteEnabled", false) {
+                let _ = commands::remote_start(&handle);
+            }
+            {
+                let st = app.state::<AppState>();
+                let id = db::setting_get(&st.db.lock(), "discordAppId").ok().flatten().and_then(|v| v.as_str().map(String::from));
+                let _ = st.discord.lock().send(discord::Msg::Configure { enabled: st.setting_bool("discordEnabled", false), app_id: id });
+            }
 
             tray::build(&handle)?;
             shortcuts::apply_saved(&handle);
@@ -250,6 +279,12 @@ pub fn run() {
             commands::library_history,
             commands::library_clear_history,
             commands::library_record_play,
+            commands::listening_summary,
+            commands::discord_configure,
+            commands::discord_presence,
+            commands::remote_set,
+            commands::remote_info,
+            commands::remote_forget,
             commands::library_set_favourite,
             commands::library_edit_track,
             commands::library_remove_tracks,
@@ -267,6 +302,10 @@ pub fn run() {
             commands::playlist_delete,
             commands::playlist_tracks,
             commands::playlist_add,
+            commands::playlist_membership,
+            commands::playlist_set_rules,
+            commands::smart_preview,
+            commands::playlist_set_membership,
             commands::playlist_remove,
             commands::playlist_move,
             commands::playlist_sort,
@@ -277,6 +316,13 @@ pub fn run() {
             commands::player_pause,
             commands::player_toggle,
             commands::player_stop,
+            commands::player_tape_stop,
+            commands::providers_list,
+            commands::jamendo_set_client_id,
+            commands::search_all,
+            commands::search_suggest,
+            commands::discover_sections,
+            commands::providers_remember,
             commands::player_seek,
             commands::player_set_next,
             commands::player_status,
@@ -285,6 +331,9 @@ pub fn run() {
             commands::player_waveform,
             commands::audio_devices,
             commands::audio_set_device,
+            commands::audio_diagnostics,
+            commands::audio_track_info,
+            commands::eq_response,
             commands::visualiser_set,
             commands::sc_status,
             commands::sc_set_credentials,

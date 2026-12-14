@@ -373,3 +373,399 @@ fn lowpass_muffles_and_autopan_moves_sound() {
     let (lo, hi) = levels[10..].iter().fold((f32::MAX, 0f32), |(a, b), &v| (a.min(v), b.max(v)));
     assert!(hi > lo * 3.0, "auto-pan did not move the sound ({lo}..{hi})");
 }
+
+// ------------------------------------------------------------------ 0.3.0 Phase 1: audio foundation
+
+fn true_peak(x: &[f32]) -> f32 {
+    // 8x oversampled estimate via linear interpolation between neighbours is too optimistic, so use
+    // the samples themselves plus midpoints of a 4-point cubic; good enough to catch overs.
+    let mut p = 0f32;
+    for w in x.windows(4) {
+        for t in [0.0f32, 0.25, 0.5, 0.75] {
+            let (x0, x1, x2, x3) = (w[0], w[1], w[2], w[3]);
+            let c1 = 0.5 * (x2 - x0);
+            let c2 = x0 - 2.5 * x1 + 2.0 * x2 - 0.5 * x3;
+            let c3 = 0.5 * (x3 - x0) + 1.5 * (x1 - x2);
+            p = p.max((((c3 * t + c2) * t + c1) * t + x1).abs());
+        }
+    }
+    p
+}
+
+#[test]
+fn true_peak_limiter_holds_the_ceiling_without_waveshaping() {
+    // A hot 0.5 sine at 80 Hz with +12 dB bass and +12 dB EQ: the old soft clipper bent this into
+    // audible distortion. The limiter must keep every (inter-sample) peak under -1 dBTP.
+    let file = sine_file(80.0, 48_000, 4.0);
+    let mut p = OfflinePlayer::new(OUT_RATE);
+    p.params.set_auto_headroom(false);
+    p.params.set_volume(1.0);
+    p.params.set_bass_db(12.0);
+    p.params.set_eq_band(1, 12.0);
+    p.params.set_gain_db(12.0);
+    load(&p, &file);
+    let out = render_secs(&mut p, 3.0);
+    let s = steady(&out);
+    let ceiling = 10f32.powf(-1.0 / 20.0);
+    assert!(true_peak(s) <= ceiling * 1.01, "true peak {} over ceiling", true_peak(s));
+    // Still the same pitch: a limiter changes gain, not the waveform's frequency content.
+    assert!((measure_freq(s) - 80.0).abs() < 2.0, "pitch {}", measure_freq(s));
+    let d = p.diagnostics();
+    assert!(d.limiter_gr_db < -1.0, "limiter reported no gain reduction ({})", d.limiter_gr_db);
+}
+
+#[test]
+fn auto_headroom_keeps_boosts_out_of_the_limiter() {
+    let file = sine_file(100.0, 48_000, 3.0);
+    let mut p = OfflinePlayer::new(OUT_RATE);
+    p.params.set_volume(1.0);
+    p.params.set_bass_db(6.0);
+    load(&p, &file);
+    render_secs(&mut p, 2.0);
+    let d = p.diagnostics();
+    assert!(d.limiter_gr_db > -0.5, "limiter working hard despite auto headroom ({})", d.limiter_gr_db);
+}
+
+#[test]
+fn original_audio_bypasses_speed_pitch_and_effects() {
+    let file = sine_file(440.0, 48_000, 4.0);
+    let mut p = OfflinePlayer::new(OUT_RATE);
+    p.params.set_speed(1.5);
+    p.params.set_preserve_pitch(false);
+    p.params.set_semitones(3.0);
+    p.params.set_lowpass_hz(300.0);
+    p.params.set_reverb_mix(0.6);
+    p.params.set_bypass(true);
+    load(&p, &file);
+    let out = render_secs(&mut p, 2.0);
+    let f = measure_freq(steady(&out));
+    assert!((f - 440.0).abs() < 3.0, "bypass still pitch-shifted: {f}");
+    assert!(rms(steady(&out)) > 0.2, "bypass still low-passed");
+    // Turning it back off restores the effects (pitch follows speed again).
+    p.params.set_bypass(false);
+    let out = render_secs(&mut p, 2.0);
+    let f = measure_freq(&out[out.len() / 2..]);
+    assert!(f > 440.0 * 1.5, "effects did not come back: {f}");
+}
+
+#[test]
+fn switching_original_audio_is_click_free() {
+    let file = sine_file(200.0, 48_000, 4.0);
+    let mut p = OfflinePlayer::new(OUT_RATE);
+    p.params.set_eq_band(3, 10.0);
+    p.params.set_lowpass_hz(400.0);
+    load(&p, &file);
+    let mut x = render_secs(&mut p, 1.0);
+    p.params.set_bypass(true);
+    x.extend(render_secs(&mut p, 0.5));
+    p.params.set_bypass(false);
+    x.extend(render_secs(&mut p, 0.5));
+    // A 200 Hz sine at <= 0.9 amplitude moves at most ~0.024 per sample; a click jumps much more.
+    let s = &x[4800..];
+    let max_step = s.windows(2).map(|w| (w[1] - w[0]).abs()).fold(0f32, f32::max);
+    assert!(max_step < 0.06, "discontinuity {max_step}");
+}
+
+#[test]
+fn eq_changes_glide_without_zipper_or_clicks() {
+    let file = sine_file(500.0, 48_000, 4.0);
+    let mut p = OfflinePlayer::new(OUT_RATE);
+    load(&p, &file);
+    let mut x = render_secs(&mut p, 0.5);
+    for step in 0..20 {
+        p.params.set_eq_band(4, if step % 2 == 0 { 12.0 } else { -12.0 });
+        p.params.set_bass_db(if step % 2 == 0 { -12.0 } else { 12.0 });
+        x.extend(render_secs(&mut p, 0.05));
+    }
+    let s = &x[4800..];
+    assert!(s.iter().all(|v| v.is_finite()));
+    let max_step = s.windows(2).map(|w| (w[1] - w[0]).abs()).fold(0f32, f32::max);
+    // 500 Hz at full scale moves ~0.065/sample; allow some gain change but no hard jumps.
+    assert!(max_step < 0.15, "discontinuity {max_step}");
+}
+
+#[test]
+fn loudness_normalisation_matches_quiet_and_loud_tracks() {
+    fn level(amp_db: f32) -> f32 {
+        let file = tmp(&format!("norm_{amp_db}.wav"));
+        if !file.exists() {
+            write_scaled_sine(&file, 1000.0, 48_000, 8.0, 10f32.powf(amp_db / 20.0));
+        }
+        let mut p = OfflinePlayer::new(OUT_RATE);
+        p.params.set_normalize(true);
+        p.params.set_volume(1.0);
+        load(&p, &file);
+        let out = render_secs(&mut p, 7.0);
+        rms(&out[out.len() - 48_000..])
+    }
+    // 14 dB apart going in; both are within the +6 / -12 dB correction range of -14 LUFS.
+    let quiet = level(-20.0);
+    let loud = level(-6.0);
+    let diff_db = 20.0 * (loud / quiet).log10();
+    assert!(diff_db.abs() < 2.0, "still {diff_db:.1} dB apart");
+}
+
+fn write_scaled_sine(path: &Path, freq: f32, rate: u32, secs: f32, amp: f32) {
+    let frames = (rate as f32 * secs) as u32;
+    let mut f = std::fs::File::create(path).unwrap();
+    let data_len = frames * 4;
+    for chunk in [&b"RIFF"[..]] {
+        f.write_all(chunk).unwrap();
+    }
+    f.write_all(&(36 + data_len).to_le_bytes()).unwrap();
+    f.write_all(b"WAVEfmt ").unwrap();
+    f.write_all(&16u32.to_le_bytes()).unwrap();
+    f.write_all(&1u16.to_le_bytes()).unwrap();
+    f.write_all(&2u16.to_le_bytes()).unwrap();
+    f.write_all(&rate.to_le_bytes()).unwrap();
+    f.write_all(&(rate * 4).to_le_bytes()).unwrap();
+    f.write_all(&4u16.to_le_bytes()).unwrap();
+    f.write_all(&16u16.to_le_bytes()).unwrap();
+    f.write_all(b"data").unwrap();
+    f.write_all(&data_len.to_le_bytes()).unwrap();
+    let mut buf = Vec::with_capacity(data_len as usize);
+    for i in 0..frames {
+        let v = ((2.0 * std::f32::consts::PI * freq * i as f32 / rate as f32).sin() * amp * 32767.0) as i16;
+        buf.extend_from_slice(&v.to_le_bytes());
+        buf.extend_from_slice(&v.to_le_bytes());
+    }
+    f.write_all(&buf).unwrap();
+}
+
+#[test]
+fn heaviest_preset_renders_well_inside_real_time() {
+    // Dropout guard: every DSP stage on, worst-case speed. Each 10 ms buffer must render in a
+    // small fraction of 10 ms (CI machines are slow, so the bound is generous: 50 %).
+    let file = sine_file(220.0, 44_100, 30.0);
+    let mut p = OfflinePlayer::new(OUT_RATE);
+    p.params.set_speed(2.0);
+    p.params.set_semitones(-5.0);
+    p.params.set_reverb_mix(0.8);
+    p.params.set_bass_db(8.0);
+    p.params.set_treble_db(5.0);
+    for i in 0..10 {
+        p.params.set_eq_band(i, if i % 2 == 0 { 6.0 } else { -6.0 });
+    }
+    p.params.set_lowpass_hz(5000.0);
+    p.params.set_highpass_hz(80.0);
+    p.params.set_autopan_rate(0.5);
+    p.params.set_normalize(true);
+    load(&p, &file);
+    let mut buf = vec![0f32; 480 * 2];
+    // Warm up (decoder fill), then time.
+    for _ in 0..50 {
+        p.render(&mut buf);
+    }
+    let mut worst = 0f64;
+    let mut total = 0f64;
+    let n = 1000;
+    for _ in 0..n {
+        let t = std::time::Instant::now();
+        p.render(&mut buf);
+        let e = t.elapsed().as_secs_f64();
+        worst = worst.max(e);
+        total += e;
+        assert!(buf.iter().all(|v| v.is_finite() && v.abs() <= 1.0));
+    }
+    let budget = 0.010;
+    let avg = total / n as f64;
+    assert!(avg < budget * 0.5, "average render {:.2} ms per 10 ms buffer", avg * 1000.0);
+    eprintln!("render: avg {:.3} ms, worst {:.3} ms per 10 ms buffer", avg * 1000.0, worst * 1000.0);
+    assert_eq!(p.diagnostics().underruns, 0, "offline render underran");
+}
+
+// ------------------------------------------------------------------ 0.3.0 Phase 2: professional audio
+
+#[test]
+fn parametric_eq_boosts_and_notches_in_the_audio() {
+    use sonora_engine::{PeqBand, PeqKind};
+    let file = sine_file(1000.0, 48_000, 3.0);
+    let level = |setup: &dyn Fn(&OfflinePlayer)| {
+        let mut p = OfflinePlayer::new(OUT_RATE);
+        p.params.set_auto_headroom(false);
+        p.params.set_volume(1.0);
+        p.params.set_eq_parametric(true);
+        p.params.set_gain_db(-6.0); // keep the boosted tone under the limiter ceiling
+        setup(&p);
+        load(&p, &file);
+        rms(steady(&render_secs(&mut p, 2.0)))
+    };
+    let flat = level(&|_| {});
+    let boosted = level(&|p| p.params.set_peq_band(2, PeqBand { enabled: true, kind: PeqKind::Peak, freq: 1000.0, gain_db: 6.0, q: 1.0 }));
+    let notched = level(&|p| p.params.set_peq_band(2, PeqBand { enabled: true, kind: PeqKind::Notch, freq: 1000.0, gain_db: 0.0, q: 2.0 }));
+    let off = level(&|p| p.params.set_peq_band(2, PeqBand { enabled: false, kind: PeqKind::Peak, freq: 1000.0, gain_db: 6.0, q: 1.0 }));
+    let db = |x: f32| 20.0 * (x / flat).log10();
+    assert!((db(boosted) - 6.0).abs() < 0.7, "boost {:.2} dB", db(boosted));
+    assert!(db(notched) < -20.0, "notch {:.2} dB", db(notched));
+    assert!(db(off).abs() < 0.2, "disabled band changed level {:.2} dB", db(off));
+}
+
+#[test]
+fn file_info_reports_real_format_details() {
+    let info = sonora_engine::probe_info(&fixture("tone.flac")).unwrap();
+    assert!(info.lossless, "{info:?}");
+    assert!(info.sample_rate.is_some() && info.bits_per_sample.is_some(), "{info:?}");
+    let mp3 = sonora_engine::probe_info(&fixture("tone.mp3")).unwrap();
+    assert!(!mp3.lossless && mp3.bits_per_sample.is_none(), "{mp3:?}");
+    assert!(mp3.avg_kbps.is_some());
+}
+
+// ------------------------------------------------------------------ 0.3.0 Phase 3: Viral Audio / Audio Packs
+
+/// Rich stereo test programme: different tones and noise per side, plus a pulsing envelope, so
+/// tone, stereo, time and dynamics effects all have something to change.
+fn programme_file() -> PathBuf {
+    let p = tmp("programme.wav");
+    if p.exists() {
+        return p;
+    }
+    let rate = 48_000u32;
+    let frames = rate * 6;
+    let mut f = std::fs::File::create(&p).unwrap();
+    let data_len = frames * 4;
+    f.write_all(b"RIFF").unwrap();
+    f.write_all(&(36 + data_len).to_le_bytes()).unwrap();
+    f.write_all(b"WAVEfmt ").unwrap();
+    for v in [16u32.to_le_bytes().to_vec(), 1u16.to_le_bytes().to_vec(), 2u16.to_le_bytes().to_vec(), rate.to_le_bytes().to_vec(),
+        (rate * 4).to_le_bytes().to_vec(), 4u16.to_le_bytes().to_vec(), 16u16.to_le_bytes().to_vec()] {
+        f.write_all(&v).unwrap();
+    }
+    f.write_all(b"data").unwrap();
+    f.write_all(&data_len.to_le_bytes()).unwrap();
+    let mut seed = 12345u32;
+    let mut noise = || {
+        seed ^= seed << 13;
+        seed ^= seed >> 17;
+        seed ^= seed << 5;
+        seed as f32 / u32::MAX as f32 - 0.5
+    };
+    let mut buf = Vec::with_capacity(data_len as usize);
+    for i in 0..frames {
+        let t = i as f32 / rate as f32;
+        let env = 0.55 + 0.45 * (2.0 * std::f32::consts::PI * 2.0 * t).sin().max(0.0);
+        let l = (0.25 * (2.0 * std::f32::consts::PI * 110.0 * t).sin() + 0.12 * (2.0 * std::f32::consts::PI * 1760.0 * t).sin() + 0.08 * noise()) * env;
+        let r = (0.25 * (2.0 * std::f32::consts::PI * 165.0 * t).sin() + 0.12 * (2.0 * std::f32::consts::PI * 2640.0 * t).sin() + 0.08 * noise()) * env;
+        buf.extend_from_slice(&((l * 32767.0) as i16).to_le_bytes());
+        buf.extend_from_slice(&((r * 32767.0) as i16).to_le_bytes());
+    }
+    f.write_all(&buf).unwrap();
+    p
+}
+
+fn render_stereo(p: &mut OfflinePlayer, secs: f32) -> Vec<f32> {
+    let mut out = Vec::new();
+    let mut buf = vec![0f32; 480 * 2];
+    while (out.len() as f32) < secs * OUT_RATE as f32 * 2.0 {
+        p.render(&mut buf);
+        out.extend_from_slice(&buf);
+    }
+    out
+}
+
+fn packs() -> Vec<serde_json::Value> {
+    let txt = std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../src/lib/audio-packs.json")).unwrap();
+    let v: serde_json::Value = serde_json::from_str(&txt).unwrap();
+    v["packs"].as_array().unwrap().clone()
+}
+
+fn apply_pack(p: &OfflinePlayer, pack: &serde_json::Value) {
+    for (k, v) in pack["params"].as_object().unwrap() {
+        let n = v.as_f64().or_else(|| v.as_bool().map(|b| if b { 1.0 } else { 0.0 })).unwrap();
+        assert!(p.params.set_by_name(k, n), "pack {} uses unknown parameter {k}", pack["id"]);
+    }
+}
+
+#[test]
+fn every_audio_pack_really_changes_the_audio() {
+    let file = programme_file();
+    let mut base = OfflinePlayer::new(OUT_RATE);
+    base.params.set_bypass(true);
+    base.params.set_volume(1.0);
+    load(&base, &file);
+    let reference = render_stereo(&mut base, 2.5);
+    let range = (OUT_RATE as usize)..(OUT_RATE as usize * 5); // 0.5 s .. 2.5 s, interleaved
+    let ref_rms = rms(&reference[range.clone()]);
+    let all = packs();
+    assert!(all.len() >= 47, "only {} packs", all.len());
+    let mut report = vec![];
+    for pack in &all {
+        let mut p = OfflinePlayer::new(OUT_RATE);
+        p.params.set_volume(1.0);
+        apply_pack(&p, pack);
+        load(&p, &file);
+        let out = render_stereo(&mut p, 2.5);
+        assert!(out.iter().all(|v| v.is_finite() && v.abs() <= 1.0), "pack {} produced invalid samples", pack["id"]);
+        let diff: Vec<f32> = out[range.clone()].iter().zip(&reference[range.clone()]).map(|(a, b)| a - b).collect();
+        let rel = rms(&diff) / ref_rms;
+        report.push(format!("{}={rel:.2}", pack["id"].as_str().unwrap()));
+        assert!(rel > 0.08, "pack {} barely changes the audio (relative difference {rel:.3})", pack["id"]);
+        assert!(rms(&out[range.clone()]) > ref_rms * 0.08, "pack {} silenced the audio", pack["id"]);
+    }
+    eprintln!("{}", report.join(" "));
+}
+
+#[test]
+fn effects_switch_off_click_free_with_original_audio() {
+    let file = sine_file(220.0, 48_000, 6.0);
+    let mut p = OfflinePlayer::new(OUT_RATE);
+    for (k, v) in [("satDrive", 0.6), ("width", 1.6), ("modKind", 1.0), ("modMix", 0.5), ("wow", 0.5), ("delayMix", 0.4), ("reverseMix", 0.5)] {
+        p.params.set_by_name(k, v);
+    }
+    load(&p, &file);
+    let mut x = render_stereo(&mut p, 1.0);
+    p.params.set_bypass(true);
+    x.extend(render_stereo(&mut p, 1.0));
+    // Once bypassed and settled, the output is the plain sine again (no lingering effects).
+    let tail: Vec<f32> = x[x.len() - 9600..].chunks_exact(2).map(|f| f[0]).collect();
+    assert!((measure_freq(&tail) - 220.0).abs() < 2.0);
+    let left: Vec<f32> = x.chunks_exact(2).map(|f| f[0]).skip(48_000 - 2400).take(9600).collect();
+    let max_step = left.windows(2).map(|w| (w[1] - w[0]).abs()).fold(0f32, f32::max);
+    assert!(max_step < 0.12, "switching produced a click: {max_step}");
+}
+
+#[test]
+fn tape_stop_slows_down_before_pausing() {
+    let file = sine_file(440.0, 48_000, 8.0);
+    let mut p = OfflinePlayer::new(OUT_RATE);
+    p.params.set_by_name("tapeStopSecs", 1.0);
+    load(&p, &file);
+    render_secs(&mut p, 1.0);
+    p.tape_stop();
+    // During the stop the pitch keeps falling, and sound continues well past a normal 12 ms fade.
+    let a = render_secs(&mut p, 0.25);
+    let b = render_secs(&mut p, 0.25);
+    let fa = measure_freq(&a[2400..]);
+    let fb = measure_freq(&b[2400..]);
+    assert!(fa < 430.0 && fb < fa, "pitch did not fall: {fa} -> {fb}");
+    assert!(rms(&b) > 0.02, "went silent too early");
+    let rest = render_secs(&mut p, 1.5);
+    assert!(rms(&rest[rest.len() - 4800..]) < 1e-4, "never stopped");
+    assert_eq!(p.status().state, PlayState::Paused);
+    // Resuming spins back up to normal speed.
+    p.play();
+    render_secs(&mut p, 0.8);
+    let c = render_secs(&mut p, 0.5);
+    assert!((measure_freq(&c) - 440.0).abs() < 4.0, "did not spin back up: {}", measure_freq(&c));
+}
+
+#[test]
+fn delay_and_effect_extremes_stay_bounded_for_minutes() {
+    let file = programme_file();
+    let mut p = OfflinePlayer::new(OUT_RATE);
+    p.params.set_volume(1.0);
+    for (k, v) in [("delayMix", 1.0), ("delayFeedback", 0.9), ("delayMs", 30.0), ("satDrive", 1.0), ("width", 2.0), ("modKind", 2.0),
+        ("modMix", 1.0), ("modDepth", 1.0), ("wow", 1.0), ("vinylNoise", 1.0), ("reverseMix", 1.0), ("glitchRate", 4.0), ("bassDb", 12.0)] {
+        p.params.set_by_name(k, v);
+    }
+    p.params.set_reverb_mix(1.0);
+    load(&p, &file);
+    p.set_next(Some((2, file.clone())));
+    let mut buf = vec![0f32; 512 * 2];
+    for i in 0..(OUT_RATE as usize * 120 / 512) {
+        p.render(&mut buf);
+        assert!(buf.iter().all(|v| v.is_finite() && v.abs() <= 1.0), "invalid sample at block {i}");
+        if i % 2000 == 0 {
+            p.set_next(Some((3 + i as u64, file.clone())));
+        }
+    }
+}

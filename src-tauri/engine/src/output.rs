@@ -9,7 +9,21 @@ use cpal::{FromSample, SizedSample, Stream, StreamConfig};
 use crossbeam_channel::Sender;
 use parking_lot::Mutex;
 
+use std::sync::atomic::Ordering::Relaxed;
+
 use crate::renderer::Renderer;
+
+/// Set flush-to-zero / denormals-are-zero on this thread so decaying filter and reverb tails
+/// never fall into slow denormal arithmetic (a classic source of audio-thread CPU spikes).
+#[inline]
+fn flush_denormals() {
+    #[cfg(target_arch = "x86_64")]
+    #[allow(deprecated)]
+    unsafe {
+        use std::arch::x86_64::{_mm_getcsr, _mm_setcsr};
+        _mm_setcsr(_mm_getcsr() | 0x8040);
+    }
+}
 use crate::EngineError;
 
 pub struct Output {
@@ -38,8 +52,11 @@ pub fn list_devices() -> Vec<String> {
     names
 }
 
+/// Open `name` (or the default device). With `rate_pref`, ask for that sample rate when the
+/// device supports it (native-rate output: no resampling); otherwise use the device's own rate.
 pub fn open(
     name: Option<&str>,
+    rate_pref: Option<u32>,
     renderer: Arc<Mutex<Renderer>>,
     lost: Sender<()>,
 ) -> Result<Output, EngineError> {
@@ -54,9 +71,34 @@ pub fn open(
     }
     .ok_or_else(|| EngineError::Device("no audio output device".into()))?;
     let dname = device_name(&device);
-    let sup = device
+    let default = device
         .default_output_config()
         .map_err(|e| EngineError::Device(e.to_string()))?;
+    if let Some(want) = rate_pref.filter(|&r| r != default.sample_rate()) {
+        let pick = device.supported_output_configs().ok().and_then(|ranges| {
+            ranges
+                .filter(|r| r.channels() >= 1 && r.min_sample_rate() <= want && want <= r.max_sample_rate())
+                .max_by_key(|r| (r.sample_format() == default.sample_format(), r.channels() == default.channels()))
+        });
+        if let Some(range) = pick {
+            let cfg = range.with_sample_rate(want);
+            match start(&device, cfg, dname.clone(), renderer.clone(), lost.clone()) {
+                Ok(o) => return Ok(o),
+                Err(e) => log::warn!("native rate {want} Hz refused ({e}); using device rate"),
+            }
+        }
+    }
+    start(&device, default, dname, renderer, lost)
+}
+
+fn start(
+    device: &cpal::Device,
+    sup: cpal::SupportedStreamConfig,
+    dname: String,
+    renderer: Arc<Mutex<Renderer>>,
+    lost: Sender<()>,
+) -> Result<Output, EngineError> {
+    let device = device.clone();
     let rate = sup.sample_rate();
     let channels = sup.channels() as usize;
     let config = StreamConfig {
@@ -87,20 +129,31 @@ fn build<T>(
 where
     T: SizedSample + FromSample<f32>,
 {
-    // Pre-allocated so the callback never allocates for normal buffer sizes.
-    let mut stereo: Vec<f32> = vec![0.0; 8192];
+    // Pre-allocated so the callback never allocates (covers buffers up to 16384 frames).
+    let mut stereo: Vec<f32> = vec![0.0; 32768];
+    let shared = renderer.lock().shared();
+    let rate = config.sample_rate as f64;
     device
         .build_output_stream(
             config.clone(),
             move |data: &mut [T], _| {
+                flush_denormals();
+                let started = std::time::Instant::now();
                 let frames = data.len() / channels.max(1);
                 if stereo.len() < frames * 2 {
+                    // Only reachable with a driver buffer above 16384 frames.
                     stereo.resize(frames * 2, 0.0);
                 }
                 let buf = &mut stereo[..frames * 2];
+                // The control side only locks the renderer while no stream is running (device
+                // open/switch), so this never contends during playback. If it ever does, play
+                // silence for one buffer rather than wait, and count it.
                 match renderer.try_lock() {
                     Some(mut r) => r.render(buf),
-                    None => buf.fill(0.0),
+                    None => {
+                        buf.fill(0.0);
+                        shared.diag.missed_callbacks.fetch_add(1, Relaxed);
+                    }
                 }
                 for (f, out) in data.chunks_exact_mut(channels.max(1)).enumerate() {
                     let (l, r) = (buf[f * 2], buf[f * 2 + 1]);
@@ -114,6 +167,17 @@ where
                             }
                         }
                     }
+                }
+                // Real-time load: render time / buffer duration.
+                let budget = frames as f64 / rate;
+                if budget > 0.0 {
+                    let load = (started.elapsed().as_secs_f64() / budget) as f32;
+                    let d = &shared.diag;
+                    d.callbacks.fetch_add(1, Relaxed);
+                    if load > d.peak_load.get() {
+                        d.peak_load.set(load);
+                    }
+                    d.avg_load.set(d.avg_load.get() * 0.98 + load * 0.02);
                 }
             },
             move |err| {

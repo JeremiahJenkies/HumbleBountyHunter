@@ -2,8 +2,13 @@
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { ExternalLink, Heart, ListPlus, Pause, Play, Repeat, Repeat1, Shuffle, SkipBack, SkipForward, SlidersHorizontal, Volume2 } from "lucide-react";
 import { artSrc } from "../lib/api";
-import { activePresetId, EQ_LABELS, EQ_PRESETS, fmtTime, PRESET_BASE, SOUND_PRESETS } from "../lib/format";
-import { usePlayer } from "../store/player";
+import { EQ_LABELS, EQ_PRESETS, fmtTime, PRESET_BASE } from "../lib/format";
+import { BUILTIN_PACKS, matchPack, usePackUi, type AudioPack } from "../lib/packs";
+import { applyPack } from "./ViralAudio";
+import { DEFAULT_PEQ, usePlayer } from "../store/player";
+import { BAND_COLORS, EqGraph, fmtHz, usesGain } from "../components/EqGraph";
+import type { PeqBand, PeqKind } from "../lib/api";
+import { useState } from "react";
 import { useUi } from "../store/ui";
 import { useLivePosition } from "../components/PlayerBar";
 import { SpeedControl } from "../components/SpeedControl";
@@ -27,6 +32,11 @@ export function NowPlayingPage() {
         <div>
           <div className="relative">
             <Artwork src={t.artwork} title={t.album ?? t.title} size="100%" rounded="rounded-[28px]" className="aspect-square shadow-[0_40px_80px_-30px_rgba(0,0,0,0.9)]" />
+            {t.source === "jamendo" && p.info?.sourceUrl && (
+              <button onClick={() => openUrl(p.info!.sourceUrl!)} title={p.info?.attribution ?? undefined} className="absolute bottom-3 left-3 flex items-center gap-1.5 rounded-full bg-black/60 px-3 py-1.5 text-[11.5px] font-medium text-accent2 backdrop-blur">
+                <ExternalLink className="h-3.5 w-3.5" /> On Jamendo · {p.info?.licence}
+              </button>
+            )}
             {t.source === "soundcloud" && (
               <button onClick={() => t.scPermalink && openUrl(t.scPermalink)} className="absolute bottom-3 left-3 flex items-center gap-1.5 rounded-full bg-black/60 px-3 py-1.5 text-[11.5px] font-medium text-orange-200 backdrop-blur">
                 <ExternalLink className="h-3.5 w-3.5" /> Listen on SoundCloud
@@ -45,7 +55,7 @@ export function NowPlayingPage() {
               <button className={`icon-btn h-11 w-11 ${t.favourite ? "text-rose-400" : ""}`} aria-label="Favourite" onClick={() => p.toggleFavourite(t.id)}><Heart className="h-5 w-5" fill={t.favourite ? "currentColor" : "none"} /></button>
             </div>
             <div className="mt-3 flex flex-wrap gap-1.5">
-              {t.source === "soundcloud" ? <Badge tone="sc">SoundCloud · {t.scUser}</Badge> : <Badge>Local file</Badge>}
+              {t.source === "soundcloud" ? <Badge tone="sc">SoundCloud · {t.scUser}</Badge> : t.source === "jamendo" ? <Badge tone="accent">Jamendo</Badge> : <Badge>Local file</Badge>}
               {p.info?.licence && <Badge tone={p.info.locked ? "neutral" : "accent"}>{p.info.licence}</Badge>}
               {p.info?.preview && <Badge tone="warn">30-second preview</Badge>}
               {t.bitrate && <Badge>{t.bitrate} kbps</Badge>}
@@ -114,6 +124,11 @@ export function EqualizerPage() {
     p.setParams({ eq });
   };
   const activePreset = Object.entries(EQ_PRESETS).find(([, v]) => v.every((x, i) => x === params.eq[i]))?.[0];
+  const [sel, setSel] = useState<number | null>(null);
+  const setPeq = (i: number, b: Partial<PeqBand>) => {
+    const peq = params.peq.map((x, j) => (j === i ? { ...x, ...b } : x));
+    p.setParams({ peq, eqEnabled: true });
+  };
   return (
     <div className="h-full overflow-y-auto">
       <PageHeader title="Equalizer" subtitle="Shape the sound in real time. Applied after time-stretching, so it works at any speed.">
@@ -125,7 +140,18 @@ export function EqualizerPage() {
       {locked && <div className="mb-4 rounded-2xl bg-white/[0.04] p-3 text-[12.5px] text-white/55">{p.info?.lockReason} Effects are bypassed for this track.</div>}
       <SoundPresets />
       <div className="glass mb-5 rounded-3xl p-6">
-        <div className="mb-5 flex flex-wrap gap-1.5">
+        <div className="mb-4 flex items-center justify-between gap-3">
+          <div className="flex gap-1.5" role="tablist" aria-label="Equaliser type">
+            <button role="tab" aria-selected={!params.eqParametric} className={`chip ${!params.eqParametric ? "chip-on" : ""}`} onClick={() => p.setParams({ eqParametric: false })}>Graphic · 10 band</button>
+            <button role="tab" aria-selected={params.eqParametric} className={`chip ${params.eqParametric ? "chip-on" : ""}`} onClick={() => p.setParams({ eqParametric: true, eqEnabled: true })}>Parametric · 8 band</button>
+          </div>
+          <span className="text-[11.5px] text-white/40">{params.eqParametric ? "Drag a point to move it · scroll for width (Q) · double-click to flatten" : "Curve includes bass, treble, filters and headroom"}</span>
+        </div>
+        <EqGraph params={params} onBand={setPeq} selected={sel} onSelect={setSel} />
+        {params.eqParametric ? (
+          <ParametricBands bands={params.peq} selected={sel} onSelect={setSel} onBand={setPeq} onReset={() => p.setParams({ peq: DEFAULT_PEQ })} dim={!params.eqEnabled} />
+        ) : (<>
+        <div className="mb-5 mt-5 flex flex-wrap gap-1.5">
           {Object.keys(EQ_PRESETS).map((name) => (
             <button key={name} className={`chip ${activePreset === name ? "chip-on" : ""}`} onClick={() => p.setParams({ eq: EQ_PRESETS[name], eqEnabled: true })}>{name}</button>
           ))}
@@ -144,6 +170,7 @@ export function EqualizerPage() {
             </div>
           ))}
         </div>
+        </>)}
       </div>
       <div className="grid grid-cols-2 gap-5">
         <div className="glass space-y-5 rounded-3xl p-6">
@@ -158,14 +185,18 @@ export function EqualizerPage() {
           <Row label="Reverb" value={`${Math.round(params.reverbMix * 100)}%`}><Slider label="Reverb amount" min={0} max={1} step={0.01} value={params.reverbMix} onChange={(v) => p.setParams({ reverbMix: v })} /></Row>
           <Row label="Room size" value={`${Math.round(params.reverbSize * 100)}%`}><Slider label="Room size" min={0} max={1} step={0.01} value={params.reverbSize} onChange={(v) => p.setParams({ reverbSize: v })} /></Row>
           <div className="flex items-center justify-between">
-            <div><div className="text-[13px] font-medium">Volume normalisation</div><div className="text-[11.5px] text-white/45">Evens out loud and quiet tracks gradually</div></div>
+            <div><div className="text-[13px] font-medium">Original Audio</div><div className="text-[11.5px] text-white/45">Bypass speed, pitch and every effect to compare. Your settings stay as they are.</div></div>
+            <Toggle label="Original Audio" on={params.bypass} onChange={(v) => p.setParams({ bypass: v })} />
+          </div>
+          <div className="flex items-center justify-between">
+            <div><div className="text-[13px] font-medium">Volume normalisation</div><div className="text-[11.5px] text-white/45">Matches every track to −14 LUFS (measured loudness)</div></div>
             <Toggle label="Normalisation" on={params.normalize} onChange={(v) => p.setParams({ normalize: v })} />
           </div>
           <div className="flex items-center justify-between">
             <div><div className="text-[13px] font-medium">“Slowed + reverb” preset</div><div className="text-[11.5px] text-white/45">0.80x, pitch follows speed, 35% reverb</div></div>
             <button className="btn" onClick={() => p.setParams({ speed: 0.8, preservePitch: false, reverbMix: 0.35, reverbSize: 0.75 })}>Apply</button>
           </div>
-          <button className="btn w-full" onClick={() => p.setParams({ ...PRESET_BASE, speed: params.speed, preservePitch: params.preservePitch, semitones: params.semitones, eq: EQ_PRESETS.Flat, gainDb: 0, balance: 0, normalize: false })}>Reset all effects</button>
+          <button className="btn w-full" onClick={() => p.setParams({ ...PRESET_BASE, speed: params.speed, preservePitch: params.preservePitch, semitones: params.semitones, eq: EQ_PRESETS.Flat, gainDb: 0, balance: 0, normalize: false, bypass: false })}>Reset all effects</button>
         </div>
       </div>
       <div className="glass mt-5 grid grid-cols-2 gap-x-8 gap-y-5 rounded-3xl p-6">
@@ -189,36 +220,78 @@ function Row({ label, value, children }: { label: string; value: string; childre
 }
 
 /** One-click edit styles (slowed + reverb, nightcore, 8D, …). */
+/** Quick Audio Pack chips (favourites first, else popular packs) with a link to Viral Audio. */
 export function SoundPresets({ compact = false, onPick }: { compact?: boolean; onPick?: () => void }) {
   const params = usePlayer((s) => s.params);
-  const setParams = usePlayer((s) => s.setParams);
-  const active = activePresetId(params);
-  const list = compact ? SOUND_PRESETS.filter((x) => ["normal", "tiktok-slowed", "sped-up", "nightcore", "daycore", "8d", "bass-boosted", "underwater"].includes(x.id)) : SOUND_PRESETS;
-  const apply = (id: string) => {
-    const pr = SOUND_PRESETS.find((x) => x.id === id)!;
-    setParams({ ...PRESET_BASE, ...pr.params });
-    onPick?.();
-  };
-  if (compact)
-    return (
-      <div className="flex flex-wrap gap-1.5">
-        {list.map((pr) => <button key={pr.id} title={pr.desc} className={`chip h-6 px-2.5 text-[11.5px] ${active === pr.id ? "chip-on" : ""}`} onClick={() => apply(pr.id)}>{pr.name}</button>)}
-      </div>
-    );
+  const settings = useUi((s) => s.settings);
+  const go = useUi((s) => s.go);
+  const packs = [...settings.customPacks, ...BUILTIN_PACKS];
+  const active = matchPack(params, packs);
+  const favs = settings.favouritePacks.map((id) => packs.find((p) => p.id === id)).filter(Boolean) as AudioPack[];
+  const popular = ["slowed-reverb", "sped-up", "nightcore", "8d-spatial", "phonk-edit", "deep-bass", "vinyl-tape", "dreamcore"]
+    .map((id) => packs.find((p) => p.id === id)!).filter(Boolean);
+  const list = (favs.length ? favs : popular).slice(0, compact ? 8 : 12);
+  const pick = (p: AudioPack) => { applyPack(p); onPick?.(); };
   return (
-    <div className="glass mb-5 rounded-3xl p-6">
-      <div className="mb-4 flex items-baseline justify-between">
-        <h2 className="section-title">Presets</h2>
-        <span className="text-[12px] text-white/40">Popular TikTok and YouTube edit styles. Your EQ bands are kept.</span>
+    <div className={compact ? "" : "glass mb-5 rounded-3xl p-5"}>
+      {!compact && (
+        <div className="mb-3 flex items-baseline justify-between">
+          <h2 className="section-title">{favs.length ? "Favourite packs" : "Popular packs"}</h2>
+          <button className="text-[12px] text-accent2 hover:underline" onClick={() => go({ name: "viral" })}>All {packs.length} Audio Packs →</button>
+        </div>
+      )}
+      <div className="flex flex-wrap gap-1.5">
+        <button className={`chip ${compact ? "h-6 px-2.5 text-[11.5px]" : ""} ${!active && !params.bypass && params.speed === 1 && params.reverbMix === 0 ? "chip-on" : ""}`} onClick={() => { usePlayer.getState().setParams({ ...PRESET_BASE }); usePackUi.setState({ packId: null }); onPick?.(); }}>Normal</button>
+        {list.map((pr) => <button key={pr.id} title={pr.desc} className={`chip ${compact ? "h-6 px-2.5 text-[11.5px]" : ""} ${active === pr.id ? "chip-on" : ""}`} onClick={() => pick(pr)}>{pr.name}</button>)}
+        {compact && <button className="chip h-6 px-2.5 text-[11.5px] text-accent2" onClick={() => { go({ name: "viral" }); onPick?.(); }}>More…</button>}
       </div>
-      <div className="grid grid-cols-[repeat(auto-fill,minmax(190px,1fr))] gap-2">
-        {list.map((pr) => (
-          <button key={pr.id} onClick={() => apply(pr.id)}
-            className={`rounded-2xl border p-3 text-left transition ${active === pr.id ? "border-accent/50 bg-accent/15 shadow-glow" : "border-white/[0.07] bg-white/[0.03] hover:bg-white/[0.06]"}`}>
-            <div className="text-[13.5px] font-semibold">{pr.name}</div>
-            <div className="mt-0.5 text-[11.5px] leading-snug text-white/45">{pr.desc}</div>
-          </button>
+    </div>
+  );
+}
+
+const PEQ_KINDS: { id: PeqKind; label: string }[] = [
+  { id: "peak", label: "Bell" }, { id: "lowShelf", label: "Lo shelf" }, { id: "highShelf", label: "Hi shelf" },
+  { id: "lowPass", label: "Low-pass" }, { id: "highPass", label: "High-pass" }, { id: "notch", label: "Notch" },
+];
+
+/** Per-band controls for the parametric equaliser. */
+function ParametricBands({ bands, selected, onSelect, onBand, onReset, dim }: {
+  bands: PeqBand[]; selected: number | null; onSelect: (i: number) => void; onBand: (i: number, b: Partial<PeqBand>) => void; onReset: () => void; dim: boolean;
+}) {
+  const logF = (f: number) => Math.log(f / 20) / Math.log(1000);
+  return (
+    <div className={dim ? "opacity-40" : ""}>
+      <div className="mt-5 grid grid-cols-4 gap-3 xl:grid-cols-8">
+        {bands.map((b, i) => (
+          <div
+            key={i}
+            onClick={() => onSelect(i)}
+            className={`space-y-2.5 rounded-2xl border bg-white/[0.03] p-3 transition ${selected === i ? "border-white/25 bg-white/[0.06]" : "border-white/[0.06]"} ${b.enabled ? "" : "opacity-50"}`}
+          >
+            <div className="flex items-center justify-between">
+              <span className="grid h-5 w-5 place-items-center rounded-full text-[10px] font-bold" style={{ background: `${BAND_COLORS[i]}cc` }}>{i + 1}</span>
+              <Toggle label={`Band ${i + 1} on`} on={b.enabled} onChange={(v) => onBand(i, { enabled: v })} />
+            </div>
+            <select className="input h-8 w-full text-[12px]" value={b.kind} aria-label={`Band ${i + 1} type`} onChange={(e) => onBand(i, { kind: e.target.value as PeqKind })}>
+              {PEQ_KINDS.map((k) => <option key={k.id} value={k.id}>{k.label}</option>)}
+            </select>
+            <div>
+              <div className="flex justify-between text-[11px] text-white/45"><span>Freq</span><span className="tabular-nums text-white/80">{fmtHz(b.freq)} Hz</span></div>
+              <Slider label={`Band ${i + 1} frequency`} min={0} max={1} step={0.002} value={logF(b.freq)} onChange={(v) => onBand(i, { freq: Math.round(20 * Math.pow(1000, v)) })} />
+            </div>
+            <div className={usesGain(b) ? "" : "pointer-events-none opacity-30"}>
+              <div className="flex justify-between text-[11px] text-white/45"><span>Gain</span><span className="tabular-nums text-white/80">{b.gainDb > 0 ? "+" : ""}{b.gainDb.toFixed(1)} dB</span></div>
+              <Slider label={`Band ${i + 1} gain`} min={-18} max={18} step={0.5} value={b.gainDb} onChange={(v) => onBand(i, { gainDb: v })} />
+            </div>
+            <div>
+              <div className="flex justify-between text-[11px] text-white/45"><span>Q</span><span className="tabular-nums text-white/80">{b.q.toFixed(2)}</span></div>
+              <Slider label={`Band ${i + 1} Q`} min={0} max={1} step={0.005} value={Math.log(b.q / 0.1) / Math.log(100)} onChange={(v) => onBand(i, { q: Math.round(0.1 * Math.pow(100, v) * 100) / 100 })} />
+            </div>
+          </div>
         ))}
+      </div>
+      <div className="mt-4 flex justify-end">
+        <button className="btn" onClick={onReset}>Reset parametric bands</button>
       </div>
     </div>
   );

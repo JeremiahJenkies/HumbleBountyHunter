@@ -120,6 +120,30 @@ const MIGRATIONS: &[&str] = &[
         track_count  INTEGER NOT NULL DEFAULT 0
     );
     "#,
+    // v2: tracks from external providers (Jamendo now, more later). Metadata and licence only —
+    // never audio. The track row keeps source = provider id.
+    r#"
+    CREATE TABLE external_tracks (
+        track_id      INTEGER PRIMARY KEY REFERENCES tracks(id) ON DELETE CASCADE,
+        provider      TEXT NOT NULL,
+        ext_id        TEXT NOT NULL,
+        source_url    TEXT,
+        audio_url     TEXT,
+        licence_json  TEXT NOT NULL,
+        attribution   TEXT,
+        release_date  TEXT,
+        added_at      INTEGER NOT NULL,
+        UNIQUE(provider, ext_id)
+    );
+    "#,
+    // v3: which Audio Pack was on for each play (for stats and Wrapped).
+    r#"
+    ALTER TABLE playback_history ADD COLUMN pack TEXT;
+    "#,
+    // v4: smart playlists keep their rules as JSON; their tracks are computed live.
+    r#"
+    ALTER TABLE playlists ADD COLUMN rules TEXT;
+    "#,
 ];
 
 pub fn now() -> i64 {
@@ -193,16 +217,16 @@ pub struct TrackRow {
     pub sc_user_url: Option<String>,
 }
 
-const TRACK_COLS: &str = "t.id, t.source, t.path, t.title, ar.name, t.artist_id, al.title, t.album_id, t.genre, t.year,
+pub const TRACK_COLS: &str = "t.id, t.source, t.path, t.title, ar.name, t.artist_id, al.title, t.album_id, t.genre, t.year,
     t.track_no, t.duration, t.bitrate, COALESCE(t.artwork, al.artwork), t.added_at, t.play_count, t.last_played,
     (f.track_id IS NOT NULL), t.sc_urn, t.sc_permalink, t.sc_license, t.sc_access, t.sc_user, t.sc_user_url";
 
-const TRACK_FROM: &str = "FROM tracks t
+pub const TRACK_FROM: &str = "FROM tracks t
     LEFT JOIN artists ar ON ar.id = t.artist_id
     LEFT JOIN albums al ON al.id = t.album_id
     LEFT JOIN favourites f ON f.track_id = t.id";
 
-fn track_from_row(r: &Row) -> rusqlite::Result<TrackRow> {
+pub fn track_from_row(r: &Row) -> rusqlite::Result<TrackRow> {
     Ok(TrackRow {
         id: r.get(0)?,
         source: r.get(1)?,
@@ -450,11 +474,17 @@ pub fn history(c: &Connection, limit: i64, offset: i64) -> AppResult<Vec<History
     Ok(rows)
 }
 
+#[cfg(test)]
 pub fn record_play(c: &Connection, track_id: i64, seconds: f64, speed: f64) -> AppResult<()> {
+    record_play_with(c, track_id, seconds, speed, None)
+}
+
+/// Record a play, with the Audio Pack that was on (if any).
+pub fn record_play_with(c: &Connection, track_id: i64, seconds: f64, speed: f64, pack: Option<&str>) -> AppResult<()> {
     let t = now();
     c.execute(
-        "INSERT INTO playback_history(track_id, played_at, seconds, speed) VALUES (?,?,?,?)",
-        params![track_id, t, seconds, speed],
+        "INSERT INTO playback_history(track_id, played_at, seconds, speed, pack) VALUES (?,?,?,?,?)",
+        params![track_id, t, seconds, speed, pack],
     )?;
     c.execute(
         "UPDATE tracks SET play_count = play_count + 1, last_played = ? WHERE id = ?",
@@ -606,11 +636,13 @@ pub struct PlaylistRow {
     pub duration: f64,
     pub artworks: Vec<String>,
     pub updated_at: i64,
+    /// Smart playlist rules (None for normal playlists).
+    pub rules: Option<serde_json::Value>,
 }
 
 pub fn playlists(c: &Connection) -> AppResult<Vec<PlaylistRow>> {
     let mut st = c.prepare_cached(
-        "SELECT p.id, p.name, p.description, p.pinned, COUNT(pt.id), COALESCE(SUM(t.duration),0), p.updated_at
+        "SELECT p.id, p.name, p.description, p.pinned, COUNT(pt.id), COALESCE(SUM(t.duration),0), p.updated_at, p.rules
          FROM playlists p LEFT JOIN playlist_tracks pt ON pt.playlist_id = p.id
          LEFT JOIN tracks t ON t.id = pt.track_id
          GROUP BY p.id ORDER BY p.pinned DESC, p.updated_at DESC",
@@ -626,6 +658,7 @@ pub fn playlists(c: &Connection) -> AppResult<Vec<PlaylistRow>> {
                 duration: r.get(5)?,
                 artworks: vec![],
                 updated_at: r.get(6)?,
+                rules: r.get::<_, Option<String>>(7)?.and_then(|s| serde_json::from_str(&s).ok()),
             })
         })?
         .collect::<Result<Vec<_>, _>>()?;
@@ -635,6 +668,22 @@ pub fn playlists(c: &Connection) -> AppResult<Vec<PlaylistRow>> {
          WHERE pt.playlist_id = ? AND COALESCE(t.artwork, al.artwork) IS NOT NULL ORDER BY pt.position LIMIT 4",
     )?;
     for p in rows.iter_mut() {
+        if let Some(rules) = p.rules.clone().and_then(|r| serde_json::from_value::<crate::smart::Rules>(r).ok()) {
+            let t = crate::smart::tracks(c, &rules).unwrap_or_default();
+            p.track_count = t.len() as i64;
+            p.duration = t.iter().map(|x| x.duration).sum();
+            let mut arts: Vec<String> = vec![];
+            for a in t.iter().filter_map(|x| x.artwork.clone()) {
+                if !arts.contains(&a) {
+                    arts.push(a);
+                }
+                if arts.len() == 4 {
+                    break;
+                }
+            }
+            p.artworks = arts;
+            continue;
+        }
         p.artworks = art.query_map([p.id], |r| r.get(0))?.collect::<Result<Vec<String>, _>>()?;
     }
     Ok(rows)
@@ -676,7 +725,22 @@ pub struct PlaylistEntry {
     pub track: TrackRow,
 }
 
+/// Set (or clear) a playlist's smart rules.
+pub fn set_playlist_rules(c: &Connection, id: i64, rules: Option<&crate::smart::Rules>) -> AppResult<()> {
+    let json = rules.map(|r| serde_json::to_string(r).unwrap_or_default());
+    c.execute("UPDATE playlists SET rules = ?, updated_at = ? WHERE id = ?", params![json, now(), id])?;
+    Ok(())
+}
+
 pub fn playlist_tracks(c: &Connection, id: i64) -> AppResult<Vec<PlaylistEntry>> {
+    let rules: Option<String> = c.query_row("SELECT rules FROM playlists WHERE id = ?", [id], |r| r.get(0)).optional()?.flatten();
+    if let Some(r) = rules.and_then(|s| serde_json::from_str::<crate::smart::Rules>(&s).ok()) {
+        return Ok(crate::smart::tracks(c, &r)?
+            .into_iter()
+            .enumerate()
+            .map(|(i, track)| PlaylistEntry { entry_id: -(i as i64) - 1, position: i as i64, track })
+            .collect());
+    }
     let mut st = c.prepare_cached("SELECT id, position, track_id FROM playlist_tracks WHERE playlist_id = ? ORDER BY position")?;
     let entries: Vec<(i64, i64, i64)> = st
         .query_map([id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
@@ -730,6 +794,43 @@ pub fn remove_from_playlist(c: &Connection, id: i64, entry_ids_to_remove: &[i64]
     let tx = c.unchecked_transaction()?;
     for e in entry_ids_to_remove {
         tx.execute("DELETE FROM playlist_tracks WHERE id = ? AND playlist_id = ?", params![e, id])?;
+    }
+    let order = entry_ids(&tx, id)?;
+    renumber(&tx, id, &order)?;
+    tx.commit()?;
+    Ok(())
+}
+
+/// For each playlist holding any of `track_ids`: how many of those tracks it holds.
+pub fn playlist_membership(c: &Connection, track_ids: &[i64]) -> AppResult<Vec<(i64, i64)>> {
+    if track_ids.is_empty() {
+        return Ok(vec![]);
+    }
+    let marks = vec!["?"; track_ids.len()].join(",");
+    let mut st = c.prepare(&format!(
+        "SELECT playlist_id, COUNT(DISTINCT track_id) FROM playlist_tracks WHERE track_id IN ({marks}) GROUP BY playlist_id"
+    ))?;
+    let rows = st
+        .query_map(rusqlite::params_from_iter(track_ids.iter()), |r| Ok((r.get(0)?, r.get(1)?)))?
+        .collect::<Result<Vec<_>, _>>()?;
+    Ok(rows)
+}
+
+/// Make every track in `track_ids` be in (or out of) playlist `id`. Adding skips tracks already
+/// there, so toggling a playlist on never creates duplicates.
+pub fn set_playlist_membership(c: &Connection, id: i64, track_ids: &[i64], on: bool) -> AppResult<()> {
+    if on {
+        let mut have = c.prepare_cached("SELECT 1 FROM playlist_tracks WHERE playlist_id = ? AND track_id = ? LIMIT 1")?;
+        let missing: Vec<i64> = track_ids.iter().copied().filter(|t| !have.exists(params![id, t]).unwrap_or(false)).collect();
+        drop(have);
+        if !missing.is_empty() {
+            add_to_playlist(c, id, &missing)?;
+        }
+        return Ok(());
+    }
+    let tx = c.unchecked_transaction()?;
+    for t in track_ids {
+        tx.execute("DELETE FROM playlist_tracks WHERE playlist_id = ? AND track_id = ?", params![id, t])?;
     }
     let order = entry_ids(&tx, id)?;
     renumber(&tx, id, &order)?;
@@ -1241,5 +1342,181 @@ mod tests {
         let per = t.elapsed().as_secs_f64() / 40.0;
         assert!(per < 0.05, "query took {per}s");
         assert_eq!(stats(&c).unwrap().tracks, 5000);
+    }
+}
+
+// ------------------------------------------------------------------ external providers
+
+#[derive(Serialize, Clone, Debug)]
+#[serde(rename_all = "camelCase")]
+pub struct ExternalRow {
+    pub provider: String,
+    pub ext_id: String,
+    pub source_url: Option<String>,
+    pub audio_url: Option<String>,
+    pub licence: serde_json::Value,
+    pub attribution: Option<String>,
+}
+
+/// Remember an external track's metadata so it can be queued, favourited and played.
+pub fn upsert_external(c: &Connection, t: &crate::providers::UnifiedTrack) -> AppResult<i64> {
+    let tx = c.unchecked_transaction()?;
+    let existing: Option<i64> = tx
+        .query_row("SELECT track_id FROM external_tracks WHERE provider = ? AND ext_id = ?", params![t.provider_id, t.ext_id], |r| r.get(0))
+        .optional()?;
+    let artist = artist_id(&tx, t.artist.as_deref())?;
+    let album = album_id(&tx, t.album.as_deref(), artist, None, t.artwork.as_deref())?;
+    let licence = serde_json::to_string(&t.licence).unwrap_or_else(|_| "{}".into());
+    let id = if let Some(id) = existing {
+        tx.execute(
+            "UPDATE tracks SET title=?, artist_id=?, album_id=?, artwork=?, genre=?, duration=? WHERE id=?",
+            params![t.title, artist, album, t.artwork, t.genre, t.duration.unwrap_or(0.0), id],
+        )?;
+        tx.execute(
+            "UPDATE external_tracks SET source_url=?, audio_url=?, licence_json=?, attribution=?, release_date=? WHERE track_id=?",
+            params![t.source_url, t.playback_ref, licence, t.attribution, t.release_date, id],
+        )?;
+        id
+    } else {
+        tx.execute(
+            "INSERT INTO tracks(source, title, artist_id, album_id, artwork, genre, duration, added_at) VALUES (?,?,?,?,?,?,?,?)",
+            params![t.provider_id, t.title, artist, album, t.artwork, t.genre, t.duration.unwrap_or(0.0), now()],
+        )?;
+        let id = tx.last_insert_rowid();
+        tx.execute(
+            "INSERT INTO external_tracks(track_id, provider, ext_id, source_url, audio_url, licence_json, attribution, release_date, added_at)
+             VALUES (?,?,?,?,?,?,?,?,?)",
+            params![id, t.provider_id, t.ext_id, t.source_url, t.playback_ref, licence, t.attribution, t.release_date, now()],
+        )?;
+        id
+    };
+    fts_sync(&tx, id)?;
+    tx.commit()?;
+    Ok(id)
+}
+
+pub fn external(c: &Connection, track_id: i64) -> AppResult<Option<ExternalRow>> {
+    Ok(c.query_row(
+        "SELECT provider, ext_id, source_url, audio_url, licence_json, attribution FROM external_tracks WHERE track_id = ?",
+        [track_id],
+        |r| {
+            let lj: String = r.get(4)?;
+            Ok(ExternalRow {
+                provider: r.get(0)?,
+                ext_id: r.get(1)?,
+                source_url: r.get(2)?,
+                audio_url: r.get(3)?,
+                licence: serde_json::from_str(&lj).unwrap_or(serde_json::Value::Null),
+                attribution: r.get(5)?,
+            })
+        },
+    )
+    .optional()?)
+}
+
+/// Library ids of external tracks already remembered, keyed by "provider:ext_id".
+pub fn external_ids(c: &Connection, keys: &[(String, String)]) -> AppResult<std::collections::HashMap<String, i64>> {
+    let mut out = std::collections::HashMap::new();
+    let mut st = c.prepare_cached("SELECT track_id FROM external_tracks WHERE provider = ? AND ext_id = ?")?;
+    for (p, e) in keys {
+        if let Some(id) = st.query_row(params![p, e], |r| r.get::<_, i64>(0)).optional()? {
+            out.insert(format!("{p}:{e}"), id);
+        }
+    }
+    Ok(out)
+}
+
+/// Non-local tracks first played in the last `days` days, newest first.
+pub fn recently_discovered(c: &Connection, days: i64, limit: i64) -> AppResult<Vec<TrackRow>> {
+    list(
+        c,
+        &format!(
+            "WHERE t.source != 'local' AND t.id IN (SELECT track_id FROM playback_history GROUP BY track_id
+               HAVING MIN(played_at) > strftime('%s','now') - 86400*{days})
+             ORDER BY (SELECT MIN(played_at) FROM playback_history h WHERE h.track_id = t.id) DESC"
+        ),
+        limit,
+    )
+}
+
+/// The listener's most-played genres (by listening time), for recommendations.
+pub fn top_genres(c: &Connection, limit: i64) -> AppResult<Vec<String>> {
+    let mut st = c.prepare_cached(
+        "SELECT t.genre FROM playback_history h JOIN tracks t ON t.id = h.track_id
+         WHERE t.genre IS NOT NULL AND TRIM(t.genre) != '' GROUP BY LOWER(t.genre) ORDER BY SUM(h.seconds) DESC LIMIT ?",
+    )?;
+    let rows = st.query_map([limit], |r| r.get::<_, String>(0))?.collect::<Result<Vec<_>, _>>()?;
+    Ok(rows)
+}
+
+/// Local tracks for a search, as rows (used by the universal search's local provider).
+pub fn search_local(c: &Connection, q: &str, genre: Option<&str>, limit: i64, offset: i64) -> AppResult<Vec<TrackRow>> {
+    Ok(query_tracks(
+        c,
+        &TrackQuery {
+            search: Some(q.to_string()).filter(|s| !s.trim().is_empty()),
+            genre: genre.map(String::from),
+            source: Some("local".into()),
+            limit: Some(limit),
+            offset,
+            ..Default::default()
+        },
+    )?
+    .rows)
+}
+
+#[cfg(test)]
+mod external_tests {
+    use super::*;
+    use crate::providers::{licence_from_cc_url, UnifiedTrack};
+
+    #[test]
+    fn remembers_external_tracks_once_with_licence() {
+        let c = open_memory().unwrap();
+        let t = UnifiedTrack {
+            id: "jamendo:42".into(),
+            provider_id: "jamendo".into(),
+            ext_id: "42".into(),
+            title: "Neon Rain".into(),
+            artist: Some("Kairo Lights".into()),
+            duration: Some(214.0),
+            source_url: Some("https://www.jamendo.com/track/42".into()),
+            playback_ref: Some("https://prod-1.storage.jamendo.com/?trackid=42&format=mp32".into()),
+            licence: licence_from_cc_url(Some("http://creativecommons.org/licenses/by-nd/3.0/")),
+            ..Default::default()
+        };
+        let a = upsert_external(&c, &t).unwrap();
+        let b = upsert_external(&c, &t).unwrap();
+        assert_eq!(a, b, "same Jamendo track stored twice");
+        let row = get_track(&c, a).unwrap().unwrap();
+        assert_eq!(row.source, "jamendo");
+        assert_eq!(row.artist.as_deref(), Some("Kairo Lights"));
+        let ext = external(&c, a).unwrap().unwrap();
+        assert_eq!(ext.licence["derivatives"], serde_json::json!(false));
+        // Jamendo artists don't leak into the local Artists list.
+        assert!(artists(&c).unwrap().is_empty());
+        let ids = external_ids(&c, &[("jamendo".into(), "42".into())]).unwrap();
+        assert_eq!(ids.get("jamendo:42"), Some(&a));
+    }
+}
+
+#[cfg(test)]
+mod membership_tests {
+    use super::*;
+
+    #[test]
+    fn toggling_membership_never_duplicates() {
+        let c = open_memory().unwrap();
+        for i in 1..=3 {
+            c.execute("INSERT INTO tracks(id, source, title, added_at) VALUES (?, 'local', ?, 0)", params![i, format!("t{i}")]).unwrap();
+        }
+        let p = create_playlist(&c, "Mix", None).unwrap();
+        set_playlist_membership(&c, p, &[1, 2], true).unwrap();
+        set_playlist_membership(&c, p, &[1, 2, 3], true).unwrap();
+        assert_eq!(entry_ids(&c, p).unwrap().len(), 3);
+        assert_eq!(playlist_membership(&c, &[1, 3]).unwrap(), vec![(p, 2)]);
+        set_playlist_membership(&c, p, &[1], false).unwrap();
+        assert_eq!(playlist_membership(&c, &[1]).unwrap(), vec![]);
+        assert_eq!(entry_ids(&c, p).unwrap().len(), 2);
     }
 }

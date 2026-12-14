@@ -1,5 +1,5 @@
 // Bottom transport bar with progress, volume, speed and queue.
-import { Heart, ListOrdered, Loader2, Maximize2, Pause, Play, Repeat, Repeat1, Shuffle, SkipBack, SkipForward, Volume1, Volume2, VolumeX } from "lucide-react";
+import { AudioLines, Heart, ListOrdered, Loader2, Maximize2, Pause, Play, Repeat, Repeat1, Shuffle, SkipBack, SkipForward, Volume1, Volume2, VolumeX } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { fmtSpeed, fmtTime } from "../lib/format";
 import { livePosition, usePlayer } from "../store/player";
@@ -95,6 +95,7 @@ export function PlayerBar() {
               <div className="flex items-center gap-2">
                 <button onClick={() => go({ name: "nowplaying" })} className="truncate text-left text-[14px] font-semibold hover:underline">{t.title}</button>
                 {t.source === "soundcloud" && <Badge tone="sc">SoundCloud</Badge>}
+                {t.source === "jamendo" && <Badge tone="accent" title={p.info?.attribution ?? undefined}>Jamendo</Badge>}
                 {p.info?.preview && <Badge tone="warn">Preview</Badge>}
               </div>
               <div className="truncate text-[12.5px] text-white/50">{t.artist ?? t.scUser ?? "Unknown artist"}</div>
@@ -128,6 +129,14 @@ export function PlayerBar() {
       </div>
 
       <div className="flex items-center justify-end gap-3">
+        <button
+          className={`chip gap-1.5 ${p.params.bypass ? "chip-on" : ""}`}
+          aria-pressed={p.params.bypass}
+          title={p.params.bypass ? "Hearing the original audio. Click to hear your preset again." : "Compare with the original audio (A/B)"}
+          onClick={() => p.setParams({ bypass: !p.params.bypass })}
+        >
+          <AudioLines className="h-3.5 w-3.5" />{p.params.bypass ? "Original" : "A/B"}
+        </button>
         <SpeedPill />
         <button className={`icon-btn ${useUi.getState().queueOpen ? "text-accent2" : ""}`} aria-label="Queue" onClick={() => useUi.setState((s) => ({ queueOpen: !s.queueOpen }))}>
           <ListOrdered className="h-4 w-4" />

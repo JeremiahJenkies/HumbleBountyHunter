@@ -4,7 +4,7 @@ import { emit, listen, type UnlistenFn } from "@tauri-apps/api/event";
 
 export interface Track {
   id: number;
-  source: "local" | "soundcloud";
+  source: "local" | "soundcloud" | "jamendo";
   path: string | null;
   title: string;
   artist: string | null;
@@ -45,7 +45,7 @@ export interface TrackQuery {
 }
 
 export interface Stats { tracks: number; artists: number; albums: number; duration: number; folders: number; favourites: number; playlists: number }
-export interface Playlist { id: number; name: string; description: string | null; pinned: boolean; trackCount: number; duration: number; artworks: string[]; updatedAt: number }
+export interface Playlist { id: number; name: string; description: string | null; pinned: boolean; trackCount: number; duration: number; artworks: string[]; updatedAt: number; rules: import("../components/SmartPlaylist").Rules | null }
 export interface PlaylistEntry { entryId: number; position: number; track: Track }
 export interface Artist { id: number; name: string; trackCount: number; artwork: string | null }
 export interface Album { id: number; title: string; artist: string | null; year: number | null; artwork: string | null; trackCount: number }
@@ -65,8 +65,56 @@ export interface AudioParams {
   speed: number; semitones: number; preservePitch: boolean; volume: number; muted: boolean; gainDb: number; balance: number;
   normalize: boolean; eqEnabled: boolean; eq: number[]; bassDb: number; trebleDb: number; reverbMix: number; reverbSize: number;
   autopanRate: number; autopanDepth: number; lowpassHz: number; highpassHz: number;
+  /** "Original Audio": every speed/pitch/effect stage bypassed (click-free). Not saved between launches. */
+  bypass: boolean;
+  /** Pre-amp drops by half the largest EQ/shelf boost so boosts don't push into the limiter. */
+  autoHeadroom: boolean;
+  /** true = 8-band parametric EQ, false = 10-band graphic EQ. */
+  eqParametric: boolean;
+  peq: PeqBand[];
+  // Creative effects (Viral Audio / Audio Packs). Switches are 0/1.
+  delayMs: number; delayFeedback: number; delayMix: number; delayPingPong: number;
+  satDrive: number; satMix: number; width: number;
+  /** 0 off, 1 chorus, 2 flanger, 3 tremolo */
+  modKind: number; modRate: number; modDepth: number; modMix: number;
+  wow: number; vinylNoise: number; reverseMix: number; reverseMs: number; glitchRate: number; glitchMs: number;
+  tapeStopOnPause: number; tapeStopSecs: number;
 }
-export interface LoadInfo { trackId: number; locked: boolean; lockReason: string | null; preview: boolean; licence: string | null }
+export type PeqKind = "peak" | "lowShelf" | "highShelf" | "lowPass" | "highPass" | "notch";
+export interface PeqBand { enabled: boolean; kind: PeqKind; freq: number; gainDb: number; q: number }
+export interface TrackFileInfo { codec: string; codecLong: string; sampleRate: number | null; bitsPerSample: number | null; channels: number | null; avgKbps: number | null; lossless: boolean }
+export interface AudioDiagnostics {
+  device: string | null; outRate: number; srcRate: number; underruns: number; missedCallbacks: number; callbacks: number;
+  peakLoad: number; avgLoad: number; lufsMomentary: number; lufsProgramme: number; normGainDb: number;
+  limiterGrDb: number; truePeakDb: number; bypass: boolean; targetLufs: number; ceilingDbtp: number;
+}
+export interface LoadInfo {
+  trackId: number; locked: boolean; lockReason: string | null; preview: boolean; licence: string | null;
+  provider?: "local" | "soundcloud" | "jamendo"; sourceUrl?: string | null; attribution?: string | null;
+}
+export interface Licence {
+  label: string; url: string | null; playbackAllowed: boolean; commercialUse: boolean | null; derivatives: boolean | null;
+  shareAlike: boolean | null; downloadAllowed: boolean | null; territory: string | null;
+}
+/** A track from any provider (local library, SoundCloud, Jamendo). Missing metadata is null, never guessed. */
+export interface UnifiedTrack {
+  id: string; providerId: "local" | "soundcloud" | "jamendo" | string; providerName: string; extId: string;
+  title: string; artist: string | null; album: string | null; artwork: string | null; duration: number | null; genre: string | null;
+  releaseDate: string | null; sourceUrl: string | null; playbackRef: string | null; licence: Licence; attribution: string | null;
+  availability: "playable" | "preview" | "blocked" | "unavailable"; audioFormat: string | null; libraryId: number | null; alsoOn: string[];
+  raw?: ScTrack;
+}
+export interface ProviderInfo { id: string; name: string; connected: boolean; needs: string | null; canSearch: boolean; canPlay: boolean; canModifyAudio: string }
+export interface ProviderEntity { id: string; extId: string; providerId: string; kind: "artist" | "album"; name: string; artist: string | null; image: string | null; url: string | null; releaseDate: string | null }
+export interface SearchResult { tracks: UnifiedTrack[]; artists: ProviderEntity[]; albums: ProviderEntity[]; errors: Record<string, string>; more: string[] }
+export interface Ranked<T> { item: T; minutes: number; plays: number }
+export interface ListeningSummary {
+  start: number; end: number; minutes: number; plays: number; tracks: number; artists: number; daysListened: number; longestStreak: number;
+  peakHour: number | null; byHour: number[]; byDay: number[]; topTracks: Ranked<Track>[]; topArtists: Ranked<{ name: string; artwork: string | null; share: number }>[];
+  topGenres: Ranked<string>[]; topPacks: Ranked<string>[]; favouriteSpeed: number | null; alteredSpeedShare: number; newDiscoveries: number; recommended: Track[];
+}
+export interface RemoteInfo { running: boolean; url: string | null; pairUrl: string | null; pin: string | null; qrSvg: string | null; devices: number; inbox: string | null; error: string | null }
+export interface DiscoverSection { id: string; title: string; subtitle: string; provider: string; tracks: UnifiedTrack[]; error: string | null }
 export interface VizFrame { bands: number[]; wave: number[]; bass: number; mid: number; treble: number; level: number; beat: boolean }
 export type EngineEvent =
   | { type: "trackChanged"; track: number }
@@ -100,7 +148,7 @@ export const api = {
   home: () => invoke<HomeData>("library_home"),
   history: (limit = 200, offset = 0) => invoke<HistoryEntry[]>("library_history", { limit, offset }),
   clearHistory: () => invoke<void>("library_clear_history"),
-  recordPlay: (trackId: number, seconds: number, speed: number) => invoke<void>("library_record_play", { trackId, seconds, speed }),
+  recordPlay: (trackId: number, seconds: number, speed: number, pack?: string | null) => invoke<void>("library_record_play", { trackId, seconds, speed, pack: pack ?? null }),
   setFavourite: (trackId: number, favourite: boolean) => invoke<void>("library_set_favourite", { trackId, favourite }),
   editTrack: (id: number, edit: Partial<{ title: string; artist: string; album: string; genre: string; year: number; trackNo: number }>, writeToFile: boolean) =>
     invoke<void>("library_edit_track", { id, edit, writeToFile }),
@@ -115,6 +163,10 @@ export const api = {
   cancelScan: () => invoke<void>("library_cancel_scan"),
 
   playlists: () => invoke<Playlist[]>("playlists_list"),
+  setPlaylistRules: (id: number | null, name: string | null, rules: import("../components/SmartPlaylist").Rules | null) => invoke<number>("playlist_set_rules", { id, name, rules }),
+  smartPreview: (rules: import("../components/SmartPlaylist").Rules) => invoke<Track[]>("smart_preview", { rules }),
+  playlistMembership: (trackIds: number[]) => invoke<{ playlistId: number; count: number }[]>("playlist_membership", { trackIds }),
+  playlistSetMembership: (id: number, trackIds: number[], on: boolean) => invoke<void>("playlist_set_membership", { id, trackIds, on }),
   createPlaylist: (name: string, trackIds?: number[], description?: string) => invoke<number>("playlist_create", { name, description, trackIds }),
   updatePlaylist: (id: number, p: { name?: string; description?: string; pinned?: boolean }) => invoke<void>("playlist_update", { id, ...p }),
   deletePlaylist: (id: number) => invoke<void>("playlist_delete", { id }),
@@ -140,6 +192,24 @@ export const api = {
   waveform: (trackId: number, points = 600) => invoke<number[]>("player_waveform", { trackId, points }),
   devices: () => invoke<{ devices: string[]; current: string | null }>("audio_devices"),
   setDevice: (name: string | null) => invoke<string>("audio_set_device", { name }),
+  listeningSummary: (start: number, end: number, tzOffsetMin: number) => invoke<ListeningSummary>("listening_summary", { start, end, tzOffsetMin }),
+  discordConfigure: (enabled: boolean, appId: string | null) => invoke<void>("discord_configure", { enabled, appId }),
+  discordPresence: (presence: { title: string; artist: string | null; detail: string | null; playing: boolean; position: number; duration: number | null; url: string | null } | null) =>
+    invoke<void>("discord_presence", { presence }),
+  remoteSet: (enabled: boolean) => invoke<RemoteInfo>("remote_set", { enabled }),
+  remoteInfo: () => invoke<RemoteInfo>("remote_info"),
+  remoteForget: () => invoke<RemoteInfo>("remote_forget"),
+  tapeStop: () => invoke<void>("player_tape_stop"),
+  providers: () => invoke<ProviderInfo[]>("providers_list"),
+  jamendoSetClientId: (clientId: string | null) => invoke<boolean>("jamendo_set_client_id", { clientId }),
+  searchAll: (q: string, opts: { kind?: "tracks" | "artists" | "albums"; providers?: string[]; genre?: string | null; page?: number } = {}) =>
+    invoke<SearchResult>("search_all", { q, kind: opts.kind ?? "tracks", providers: opts.providers ?? null, genre: opts.genre ?? null, page: opts.page ?? 0 }),
+  searchSuggest: (q: string) => invoke<string[]>("search_suggest", { q }),
+  discover: () => invoke<{ jamendoReady: boolean; sections: DiscoverSection[] }>("discover_sections"),
+  providersRemember: (tracks: UnifiedTrack[]) => invoke<number[]>("providers_remember", { tracks }),
+  diagnostics: () => invoke<AudioDiagnostics>("audio_diagnostics"),
+  trackInfo: (trackId: number) => invoke<TrackFileInfo>("audio_track_info", { trackId }),
+  eqResponse: (points = 240) => invoke<{ freqs: number[]; db: number[] }>("eq_response", { points }),
   visualiser: (enabled: boolean) => invoke<void>("visualiser_set", { enabled }),
 
   scStatus: () => invoke<ScStatus>("sc_status"),

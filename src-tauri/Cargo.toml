@@ -3,7 +3,7 @@ members = [".", "engine"]
 
 [package]
 name = "sonora"
-version = "0.2.0"
+version = "0.3.0"
 description = "SONORA — desktop music player with pitch-preserving speed control"
 authors = ["SONORA"]
 edition = "2021"
@@ -29,6 +29,7 @@ serde_json = "1"
 rusqlite = { version = "0.37", features = ["bundled"] }
 lofty = "0.22"
 walkdir = "2"
+notify = "8"
 blake3 = "1"
 reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls", "stream"] }
 tokio = { version = "1", features = ["rt", "macros", "time", "net", "io-util", "fs", "sync"] }
@@ -38,9 +39,15 @@ base64 = "0.22"
 rand = "0.8"
 url = "2"
 parking_lot = "0.12"
+futures = "0.3"
 log = "0.4"
 thiserror = "2"
 dirs = "6"
+discord-rich-presence = "1.1.0"
+tiny_http = "0.12"
+qrcode = { version = "0.14", default-features = false, features = ["svg"] }
+local-ip-address = "0.6.15"
+getrandom = "0.2"
 
 [profile.release]
 codegen-units = 1

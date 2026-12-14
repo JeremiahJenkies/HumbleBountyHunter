@@ -15,10 +15,12 @@
 mod analysis;
 mod decoder;
 pub mod dsp;
+mod fx;
 mod output;
 pub mod params;
 mod renderer;
 pub mod source;
+pub mod tone;
 
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicU8, Ordering::Relaxed};
@@ -31,9 +33,9 @@ use parking_lot::Mutex;
 
 pub use analysis::{Analyzer, VizFrame, BANDS, WAVE_POINTS};
 pub use output::list_devices;
-pub use params::{Params, EQ_FREQS, MAX_SPEED, MIN_SPEED};
+pub use params::{Params, PeqBand, PeqKind, EQ_FREQS, FX, MAX_SPEED, MIN_SPEED, PEQ_BANDS};
 pub use renderer::Renderer;
-pub use source::{is_supported, waveform_overview, SUPPORTED_EXTENSIONS};
+pub use source::{is_supported, probe_info, waveform_overview, TrackInfo, SUPPORTED_EXTENSIONS};
 
 use decoder::{Chunk, DecCmd};
 use renderer::Ctl;
@@ -70,9 +72,66 @@ pub enum EngineEvent {
     DeviceChanged { name: String, rate: u32 },
 }
 
+/// Live audio-quality and performance figures published by the audio thread.
+#[derive(Debug)]
+pub struct Diag {
+    /// Blocks where the decoder had not delivered audio in time.
+    pub underruns: std::sync::atomic::AtomicU64,
+    /// Device callbacks that could not get the renderer and played silence.
+    pub missed_callbacks: std::sync::atomic::AtomicU64,
+    pub callbacks: std::sync::atomic::AtomicU64,
+    /// Highest render time as a share of the callback's real-time budget since last read (0..1+).
+    pub peak_load: params::AtomicF32,
+    pub avg_load: params::AtomicF32,
+    pub lufs_momentary: params::AtomicF32,
+    pub lufs_programme: params::AtomicF32,
+    pub norm_gain_db: params::AtomicF32,
+    pub limiter_gr_db: params::AtomicF32,
+    pub true_peak_db: params::AtomicF32,
+    pub src_rate: AtomicU32,
+}
+
+impl Default for Diag {
+    fn default() -> Self {
+        use params::AtomicF32 as F;
+        Self {
+            underruns: Default::default(),
+            missed_callbacks: Default::default(),
+            callbacks: Default::default(),
+            peak_load: F::zero(),
+            avg_load: F::zero(),
+            lufs_momentary: F::new(-120.0),
+            lufs_programme: F::new(-120.0),
+            norm_gain_db: F::zero(),
+            limiter_gr_db: F::zero(),
+            true_peak_db: F::new(-120.0),
+            src_rate: AtomicU32::new(0),
+        }
+    }
+}
+
+/// Snapshot of [`Diag`] for the UI.
+#[derive(Clone, Debug, Default)]
+pub struct Diagnostics {
+    pub underruns: u64,
+    pub missed_callbacks: u64,
+    pub callbacks: u64,
+    pub peak_load: f32,
+    pub avg_load: f32,
+    pub lufs_momentary: f32,
+    pub lufs_programme: f32,
+    pub norm_gain_db: f32,
+    pub limiter_gr_db: f32,
+    pub true_peak_db: f32,
+    pub src_rate: u32,
+    pub out_rate: u32,
+    pub bypass: bool,
+}
+
 /// Values the audio thread publishes for the UI.
 #[derive(Default)]
 pub struct Shared {
+    pub diag: Diag,
     pos_bits: AtomicU64,
     dur_bits: AtomicU64,
     pub(crate) state: AtomicU8,
@@ -174,6 +233,11 @@ impl Controller {
         let _ = self.ctl_tx.send(Ctl::Pause);
     }
 
+    /// Pause with a tape-stop slowdown (speed and pitch sink to a halt).
+    pub fn tape_stop(&self) {
+        let _ = self.ctl_tx.send(Ctl::TapeStop);
+    }
+
     pub fn stop(&self) {
         let gen = self.next_gen();
         let _ = self.ctl_tx.send(Ctl::Stop { gen });
@@ -182,6 +246,28 @@ impl Controller {
 
     pub fn set_locked(&self, locked: bool) {
         let _ = self.ctl_tx.send(Ctl::SetLocked(locked));
+    }
+
+    /// Audio quality and performance snapshot. Resets the peak-load reading.
+    pub fn diagnostics(&self) -> Diagnostics {
+        let d = &self.shared.diag;
+        let peak = d.peak_load.get();
+        d.peak_load.set(0.0);
+        Diagnostics {
+            underruns: d.underruns.load(Relaxed),
+            missed_callbacks: d.missed_callbacks.load(Relaxed),
+            callbacks: d.callbacks.load(Relaxed),
+            peak_load: peak,
+            avg_load: d.avg_load.get(),
+            lufs_momentary: d.lufs_momentary.get(),
+            lufs_programme: d.lufs_programme.get(),
+            norm_gain_db: d.norm_gain_db.get(),
+            limiter_gr_db: d.limiter_gr_db.get(),
+            true_peak_db: d.true_peak_db.get(),
+            src_rate: d.src_rate.load(Relaxed),
+            out_rate: self.shared.out_rate.load(Relaxed),
+            bypass: self.params.bypass(),
+        }
     }
 
     pub fn status(&self) -> Status {
@@ -213,7 +299,8 @@ struct Core {
 fn build_core(out_rate: u32) -> Core {
     let params = Arc::new(Params::default());
     let shared = Arc::new(Shared::default());
-    let (ctl_tx, ctl_rx) = unbounded();
+    // Bounded (array-backed) so the audio thread never frees channel blocks.
+    let (ctl_tx, ctl_rx) = bounded(256);
     let (dec_tx, dec_rx) = unbounded();
     let (chunk_tx, chunk_rx) = bounded::<Chunk>(decoder::QUEUE_CHUNKS);
     let (recycle_tx, recycle_rx) = bounded(decoder::QUEUE_CHUNKS * 2);
@@ -246,6 +333,7 @@ pub struct Engine {
     renderer: Arc<Mutex<Renderer>>,
     output: Arc<Mutex<Option<output::Output>>>,
     device_pref: Arc<Mutex<Option<String>>>,
+    rate_pref: Arc<Mutex<Option<u32>>>,
     lost_tx: Sender<()>,
     events_tx: Sender<EngineEvent>,
     viz_enabled: Arc<AtomicBool>,
@@ -267,6 +355,7 @@ impl Engine {
         let (lost_tx, lost_rx) = bounded::<()>(4);
         let output: Arc<Mutex<Option<output::Output>>> = Arc::new(Mutex::new(None));
         let device_pref: Arc<Mutex<Option<String>>> = Arc::new(Mutex::new(None));
+        let rate_pref: Arc<Mutex<Option<u32>>> = Arc::new(Mutex::new(None));
         drop(core.dec_handle);
 
         // Event pump.
@@ -294,6 +383,7 @@ impl Engine {
             let renderer = renderer.clone();
             let output = output.clone();
             let pref = device_pref.clone();
+            let rpref = rate_pref.clone();
             let lost_tx2 = lost_tx.clone();
             let events = core.events_tx.clone();
             let running = running.clone();
@@ -306,8 +396,9 @@ impl Engine {
                             while lost_rx.try_recv().is_ok() {}
                             *output.lock() = None;
                             let want = pref.lock().clone();
-                            let res = output::open(want.as_deref(), renderer.clone(), lost_tx2.clone())
-                                .or_else(|_| output::open(None, renderer.clone(), lost_tx2.clone()));
+                            let rate = *rpref.lock();
+                            let res = output::open(want.as_deref(), rate, renderer.clone(), lost_tx2.clone())
+                                .or_else(|_| output::open(None, rate, renderer.clone(), lost_tx2.clone()));
                             match res {
                                 Ok(o) => {
                                     let _ = events.try_send(EngineEvent::DeviceChanged {
@@ -331,6 +422,7 @@ impl Engine {
             renderer,
             output,
             device_pref,
+            rate_pref,
             lost_tx,
             events_tx: core.events_tx,
             viz_enabled,
@@ -356,11 +448,32 @@ impl Engine {
         *self.device_pref.lock() = name.clone();
         // Drop the old stream first so exclusive drivers release the device.
         *self.output.lock() = None;
-        let o = output::open(name.as_deref(), self.renderer.clone(), self.lost_tx.clone())?;
+        let rate = *self.rate_pref.lock();
+        let o = output::open(name.as_deref(), rate, self.renderer.clone(), self.lost_tx.clone())?;
         let dname = o.device_name.clone();
         let _ = self.events_tx.try_send(EngineEvent::DeviceChanged { name: dname.clone(), rate: o.rate });
         *self.output.lock() = Some(o);
         Ok(dname)
+    }
+
+    /// Native-rate output: reopen the device at `rate` if it supports it (`None` = device rate).
+    /// Reopening briefly interrupts sound, so callers do this only when a new track is loaded.
+    /// Returns the rate the device actually runs at.
+    pub fn set_preferred_rate(&self, rate: Option<u32>) -> Result<u32, EngineError> {
+        let current = self.output.lock().as_ref().map(|o| o.rate);
+        let changed = *self.rate_pref.lock() != rate;
+        *self.rate_pref.lock() = rate;
+        let target_met = match (rate, current) {
+            (Some(r), Some(c)) => r == c,
+            (None, Some(_)) => !changed,
+            _ => false,
+        };
+        if target_met {
+            return Ok(current.unwrap_or(0));
+        }
+        let name = self.device_pref.lock().clone();
+        self.set_output_device(name)?;
+        Ok(self.output.lock().as_ref().map(|o| o.rate).unwrap_or(0))
     }
 
     pub fn current_device(&self) -> Option<String> {

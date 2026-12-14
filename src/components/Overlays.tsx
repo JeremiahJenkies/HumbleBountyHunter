@@ -1,19 +1,32 @@
 // Queue drawer, dialogs (add to playlist, new playlist, edit track) and the mini player window.
 import { AnimatePresence, motion } from "framer-motion";
 import { getCurrentWindow } from "@tauri-apps/api/window";
-import { GripVertical, Maximize2, Pause, Pin, PinOff, Play, Plus, SkipBack, SkipForward, Volume2, X } from "lucide-react";
+import { Check, GripVertical, Heart, Maximize2, Minus, Search, Pause, Pin, PinOff, Play, Plus, SkipBack, SkipForward, Volume2, X } from "lucide-react";
 import { useEffect, useState } from "react";
-import { api, emit, on, type AudioParams, type Playlist, type Status, type Track } from "../lib/api";
+import { api, emit, on, type AudioParams, type HistoryEntry, type Playlist, type Status, type Track } from "../lib/api";
 import { fmtSpeed, fmtTime } from "../lib/format";
 import { usePlayer } from "../store/player";
 import { toast, useUi } from "../store/ui";
 import { Artwork, Modal, Slider, Toggle } from "./ui";
+import { SmartPlaylistDialog } from "./SmartPlaylist";
 
 export function QueuePanel() {
   const open = useUi((s) => s.queueOpen);
   const { queue, order, pos, tracks, jumpTo, removeAt, moveInQueue, clearQueue } = usePlayer();
   const [dragFrom, setDragFrom] = useState<number | null>(null);
+  const [tab, setTab] = useState<"next" | "history">("next");
+  const [history, setHistory] = useState<HistoryEntry[]>([]);
   const current = usePlayer((s) => s.current);
+  useEffect(() => { if (open && tab === "history") api.history(30).then(setHistory).catch(() => {}); }, [open, tab, current?.id]);
+  const saveQueue = async () => {
+    const ids = [current?.id, ...upcoming.map((u) => u.t?.id)].filter((x): x is number => x != null);
+    if (!ids.length) return;
+    const id = await api.createPlaylist(`Queue ${new Date().toLocaleDateString()}`, Array.from(new Set(ids)));
+    useUi.getState().bumpLibrary();
+    toast(`Saved ${ids.length} songs as a playlist`, "success");
+    useUi.setState({ queueOpen: false });
+    useUi.getState().go({ name: "playlist", id });
+  };
   const upcoming = order.slice(pos + 1, pos + 300).map((qi, k) => ({ t: tracks[queue[qi]], oi: pos + 1 + k }));
   return (
     <AnimatePresence>
@@ -29,6 +42,7 @@ export function QueuePanel() {
           <div className="mb-3 flex items-center justify-between">
             <h2 className="font-display text-[16px] font-semibold">Queue</h2>
             <div className="flex items-center gap-1">
+              <button className="chip" onClick={saveQueue} title="Save now playing + up next as a playlist">Save</button>
               <button className="chip" onClick={clearQueue}>Clear</button>
               <button className="icon-btn" aria-label="Close queue" onClick={() => useUi.setState({ queueOpen: false })}><X className="h-4 w-4" /></button>
             </div>
@@ -45,7 +59,25 @@ export function QueuePanel() {
               </div>
             </>
           )}
-          <div className="label mb-2">Up next · {Math.max(0, order.length - pos - 1)}</div>
+          <div className="mb-2 flex gap-1.5">
+            <button className={`chip h-7 text-[12px] ${tab === "next" ? "chip-on" : ""}`} onClick={() => setTab("next")}>Up next · {Math.max(0, order.length - pos - 1)}</button>
+            <button className={`chip h-7 text-[12px] ${tab === "history" ? "chip-on" : ""}`} onClick={() => setTab("history")}>Recently played</button>
+          </div>
+          {tab === "history" ? (
+            <div className="-mx-1 flex-1 space-y-0.5 overflow-y-auto px-1">
+              {history.map((h, i) => (
+                <div key={`${h.playedAt}-${i}`} className="group flex items-center gap-2.5 rounded-xl px-1.5 py-1.5 hover:bg-white/[0.05]" onDoubleClick={() => usePlayer.getState().playTracks([h.track.id])}>
+                  <Artwork src={h.track.artwork} title={h.track.title} size={34} rounded="rounded-md" />
+                  <div className="min-w-0 flex-1">
+                    <div className="truncate text-[12.5px] font-medium">{h.track.title}</div>
+                    <div className="truncate text-[11.5px] text-white/40">{h.track.artist ?? h.track.scUser}</div>
+                  </div>
+                  <button className="icon-btn hidden h-7 w-7 group-hover:inline-flex" aria-label="Play next" title="Play next" onClick={() => usePlayer.getState().enqueue([h.track.id], true)}><Plus className="h-3.5 w-3.5" /></button>
+                </div>
+              ))}
+              {!history.length && <p className="px-2 py-6 text-center text-[12.5px] text-white/35">Nothing played yet.</p>}
+            </div>
+          ) : (
           <div className="-mx-1 flex-1 space-y-0.5 overflow-y-auto px-1">
             {upcoming.map(({ t, oi }) =>
               t ? (
@@ -71,6 +103,7 @@ export function QueuePanel() {
             )}
             {!upcoming.length && <p className="px-2 py-6 text-center text-[12.5px] text-white/35">Nothing queued. Right-click any track and choose “Add to queue”.</p>}
           </div>
+          )}
         </motion.aside>
       )}
     </AnimatePresence>
@@ -84,42 +117,131 @@ export function Dialogs() {
     <>
       <AddToPlaylist open={dialog?.kind === "addToPlaylist"} ids={dialog?.kind === "addToPlaylist" ? dialog.trackIds : []} onClose={close} />
       <NewPlaylist open={dialog?.kind === "newPlaylist"} ids={dialog?.kind === "newPlaylist" ? dialog.trackIds : undefined} onClose={close} />
+      <SmartPlaylistDialog open={dialog?.kind === "smartPlaylist"} id={dialog?.kind === "smartPlaylist" ? dialog.id : undefined}
+        initial={dialog?.kind === "smartPlaylist" && dialog.rules ? { name: dialog.name ?? "", rules: dialog.rules } : null} onClose={close} />
       <EditTrack open={dialog?.kind === "editTrack"} id={dialog?.kind === "editTrack" ? dialog.trackId : null} onClose={close} />
     </>
   );
 }
 
+/** "Add to playlist": search, new playlist, Saved in (with checks) and Recently updated, staged
+ *  until Done — like the reference design. Works for one track or a whole selection. */
 function AddToPlaylist({ open, ids, onClose }: { open: boolean; ids: number[]; onClose: () => void }) {
   const [lists, setLists] = useState<Playlist[]>([]);
-  useEffect(() => { if (open) api.playlists().then(setLists); }, [open]);
+  const [initial, setInitial] = useState<Record<string, "all" | "some" | "none">>({});
+  const [want, setWant] = useState<Record<string, boolean>>({});
+  const [q, setQ] = useState("");
+  const [creating, setCreating] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+
+  const load = async () => {
+    const [pls, mem, tracks] = await Promise.all([api.playlists(), api.playlistMembership(ids), api.tracksByIds(ids)]);
+    const init: Record<string, "all" | "some" | "none"> = {};
+    const favCount = tracks.filter((t) => t.favourite).length;
+    init.fav = favCount === 0 ? "none" : favCount === ids.length ? "all" : "some";
+    for (const p of pls) {
+      const c = mem.find((m) => m.playlistId === p.id)?.count ?? 0;
+      init[String(p.id)] = c === 0 ? "none" : c >= ids.length ? "all" : "some";
+    }
+    setLists(pls.filter((p) => !p.rules)); // smart playlists fill themselves
+    setInitial(init);
+    setWant({});
+  };
+  useEffect(() => { if (open && ids.length) { setQ(""); setCreating(null); load(); } }, [open, ids.join(",")]);
+
+  const state = (k: string): "all" | "some" | "none" => (k in want ? (want[k] ? "all" : "none") : initial[k] ?? "none");
+  const toggle = (k: string) => setWant((w) => ({ ...w, [k]: state(k) !== "all" }));
+  const changed = Object.entries(want).filter(([k, v]) => (v ? "all" : "none") !== initial[k]);
+
+  const done = async () => {
+    if (!changed.length) return onClose();
+    setBusy(true);
+    try {
+      let added = 0, removed = 0;
+      for (const [k, on] of changed) {
+        if (k === "fav") for (const id of ids) await api.setFavourite(id, on);
+        else await api.playlistSetMembership(Number(k), ids, on);
+        on ? added++ : removed++;
+      }
+      for (const id of ids) await usePlayer.getState().refreshTrack(id);
+      useUi.getState().bumpLibrary();
+      toast(added && removed ? "Playlists updated" : added ? `Added to ${added} playlist${added > 1 ? "s" : ""}` : `Removed from ${removed} playlist${removed > 1 ? "s" : ""}`, "success");
+      onClose();
+    } catch (e) {
+      toast(String(e), "error");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const create = async () => {
+    const name = (creating ?? "").trim() || "New playlist";
+    const id = await api.createPlaylist(name);
+    await load();
+    setWant((w) => ({ ...w, [String(id)]: true }));
+    setCreating(null);
+  };
+
+  const match = (name: string) => name.toLowerCase().includes(q.trim().toLowerCase());
+  const saved = lists.filter((p) => initial[String(p.id)] !== "none" && match(p.name));
+  const others = lists.filter((p) => initial[String(p.id)] === "none" && match(p.name)).sort((a, b) => b.updatedAt - a.updatedAt);
+  const favRow = match("Favourites") || match("Liked");
+
+  const Row = ({ k, title, sub, art }: { k: string; title: string; sub: string; art: React.ReactNode }) => {
+    const st = state(k);
+    return (
+      <button className="flex w-full items-center gap-3 rounded-xl px-2 py-1.5 text-left transition hover:bg-white/[0.06]" onClick={() => toggle(k)} role="checkbox" aria-checked={st === "all" ? true : st === "some" ? "mixed" : false}>
+        {art}
+        <span className="min-w-0 flex-1">
+          <span className="block truncate text-[13.5px] font-medium">{title}</span>
+          <span className="block truncate text-[11.5px] text-white/40">{sub}</span>
+        </span>
+        <span className={`grid h-5 w-5 shrink-0 place-items-center rounded-full border transition ${st === "none" ? "border-white/30" : "border-transparent bg-gradient-to-br from-accent to-accent2 shadow-glow"}`}>
+          {st === "all" && <Check className="h-3 w-3 text-white" strokeWidth={3} />}
+          {st === "some" && <Minus className="h-3 w-3 text-white" strokeWidth={3} />}
+        </span>
+      </button>
+    );
+  };
+
   return (
-    <Modal open={open} onClose={onClose} title={`Add ${ids.length} track${ids.length > 1 ? "s" : ""} to playlist`}>
-      <div className="max-h-[340px] space-y-1 overflow-y-auto">
-        <button className="flex w-full items-center gap-3 rounded-xl p-2 text-left hover:bg-white/[0.06]" onClick={() => useUi.setState({ dialog: { kind: "newPlaylist", trackIds: ids } })}>
-          <span className="grid h-10 w-10 place-items-center rounded-lg bg-gradient-to-br from-accent to-accent2"><Plus className="h-5 w-5" /></span>
-          <span className="font-medium">New playlist</span>
-        </button>
-        {lists.map((p) => (
-          <button
-            key={p.id}
-            className="flex w-full items-center gap-3 rounded-xl p-2 text-left hover:bg-white/[0.06]"
-            onClick={async () => {
-              await api.addToPlaylist(p.id, ids);
-              toast(`Added to ${p.name}`, "success");
-              useUi.getState().bumpLibrary();
-              onClose();
-            }}
-          >
-            <Artwork src={p.artworks[0]} title={p.name} size={40} />
-            <span className="min-w-0">
-              <span className="block truncate font-medium">{p.name}</span>
-              <span className="block text-[12px] text-white/40">{p.trackCount} tracks</span>
-            </span>
+    <Modal open={open} onClose={onClose} title="Add to playlist" width={340}>
+      <div className="-mt-1">
+        <div className="relative mb-2">
+          <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-white/35" />
+          <input autoFocus className="input h-9 pl-9 text-[13px]" placeholder="Find a playlist" value={q} onChange={(e) => setQ(e.target.value)} aria-label="Find a playlist" />
+        </div>
+        {creating == null ? (
+          <button className="flex w-full items-center gap-3 rounded-xl px-2 py-2 text-left text-[13.5px] font-medium hover:bg-white/[0.06]" onClick={() => setCreating(q.trim())}>
+            <Plus className="h-5 w-5" /> New playlist
           </button>
-        ))}
+        ) : (
+          <form className="flex gap-2 py-1" onSubmit={(e) => { e.preventDefault(); create(); }}>
+            <input autoFocus className="input h-9 text-[13px]" placeholder="Playlist name" value={creating} onChange={(e) => setCreating(e.target.value)} aria-label="New playlist name" />
+            <button className="btn-primary h-9" type="submit">Create</button>
+          </form>
+        )}
+        <div className="my-2 h-px bg-white/[0.07]" />
+        <div className="max-h-[340px] overflow-y-auto pr-1">
+          {(favRow && initial.fav !== "none") || saved.length ? <div className="px-2 pb-1 pt-1 text-[12px] font-semibold text-white/55">Saved in</div> : null}
+          {favRow && initial.fav !== "none" && <Row k="fav" title="Favourites" sub={`${ids.length > 1 ? `${ids.length} selected` : "Liked"}`} art={<FavArt />} />}
+          {saved.map((p) => <Row key={p.id} k={String(p.id)} title={p.name} sub={`${p.trackCount} song${p.trackCount === 1 ? "" : "s"}`} art={<Artwork src={p.artworks[0]} title={p.name} size={40} rounded="rounded-lg" />} />)}
+          {(favRow && initial.fav === "none") || others.length ? <div className="px-2 pb-1 pt-3 text-[12px] font-semibold text-white/55">Recently updated</div> : null}
+          {favRow && initial.fav === "none" && <Row k="fav" title="Favourites" sub="Liked" art={<FavArt />} />}
+          {others.map((p) => <Row key={p.id} k={String(p.id)} title={p.name} sub={`${p.trackCount} song${p.trackCount === 1 ? "" : "s"}`} art={<Artwork src={p.artworks[0]} title={p.name} size={40} rounded="rounded-lg" />} />)}
+          {!saved.length && !others.length && q && <div className="px-2 py-4 text-center text-[12.5px] text-white/40">No playlist called “{q}”</div>}
+        </div>
+        <div className="mt-3 flex justify-end gap-2">
+          <button className="btn" onClick={onClose}>Cancel</button>
+          {changed.length > 0 && <button className="btn-primary" disabled={busy} onClick={done}>Done</button>}
+        </div>
       </div>
     </Modal>
   );
+}
+
+function FavArt() {
+  return <span className="grid h-10 w-10 shrink-0 place-items-center rounded-lg bg-gradient-to-br from-accent to-accent2"><Heart className="h-4 w-4" fill="currentColor" /></span>;
 }
 
 function NewPlaylist({ open, ids, onClose }: { open: boolean; ids?: number[]; onClose: () => void }) {

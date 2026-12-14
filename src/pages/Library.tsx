@@ -1,9 +1,10 @@
 // Local library, playlists, favourites and history.
-import { ArrowDownUp, Clock, FolderPlus, Heart, ListMusic, Loader2, Pin, Play, Plus, RefreshCw, Shuffle, Trash2, Upload, X } from "lucide-react";
+import { ArrowDownUp, Clock, FolderPlus, Heart, ListMusic, Loader2, Pin, Play, Plus, RefreshCw, Shuffle, Trash2, Upload, Wand2, X } from "lucide-react";
 import { open } from "@tauri-apps/plugin-dialog";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { api, on, type Album, type Artist, type Genre, type HistoryEntry, type Playlist, type PlaylistEntry, type ScanProgress, type TrackQuery } from "../lib/api";
 import { fmtAgo, fmtLong, fmtSpeed, fmtTime } from "../lib/format";
+import { allPacks } from "./ViralAudio";
 import { usePlayer } from "../store/player";
 import { toast, useUi } from "../store/ui";
 import { TrackList, usePagedTracks } from "../components/TrackList";
@@ -171,6 +172,7 @@ export function PlaylistsPage() {
   return (
     <>
       <PageHeader title="Playlists" subtitle={`${lists.length} playlists`}>
+        <button className="btn" onClick={() => useUi.setState({ dialog: { kind: "smartPlaylist" } })}><Wand2 className="h-4 w-4" /> New smart playlist</button>
         <button className="btn-primary" onClick={() => useUi.setState({ dialog: { kind: "newPlaylist" } })}><Plus className="h-4 w-4" /> New playlist</button>
       </PageHeader>
       {lists.length ? (
@@ -228,17 +230,19 @@ export function PlaylistPage({ id }: { id: number }) {
             <h1 className="cursor-text font-display text-[34px] font-semibold leading-tight tracking-tight" onDoubleClick={() => setRenaming(true)} title="Double-click to rename">{meta.name}</h1>
           )}
           {meta.description && <p className="mt-1 text-[13px] text-white/55">{meta.description}</p>}
-          <div className="mt-1 text-[12.5px] text-white/45">{entries.length} tracks · {fmtLong(total)}</div>
+          <div className="mt-1 text-[12.5px] text-white/45">{meta.rules && <span className="mr-2 rounded-md bg-accent/20 px-1.5 py-px text-[10.5px] font-semibold uppercase text-accent2">Smart · updates itself</span>}{entries.length} tracks · {fmtLong(total)}</div>
           <div className="mt-4 flex flex-wrap gap-2">
-            <button className="btn-primary" disabled={!ids.length} onClick={() => play(ids, 0)}><Play className="h-4 w-4" fill="currentColor" /> Play</button>
-            <button className="btn" disabled={!ids.length} onClick={() => { const p = usePlayer.getState(); if (!p.shuffle) p.toggleShuffle(); play(ids, Math.floor(Math.random() * ids.length)); }}><Shuffle className="h-4 w-4" /> Shuffle</button>
-            <select className="input h-9 w-auto rounded-xl text-[12.5px]" value="" onChange={async (e) => { if (!e.target.value) return; const [by, d] = e.target.value.split(":"); await api.sortPlaylist(id, by, d === "desc"); reload(); }} aria-label="Sort playlist">
+            <button className="btn-primary" disabled={!ids.length} onClick={() => play(ids, 0, 0, { playlistId: id })}><Play className="h-4 w-4" fill="currentColor" /> Play</button>
+            <button className="btn" disabled={!ids.length} onClick={() => { const p = usePlayer.getState(); if (!p.shuffle) p.toggleShuffle(); play(ids, Math.floor(Math.random() * ids.length), 0, { playlistId: id }); }}><Shuffle className="h-4 w-4" /> Shuffle</button>
+            {meta.rules && <button className="btn" onClick={() => useUi.setState({ dialog: { kind: "smartPlaylist", id, name: meta.name, rules: meta.rules! } })}><Wand2 className="h-4 w-4" /> Edit rules</button>}
+            {!meta.rules && <select className="input h-9 w-auto rounded-xl text-[12.5px]" value="" onChange={async (e) => { if (!e.target.value) return; const [by, d] = e.target.value.split(":"); await api.sortPlaylist(id, by, d === "desc"); reload(); }} aria-label="Sort playlist">
               <option value="">Sort playlist…</option>
               <option value="title:asc">Title A–Z</option><option value="artist:asc">Artist A–Z</option><option value="album:asc">Album</option>
               <option value="duration:asc">Shortest first</option><option value="duration:desc">Longest first</option>
               <option value="added:desc">Recently added</option><option value="plays:desc">Most played</option>
-            </select>
+            </select>}
             <button className="btn" onClick={async () => { await api.updatePlaylist(id, { pinned: !meta.pinned }); useUi.getState().bumpLibrary(); }}><Pin className="h-4 w-4" /> {meta.pinned ? "Unpin" : "Pin"}</button>
+            <PlaylistSound playlistId={id} />
             <button className="btn hover:!bg-rose-500/20" onClick={async () => { await api.deletePlaylist(id); useUi.getState().bumpLibrary(); useUi.getState().go({ name: "playlists" }); toast(`Deleted “${meta.name}”`); }}><Trash2 className="h-4 w-4" /> Delete</button>
           </div>
         </div>
@@ -247,9 +251,9 @@ export function PlaylistPage({ id }: { id: number }) {
         <TrackList
           count={entries.length}
           getRow={(i) => entries[i]?.track}
-          onPlay={(i) => play(ids, i)}
+          onPlay={(i) => play(ids, i, 0, { playlistId: id })}
           getAllIds={async () => ids}
-          extraMenu={(t, i) => [
+          extraMenu={(t, i) => meta.rules ? [] : [
             { label: "Move up", disabled: i === 0, onClick: async () => { await api.movePlaylistEntry(id, i, i - 1); reload(); } },
             { label: "Move down", disabled: i === entries.length - 1, onClick: async () => { await api.movePlaylistEntry(id, i, i + 1); reload(); } },
             { label: "Remove from playlist", icon: <Trash2 className="h-4 w-4" />, danger: true, onClick: async () => { await api.removeFromPlaylist(id, [entries[i].entryId]); reload(); useUi.getState().bumpLibrary(); toast(`Removed “${t.title}”`); } },
@@ -316,5 +320,23 @@ export function RecentPage() {
         </section>
       ))}
     </div>
+  );
+}
+
+/** Link an Audio Pack to this playlist: it applies whenever the playlist plays. */
+function PlaylistSound({ playlistId }: { playlistId: number }) {
+  const { settings, setSetting } = useUi();
+  const linked = settings.playlistPacks[String(playlistId)] ?? "";
+  const set = (packId: string) => {
+    const next = { ...settings.playlistPacks };
+    if (packId) next[String(playlistId)] = packId;
+    else delete next[String(playlistId)];
+    setSetting("playlistPacks", next);
+  };
+  return (
+    <select className="input h-9 w-auto rounded-xl text-[12.5px]" value={linked} onChange={(e) => set(e.target.value)} aria-label="Playlist sound" title="Audio Pack used whenever this playlist plays">
+      <option value="">Sound: your current settings</option>
+      {allPacks().map((p) => <option key={p.id} value={p.id}>Sound: {p.name}</option>)}
+    </select>
   );
 }

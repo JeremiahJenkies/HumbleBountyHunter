@@ -96,8 +96,15 @@ pub fn library_clear_history(s: S) -> AppResult<()> {
 }
 
 #[tauri::command]
-pub fn library_record_play(s: S, track_id: i64, seconds: f64, speed: f64) -> AppResult<()> {
-    db::record_play(&s.db.lock(), track_id, seconds, speed)
+pub fn library_record_play(s: S, track_id: i64, seconds: f64, speed: f64, pack: Option<String>) -> AppResult<()> {
+    db::record_play_with(&s.db.lock(), track_id, seconds, speed, pack.as_deref().filter(|p| !p.is_empty()))
+}
+
+/// Listening summary for [start, end) (unix seconds). `tz_offset_min` = minutes east of UTC, so
+/// days and hours are the listener's own.
+#[tauri::command]
+pub fn listening_summary(s: S, start: i64, end: i64, tz_offset_min: Option<i64>) -> AppResult<crate::stats::Summary> {
+    crate::stats::summary(&s.db.lock(), start, end, tz_offset_min.unwrap_or(0))
 }
 
 #[tauri::command]
@@ -175,12 +182,15 @@ pub fn library_add_folders(app: AppHandle, s: S, paths: Vec<String>) -> AppResul
         }
     }
     start_scan(&app, folders, vec![], false);
+    refresh_watch(&s);
     Ok(())
 }
 
 #[tauri::command]
 pub fn library_remove_folder(s: S, id: i64, remove_tracks: bool) -> AppResult<()> {
-    db::remove_folder(&s.db.lock(), id, remove_tracks)
+    db::remove_folder(&s.db.lock(), id, remove_tracks)?;
+    refresh_watch(&s);
+    Ok(())
 }
 
 #[tauri::command]
@@ -275,6 +285,47 @@ pub fn playlist_add(s: S, id: i64, track_ids: Vec<i64>) -> AppResult<usize> {
     db::add_to_playlist(&s.db.lock(), id, &track_ids)
 }
 
+/// Create a smart playlist, or change an existing playlist's rules (None turns it back to normal).
+#[tauri::command]
+pub fn playlist_set_rules(s: S, id: Option<i64>, name: Option<String>, rules: Option<crate::smart::Rules>) -> AppResult<i64> {
+    let c = s.db.lock();
+    if let Some(r) = &rules {
+        crate::smart::tracks(&c, r)?; // validate before saving
+    }
+    let id = match id {
+        Some(id) => id,
+        None => db::create_playlist(&c, name.as_deref().unwrap_or("Smart playlist"), None)?,
+    };
+    db::set_playlist_rules(&c, id, rules.as_ref())?;
+    Ok(id)
+}
+
+/// Preview how many tracks a set of rules matches (for the rule builder).
+#[tauri::command]
+pub fn smart_preview(s: S, rules: crate::smart::Rules) -> AppResult<Vec<db::TrackRow>> {
+    let mut r = rules;
+    r.limit = Some(r.limit.unwrap_or(500).min(500));
+    crate::smart::tracks(&s.db.lock(), &r)
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Membership {
+    playlist_id: i64,
+    count: i64,
+}
+
+/// Which playlists already hold the given tracks (for the Add to playlist picker).
+#[tauri::command]
+pub fn playlist_membership(s: S, track_ids: Vec<i64>) -> AppResult<Vec<Membership>> {
+    Ok(db::playlist_membership(&s.db.lock(), &track_ids)?.into_iter().map(|(playlist_id, count)| Membership { playlist_id, count }).collect())
+}
+
+#[tauri::command]
+pub fn playlist_set_membership(s: S, id: i64, track_ids: Vec<i64>, on: bool) -> AppResult<()> {
+    db::set_playlist_membership(&s.db.lock(), id, &track_ids, on)
+}
+
 #[tauri::command]
 pub fn playlist_remove(s: S, id: i64, entry_ids: Vec<i64>) -> AppResult<()> {
     db::remove_from_playlist(&s.db.lock(), id, &entry_ids)
@@ -298,8 +349,36 @@ pub fn settings_get_all(s: S) -> AppResult<serde_json::Map<String, Value>> {
 }
 
 #[tauri::command]
-pub fn settings_set(s: S, key: String, value: Value) -> AppResult<()> {
-    db::setting_set(&s.db.lock(), &key, &value)
+pub fn settings_set(app: AppHandle, s: S, key: String, value: Value) -> AppResult<()> {
+    db::setting_set(&s.db.lock(), &key, &value)?;
+    if key == "watchFolders" {
+        set_watching(&app, value.as_bool().unwrap_or(true));
+    }
+    if key == "visualiserFps" || key == "liteMode" {
+        s.refresh_visualiser();
+    }
+    Ok(())
+}
+
+/// Start or stop watching library folders for new, changed, renamed and removed music.
+pub fn set_watching(app: &AppHandle, on: bool) {
+    let s = app.state::<AppState>();
+    let mut tx = s.watch_tx.lock();
+    if let Some(old) = tx.take() {
+        let _ = old.send(crate::watcher::WatchCmd::Stop);
+    }
+    if on {
+        let app2 = app.clone();
+        *tx = Some(crate::watcher::spawn(s.db_path.clone(), s.art_dir.clone(), move |ch| {
+            let _ = app2.emit("library-changed", ch);
+        }));
+    }
+}
+
+fn refresh_watch(s: &AppState) {
+    if let Some(tx) = s.watch_tx.lock().as_ref() {
+        let _ = tx.send(crate::watcher::WatchCmd::Refresh);
+    }
 }
 
 // ================================================================= player
@@ -343,6 +422,12 @@ pub struct LoadInfo {
     pub lock_reason: Option<String>,
     pub preview: bool,
     pub licence: Option<String>,
+    /// "local" | "soundcloud" | "jamendo"
+    pub provider: String,
+    /// The track's page on its provider (attribution link).
+    pub source_url: Option<String>,
+    /// Credit line the UI shows while it plays.
+    pub attribution: Option<String>,
 }
 
 async fn resolve_playable(s: &AppState, track: &db::TrackRow) -> AppResult<(PathBuf, LoadInfo)> {
@@ -364,6 +449,31 @@ async fn resolve_playable(s: &AppState, track: &db::TrackRow) -> AppResult<(Path
                 }),
                 preview,
                 licence: Some(soundcloud::license_label(track.sc_license.as_deref())),
+                provider: "soundcloud".into(),
+                source_url: track.sc_permalink.clone(),
+                attribution: track.sc_user.as_ref().map(|u| format!("by {u} on SoundCloud")),
+            },
+        ))
+    } else if track.source == "jamendo" {
+        let ext = db::external(&s.db.lock(), track.id)?.ok_or_else(|| AppError::msg("Jamendo track details missing"))?;
+        let licence: crate::providers::Licence = serde_json::from_value(ext.licence.clone()).unwrap_or_default();
+        let url = ext.audio_url.clone().ok_or_else(|| AppError::msg("Jamendo doesn't offer a stream for this track"))?;
+        let path = stream_buffer(s, "jamendo", &ext.ext_id, "mp3")?;
+        if !path.exists() {
+            s.jamendo.download_to(&url, &path).await?;
+        }
+        let allowed = licence.modification_allowed();
+        Ok((
+            path,
+            LoadInfo {
+                track_id: track.id,
+                locked: !allowed,
+                lock_reason: (!allowed).then(|| format!("Licence: {}. It doesn't allow adaptations, so it plays exactly as published.", licence.label)),
+                preview: false,
+                licence: Some(licence.label.clone()),
+                provider: "jamendo".into(),
+                source_url: ext.source_url.clone(),
+                attribution: ext.attribution.clone(),
             },
         ))
     } else {
@@ -371,8 +481,33 @@ async fn resolve_playable(s: &AppState, track: &db::TrackRow) -> AppResult<(Path
         if !Path::new(&p).exists() {
             return Err(AppError::msg(format!("File not found: {p}")));
         }
-        Ok((PathBuf::from(p), LoadInfo { track_id: track.id, locked: false, lock_reason: None, preview: false, licence: None }))
+        Ok((
+            PathBuf::from(p),
+            LoadInfo { track_id: track.id, locked: false, lock_reason: None, preview: false, licence: None, provider: "local".into(), source_url: None, attribution: None },
+        ))
     }
+}
+
+/// Temporary playback buffer for streamed audio. Providers like Jamendo allow caching only as far
+/// as needed to play, and no offline access: the buffer keeps the current and the previous
+/// stream, is never used for anything else, and is wiped at start-up.
+fn stream_buffer(s: &AppState, provider: &str, id: &str, ext: &str) -> AppResult<PathBuf> {
+    let dir = s.cache_dir.join("stream-buffer");
+    std::fs::create_dir_all(&dir)?;
+    let safe: String = id.chars().filter(|c| c.is_ascii_alphanumeric()).collect();
+    let path = dir.join(format!("{provider}-{safe}.{ext}"));
+    // Keep at most one other file (the one playing now while this one loads).
+    let mut others: Vec<(std::time::SystemTime, PathBuf)> = std::fs::read_dir(&dir)?
+        .filter_map(|e| e.ok())
+        .map(|e| e.path())
+        .filter(|p| p != &path)
+        .filter_map(|p| std::fs::metadata(&p).and_then(|m| m.modified()).ok().map(|t| (t, p)))
+        .collect();
+    others.sort_by(|a, b| b.0.cmp(&a.0));
+    for (_, p) in others.into_iter().skip(1) {
+        let _ = std::fs::remove_file(p);
+    }
+    Ok(path)
 }
 
 #[tauri::command]
@@ -380,6 +515,21 @@ pub async fn player_load(s: S<'_>, track_id: i64, start_secs: Option<f64>, autop
     let track = db::get_track(&s.db.lock(), track_id)?.ok_or_else(|| AppError::msg("track not found"))?;
     let (path, info) = resolve_playable(&s, &track).await?;
     s.current_track.store(track_id, Relaxed);
+    // Native sample-rate output: switch the device to the file's own rate (if it can) before
+    // loading, so nothing is resampled. Only on an explicit load, never mid-track.
+    let match_rate = matches!(db::setting_get(&s.db.lock(), "matchSourceRate"), Ok(Some(Value::Bool(true))));
+    let want = if match_rate {
+        let p = path.clone();
+        tauri::async_runtime::spawn_blocking(move || sonora_engine::probe_info(&p).ok().and_then(|i| i.sample_rate))
+            .await
+            .ok()
+            .flatten()
+    } else {
+        None
+    };
+    if let Err(e) = s.engine.set_preferred_rate(want) {
+        log::warn!("sample-rate switch failed: {e}");
+    }
     s.engine.load(LoadRequest {
         path,
         track: track_id as u64,
@@ -409,6 +559,12 @@ pub fn player_toggle(s: S) -> bool {
         s.engine.play();
         true
     }
+}
+
+/// Pause with a tape-stop slowdown.
+#[tauri::command]
+pub fn player_tape_stop(s: S) {
+    s.engine.tape_stop();
 }
 
 #[tauri::command]
@@ -444,26 +600,7 @@ pub fn player_status(s: S) -> StatusPayload {
 
 pub fn apply_param(s: &AppState, key: &str, v: &Value) {
     let p = s.engine.params();
-    let f = || v.as_f64().unwrap_or(0.0) as f32;
-    let b = || v.as_bool().unwrap_or(false);
     match key {
-        "speed" => p.set_speed(f()),
-        "semitones" => p.set_semitones(f()),
-        "preservePitch" => p.set_preserve_pitch(b()),
-        "volume" => p.set_volume(f()),
-        "muted" => p.set_muted(b()),
-        "gainDb" => p.set_gain_db(f()),
-        "balance" => p.set_balance(f()),
-        "normalize" => p.set_normalize(b()),
-        "eqEnabled" => p.set_eq_enabled(b()),
-        "bassDb" => p.set_bass_db(f()),
-        "trebleDb" => p.set_treble_db(f()),
-        "reverbMix" => p.set_reverb_mix(f()),
-        "reverbSize" => p.set_reverb_size(f()),
-        "autopanRate" => p.set_autopan_rate(f()),
-        "autopanDepth" => p.set_autopan_depth(f()),
-        "lowpassHz" => p.set_lowpass_hz(f()),
-        "highpassHz" => p.set_highpass_hz(f()),
         "eq" => {
             if let Some(a) = v.as_array() {
                 for (i, x) in a.iter().take(10).enumerate() {
@@ -471,18 +608,38 @@ pub fn apply_param(s: &AppState, key: &str, v: &Value) {
                 }
             }
         }
-        _ => {}
+        // Every scalar (numbers and switches) goes through the engine's single name mapping.
+        _ => {
+            if let Some(n) = v.as_f64().or_else(|| v.as_bool().map(|b| if b { 1.0 } else { 0.0 })) {
+                p.set_by_name(key, n);
+            }
+        }
     }
 }
 
 pub fn params_json(s: &AppState) -> Value {
     let p = s.engine.params();
+    let mut v = params_core_json(p);
+    if let Value::Object(m) = &mut v {
+        for (i, (name, ..)) in sonora_engine::FX.iter().enumerate() {
+            m.insert((*name).to_string(), json!(p.fx(i)));
+        }
+    }
+    v
+}
+
+fn params_core_json(p: &sonora_engine::Params) -> Value {
     json!({
         "speed": p.speed(), "semitones": p.semitones(), "preservePitch": p.preserve_pitch(),
         "volume": p.volume(), "muted": p.muted(), "gainDb": p.gain_db(), "balance": p.balance(),
         "normalize": p.normalize(), "eqEnabled": p.eq_enabled(), "eq": p.eq_bands(),
         "bassDb": p.bass_db(), "trebleDb": p.treble_db(), "reverbMix": p.reverb_mix(), "reverbSize": p.reverb_size(),
         "autopanRate": p.autopan_rate(), "autopanDepth": p.autopan_depth(), "lowpassHz": p.lowpass_hz(), "highpassHz": p.highpass_hz(),
+        "bypass": p.bypass(), "autoHeadroom": p.auto_headroom(), "eqParametric": p.eq_parametric(),
+        "peq": (0..sonora_engine::PEQ_BANDS).map(|i| {
+            let b = p.peq_band(i);
+            json!({ "enabled": b.enabled, "kind": b.kind.name(), "freq": b.freq, "gainDb": b.gain_db, "q": b.q })
+        }).collect::<Vec<_>>(),
     })
 }
 
@@ -490,7 +647,10 @@ pub fn params_json(s: &AppState) -> Value {
 pub fn restore_audio_settings(s: &AppState) {
     if let Ok(Some(Value::Object(m))) = db::setting_get(&s.db.lock(), "audio") {
         for (k, v) in m.iter() {
-            apply_param(s, k, v);
+            // "Original Audio" is a listening comparison, never restored at launch.
+            if k != "bypass" {
+                apply_param(s, k, v);
+            }
         }
     }
     // A configurable default speed for new sessions.
@@ -527,12 +687,10 @@ pub fn player_get_params(s: S) -> Value {
     params_json(&s)
 }
 
-#[tauri::command]
-pub async fn player_waveform(s: S<'_>, track_id: i64, points: Option<usize>) -> AppResult<Vec<f32>> {
-    let points = points.unwrap_or(600);
-    let track = db::get_track(&s.db.lock(), track_id)?.ok_or_else(|| AppError::msg("track not found"))?;
-    let path = match (&track.path, &track.sc_urn) {
-        (Some(p), _) => PathBuf::from(p),
+/// The local file a track plays from (library file, or the cached SoundCloud stream).
+fn audio_path(s: &AppState, track: &db::TrackRow) -> AppResult<PathBuf> {
+    match (&track.path, &track.sc_urn) {
+        (Some(p), _) => Ok(PathBuf::from(p)),
         (None, Some(urn)) => {
             let safe: String = urn.chars().map(|c| if c.is_ascii_alphanumeric() { c } else { '_' }).collect();
             let dir = s.cache_dir.join("soundcloud");
@@ -540,10 +698,62 @@ pub async fn player_waveform(s: S<'_>, track_id: i64, points: Option<usize>) -> 
                 .iter()
                 .flat_map(|e| [dir.join(format!("{safe}.{e}")), dir.join(format!("{safe}-preview.{e}"))])
                 .find(|p| p.exists())
-                .ok_or_else(|| AppError::msg("not cached yet"))?
+                .ok_or_else(|| AppError::msg("not cached yet"))
         }
-        _ => return Err(AppError::msg("no audio")),
-    };
+        _ => Err(AppError::msg("no audio")),
+    }
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TrackInfoPayload {
+    codec: String,
+    codec_long: String,
+    sample_rate: Option<u32>,
+    bits_per_sample: Option<u32>,
+    channels: Option<usize>,
+    avg_kbps: Option<u32>,
+    lossless: bool,
+}
+
+/// Real format details of a track's audio file (nothing guessed).
+#[tauri::command]
+pub async fn audio_track_info(s: S<'_>, track_id: i64) -> AppResult<TrackInfoPayload> {
+    let track = db::get_track(&s.db.lock(), track_id)?.ok_or_else(|| AppError::msg("track not found"))?;
+    let path = audio_path(&s, &track)?;
+    let i = tauri::async_runtime::spawn_blocking(move || sonora_engine::probe_info(&path))
+        .await
+        .map_err(|e| AppError::msg(e.to_string()))??;
+    Ok(TrackInfoPayload {
+        codec: i.codec,
+        codec_long: i.codec_long,
+        sample_rate: i.sample_rate,
+        bits_per_sample: i.bits_per_sample,
+        channels: i.channels,
+        avg_kbps: i.avg_kbps,
+        lossless: i.lossless,
+    })
+}
+
+#[derive(Serialize)]
+pub struct EqResponse {
+    freqs: Vec<f32>,
+    db: Vec<f32>,
+}
+
+/// The EQ/tone curve for the current settings, from the same filter designs the engine runs.
+#[tauri::command]
+pub fn eq_response(s: S, points: Option<usize>) -> EqResponse {
+    let freqs = sonora_engine::tone::log_freqs(points.unwrap_or(240).clamp(16, 1024));
+    let db = sonora_engine::tone::response_curve(s.engine.params(), &freqs);
+    EqResponse { freqs, db }
+}
+
+#[tauri::command]
+pub async fn player_waveform(s: S<'_>, track_id: i64, points: Option<usize>) -> AppResult<Vec<f32>> {
+    let points = points.unwrap_or(600);
+    let track = db::get_track(&s.db.lock(), track_id)?.ok_or_else(|| AppError::msg("track not found"))?;
+    let path = audio_path(&s, &track)?;
     let key = format!("{}-{}", blake3::hash(path.to_string_lossy().as_bytes()).to_hex(), points);
     let cache = s.cache_dir.join("waveforms").join(format!("{}.json", &key[..40]));
     if let Ok(txt) = std::fs::read_to_string(&cache) {
@@ -576,6 +786,51 @@ pub fn audio_set_device(s: S, name: Option<String>) -> AppResult<String> {
     let n = s.engine.set_output_device(name.clone().filter(|n| !n.is_empty()))?;
     db::setting_set(&s.db.lock(), "outputDevice", &json!(name.unwrap_or_default()))?;
     Ok(n)
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AudioDiagnostics {
+    device: Option<String>,
+    out_rate: u32,
+    src_rate: u32,
+    underruns: u64,
+    missed_callbacks: u64,
+    callbacks: u64,
+    peak_load: f32,
+    avg_load: f32,
+    lufs_momentary: f32,
+    lufs_programme: f32,
+    norm_gain_db: f32,
+    limiter_gr_db: f32,
+    true_peak_db: f32,
+    bypass: bool,
+    target_lufs: f32,
+    ceiling_dbtp: f32,
+}
+
+/// Live audio quality and performance figures for the diagnostics panel.
+#[tauri::command]
+pub fn audio_diagnostics(s: S) -> AudioDiagnostics {
+    let d = s.engine.diagnostics();
+    AudioDiagnostics {
+        device: s.engine.current_device(),
+        out_rate: d.out_rate,
+        src_rate: d.src_rate,
+        underruns: d.underruns,
+        missed_callbacks: d.missed_callbacks,
+        callbacks: d.callbacks,
+        peak_load: d.peak_load,
+        avg_load: d.avg_load,
+        lufs_momentary: d.lufs_momentary,
+        lufs_programme: d.lufs_programme,
+        norm_gain_db: d.norm_gain_db,
+        limiter_gr_db: d.limiter_gr_db,
+        true_peak_db: d.true_peak_db,
+        bypass: d.bypass,
+        target_lufs: sonora_engine::dsp::TARGET_LUFS,
+        ceiling_dbtp: sonora_engine::dsp::CEILING_DBTP,
+    }
 }
 
 #[tauri::command]
@@ -840,4 +1095,485 @@ pub fn app_info(app: AppHandle, s: S) -> Value {
 #[tauri::command]
 pub fn tray_now_playing(app: AppHandle, text: String) {
     crate::tray::set_tooltip(&app, &text);
+}
+
+// ============================================================ providers, search, discover
+
+use crate::providers::{self, jamendo, Licence, ProviderInfo, UnifiedTrack};
+
+fn local_view(t: &db::TrackRow) -> UnifiedTrack {
+    UnifiedTrack {
+        id: format!("local:{}", t.id),
+        provider_id: "local".into(),
+        provider_name: "Your library".into(),
+        ext_id: t.id.to_string(),
+        title: t.title.clone(),
+        artist: t.artist.clone(),
+        album: t.album.clone(),
+        artwork: t.artwork.clone(),
+        duration: Some(t.duration).filter(|d| *d > 0.0),
+        genre: t.genre.clone(),
+        release_date: t.year.map(|y| y.to_string()),
+        source_url: None,
+        playback_ref: Some(format!("library:{}", t.id)),
+        licence: Licence { label: "Your file".into(), playback_allowed: true, derivatives: Some(true), ..Default::default() },
+        attribution: None,
+        availability: "playable".into(),
+        audio_format: t.path.as_deref().and_then(|p| Path::new(p).extension()).map(|e| e.to_string_lossy().to_uppercase()),
+        library_id: Some(t.id),
+        also_on: vec![],
+        raw: None,
+    }
+}
+
+/// A remembered external track (Jamendo, SoundCloud) as a unified track.
+fn row_view(c: &rusqlite::Connection, t: &db::TrackRow) -> UnifiedTrack {
+    if t.source == "local" {
+        return local_view(t);
+    }
+    let mut u = local_view(t);
+    u.provider_id = t.source.clone();
+    u.provider_name = if t.source == "soundcloud" { "SoundCloud".into() } else if t.source == "jamendo" { "Jamendo".into() } else { t.source.clone() };
+    u.audio_format = None;
+    if let Ok(Some(ext)) = db::external(c, t.id) {
+        u.id = format!("{}:{}", ext.provider, ext.ext_id);
+        u.ext_id = ext.ext_id;
+        u.source_url = ext.source_url;
+        u.playback_ref = ext.audio_url;
+        u.attribution = ext.attribution;
+        u.licence = serde_json::from_value(ext.licence).unwrap_or_default();
+    } else if t.source == "soundcloud" {
+        u.id = format!("soundcloud:{}", t.sc_urn.clone().unwrap_or_default());
+        u.artist = t.sc_user.clone();
+        u.source_url = t.sc_permalink.clone();
+        u.licence = Licence {
+            label: soundcloud::license_label(t.sc_license.as_deref()),
+            playback_allowed: true,
+            derivatives: Some(license_allows_modification(t.sc_license.as_deref())),
+            ..Default::default()
+        };
+        u.attribution = t.sc_user.as_ref().map(|x| format!("by {x} on SoundCloud"));
+    }
+    u
+}
+
+fn sc_unified(v: &Value) -> UnifiedTrack {
+    let view = sc_track_view(v);
+    let urn = view["urn"].as_str().unwrap_or_default().to_string();
+    let user = view["user"].as_str().map(String::from);
+    UnifiedTrack {
+        id: format!("soundcloud:{urn}"),
+        provider_id: "soundcloud".into(),
+        provider_name: "SoundCloud".into(),
+        ext_id: urn.clone(),
+        title: view["title"].as_str().unwrap_or("Untitled").to_string(),
+        attribution: user.as_ref().map(|u| format!("by {u} on SoundCloud")),
+        artist: user,
+        album: None,
+        artwork: view["artwork"].as_str().map(String::from),
+        duration: view["duration"].as_f64().filter(|d| *d > 0.0),
+        genre: view["genre"].as_str().filter(|g| !g.is_empty()).map(String::from),
+        release_date: view["createdAt"].as_str().map(|d| d.chars().take(10).collect()),
+        source_url: view["permalink"].as_str().map(String::from),
+        playback_ref: Some(urn),
+        licence: Licence {
+            label: view["licenseLabel"].as_str().unwrap_or("All rights reserved").to_string(),
+            playback_allowed: matches!(view["availability"].as_str(), Some("playable" | "preview")),
+            derivatives: Some(view["modifiable"].as_bool().unwrap_or(false)),
+            ..Default::default()
+        },
+        availability: view["availability"].as_str().unwrap_or("unavailable").to_string(),
+        audio_format: None,
+        library_id: None,
+        also_on: vec![],
+        raw: Some(view),
+    }
+}
+
+async fn sc_ready(s: &AppState) -> bool {
+    s.sc.status().await.has_credentials
+}
+
+#[tauri::command]
+pub async fn providers_list(s: S<'_>) -> AppResult<Vec<ProviderInfo>> {
+    let sc = sc_ready(&s).await;
+    Ok(vec![
+        ProviderInfo { id: "local", name: "Your library", connected: true, needs: None, can_search: true, can_play: true, can_modify_audio: "always" },
+        ProviderInfo {
+            id: "soundcloud",
+            name: "SoundCloud",
+            connected: sc,
+            needs: (!sc).then(|| "SoundCloud app credentials (registration needs SoundCloud Artist Pro)".to_string()),
+            can_search: true,
+            can_play: true,
+            can_modify_audio: "when the licence allows",
+        },
+        ProviderInfo {
+            id: "jamendo",
+            name: "Jamendo",
+            connected: s.jamendo.configured(),
+            needs: (!s.jamendo.configured()).then(|| "a free Jamendo API client ID".to_string()),
+            can_search: true,
+            can_play: true,
+            can_modify_audio: "unless the licence is No-Derivatives",
+        },
+        ProviderInfo { id: "uploads", name: "Artist uploads", connected: false, needs: Some("planned".into()), can_search: false, can_play: false, can_modify_audio: "planned" },
+    ])
+}
+
+/// Save a Jamendo client ID after checking it with one API request. Empty clears it.
+#[tauri::command]
+pub async fn jamendo_set_client_id(s: S<'_>, client_id: Option<String>) -> AppResult<bool> {
+    let id = client_id.map(|x| x.trim().to_string()).filter(|x| !x.is_empty());
+    let previous = db::setting_get(&s.db.lock(), "jamendoClientId").ok().flatten().and_then(|v| v.as_str().map(String::from));
+    s.jamendo.set_client_id(id.clone());
+    if id.is_some() {
+        if let Err(e) = s.jamendo.verify().await {
+            s.jamendo.set_client_id(previous);
+            return Err(e);
+        }
+    }
+    db::setting_set(&s.db.lock(), "jamendoClientId", &json!(id.clone().unwrap_or_default()))?;
+    Ok(id.is_some())
+}
+
+#[derive(Serialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct SearchResult {
+    tracks: Vec<UnifiedTrack>,
+    artists: Vec<Value>,
+    albums: Vec<Value>,
+    /// provider id -> error message (one failing provider never hides the others)
+    errors: std::collections::HashMap<String, String>,
+    /// providers that may have another page
+    more: Vec<String>,
+}
+
+fn attach_library_ids(s: &AppState, tracks: &mut [UnifiedTrack]) {
+    let keys: Vec<(String, String)> = tracks.iter().filter(|t| t.provider_id == "jamendo").map(|t| (t.provider_id.clone(), t.ext_id.clone())).collect();
+    if let Ok(map) = db::external_ids(&s.db.lock(), &keys) {
+        for t in tracks.iter_mut() {
+            if let Some(id) = map.get(&t.id) {
+                t.library_id = Some(*id);
+            }
+        }
+    }
+}
+
+/// One search across every connected provider. `kind`: tracks | artists | albums.
+#[tauri::command]
+pub async fn search_all(
+    s: S<'_>,
+    q: String,
+    kind: Option<String>,
+    providers: Option<Vec<String>>,
+    genre: Option<String>,
+    page: Option<i64>,
+) -> AppResult<SearchResult> {
+    const PAGE: i64 = 30;
+    let kind = kind.unwrap_or_else(|| "tracks".into());
+    let page = page.unwrap_or(0).max(0);
+    let want = |p: &str| providers.as_ref().map_or(true, |v| v.iter().any(|x| x == p));
+    let q = q.trim().to_string();
+    let mut out = SearchResult::default();
+    if q.is_empty() && genre.is_none() {
+        return Ok(out);
+    }
+
+    let local_fut = async {
+        if !want("local") || kind != "tracks" {
+            return None;
+        }
+        Some(db::search_local(&s.db.lock(), &q, genre.as_deref(), PAGE, page * PAGE).map(|rows| rows.iter().map(local_view).collect::<Vec<_>>()))
+    };
+    let jam_fut = async {
+        if !want("jamendo") || !s.jamendo.configured() {
+            return None;
+        }
+        let mut p: Vec<(&str, String)> = vec![("limit", PAGE.to_string()), ("offset", (page * PAGE).to_string())];
+        if !q.is_empty() {
+            p.push(if kind == "tracks" { ("search", q.clone()) } else { ("namesearch", q.clone()) });
+        }
+        if let Some(g) = &genre {
+            p.push(("tags", g.to_lowercase()));
+            if q.is_empty() {
+                p.push(("order", "popularity_month".into()));
+            }
+        }
+        Some(match kind.as_str() {
+            "artists" => s.jamendo.get("artists", &p).await.map(|r| (vec![], r.iter().filter_map(|v| jamendo::map_entity("artist", v)).collect())),
+            "albums" => s.jamendo.get("albums", &[p.clone(), vec![("imagesize", "300".into())]].concat()).await.map(|r| (vec![], r.iter().filter_map(|v| jamendo::map_entity("album", v)).collect())),
+            _ => s.jamendo.tracks(&p).await.map(|t| (t, vec![])),
+        })
+    };
+    let sc_fut = async {
+        if !want("soundcloud") || kind != "tracks" || q.is_empty() || !sc_ready(&s).await {
+            return None;
+        }
+        Some(s.sc.search("tracks", &q, genre.as_deref(), None).await.map(|res| {
+            res["collection"].as_array().map(|a| a.iter().map(sc_unified).collect::<Vec<_>>()).unwrap_or_default()
+        }))
+    };
+    let (local, jam, sc) = futures::join!(local_fut, jam_fut, sc_fut);
+
+    let mut tracks = vec![];
+    match local {
+        Some(Ok(t)) => {
+            if t.len() as i64 == PAGE {
+                out.more.push("local".into());
+            }
+            tracks.extend(t)
+        }
+        Some(Err(e)) => {
+            out.errors.insert("local".into(), e.to_string());
+        }
+        None => {}
+    }
+    match jam {
+        Some(Ok((t, ents))) => {
+            if t.len() as i64 == PAGE || ents.len() as i64 == PAGE {
+                out.more.push("jamendo".into());
+            }
+            tracks.extend(t);
+            if kind == "artists" {
+                out.artists = ents;
+            } else {
+                out.albums = ents;
+            }
+        }
+        Some(Err(e)) => {
+            out.errors.insert("jamendo".into(), e.to_string());
+        }
+        None => {}
+    }
+    match sc {
+        Some(Ok(t)) => tracks.extend(t),
+        Some(Err(e)) => {
+            out.errors.insert("soundcloud".into(), e.to_string());
+        }
+        None => {}
+    }
+    attach_library_ids(&s, &mut tracks);
+    out.tracks = providers::dedupe(tracks);
+    Ok(out)
+}
+
+/// Instant suggestions from the local library (titles and artists), as you type.
+#[tauri::command]
+pub fn search_suggest(s: S, q: String) -> AppResult<Vec<String>> {
+    let q = q.trim();
+    if q.len() < 2 {
+        return Ok(vec![]);
+    }
+    let rows = db::search_local(&s.db.lock(), q, None, 12, 0)?;
+    let mut out: Vec<String> = vec![];
+    for r in rows {
+        for cand in [Some(r.title.clone()), r.artist.clone()].into_iter().flatten() {
+            if cand.to_lowercase().contains(&q.to_lowercase()) && !out.iter().any(|x| x.eq_ignore_ascii_case(&cand)) {
+                out.push(cand);
+            }
+        }
+    }
+    out.truncate(8);
+    Ok(out)
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DiscoverSection {
+    id: String,
+    title: String,
+    subtitle: String,
+    provider: String,
+    tracks: Vec<UnifiedTrack>,
+    error: Option<String>,
+}
+
+/// The Discover page. Only real catalogue data: Jamendo's own popularity ordering, the local
+/// library and your listening history. No invented counts or trends.
+#[tauri::command]
+pub async fn discover_sections(s: S<'_>) -> AppResult<Value> {
+    let jam = s.jamendo.configured();
+    let genres = db::top_genres(&s.db.lock(), 3).unwrap_or_default();
+    let tag_sets: Vec<(&str, &str, &str, Vec<(&str, String)>)> = vec![
+        ("trending", "Trending Independent Music", "Most popular on Jamendo this week", vec![("order", "popularity_week".into())]),
+        ("new", "Recently Added", "Newest releases on Jamendo", vec![("order", "releasedate_desc".into())]),
+        ("electronic", "Popular Electronic", "Jamendo · electronic", vec![("tags", "electronic".into()), ("order", "popularity_month".into())]),
+        ("hiphop", "Hip-Hop", "Jamendo · hip-hop", vec![("tags", "hiphop".into()), ("order", "popularity_month".into())]),
+        ("phonk", "Phonk", "Jamendo · phonk", vec![("tags", "phonk".into()), ("order", "popularity_month".into())]),
+        ("pop", "Pop", "Jamendo · pop", vec![("tags", "pop".into()), ("order", "popularity_month".into())]),
+        ("rock", "Rock", "Jamendo · rock", vec![("tags", "rock".into()), ("order", "popularity_month".into())]),
+        ("ambient", "Ambient", "Jamendo · ambient", vec![("tags", "ambient".into()), ("order", "popularity_month".into())]),
+        ("classical", "Classical", "Jamendo · classical", vec![("tags", "classical".into()), ("order", "popularity_month".into())]),
+        ("instrumental", "Instrumental", "Jamendo · no vocals", vec![("vocalinstrumental", "instrumental".into()), ("order", "popularity_month".into())]),
+    ];
+    let jam_futs = tag_sets.iter().map(|(_, _, _, p)| {
+        let mut p = p.clone();
+        p.push(("limit", "16".into()));
+        let s = &s;
+        async move {
+            if jam {
+                Some(s.jamendo.tracks(&p).await)
+            } else {
+                None
+            }
+        }
+    });
+    let rec_fut = async {
+        if !jam || genres.is_empty() {
+            return None;
+        }
+        let tags = genres.iter().map(|g| g.to_lowercase().replace([' ', '-'], "")).collect::<Vec<_>>().join(" ");
+        Some(s.jamendo.tracks(&[("fuzzytags", tags), ("order", "popularity_month".into()), ("limit", "16".into())]).await)
+    };
+    let (results, rec) = futures::join!(futures::future::join_all(jam_futs), rec_fut);
+
+    let mut sections: Vec<DiscoverSection> = vec![];
+    // Recommended For You: your most-listened genres, from your library and (if set up) Jamendo.
+    {
+        let c = s.db.lock();
+        let mut tracks: Vec<UnifiedTrack> = vec![];
+        for g in &genres {
+            if let Ok(rows) = db::query_tracks(&c, &TrackQuery { genre: Some(g.clone()), source: Some("local".into()), sort: Some("plays".into()), desc: false, limit: Some(8), ..Default::default() }) {
+                tracks.extend(rows.rows.iter().filter(|t| t.play_count == 0).map(local_view));
+            }
+        }
+        drop(c);
+        let mut err = None;
+        match rec {
+            Some(Ok(t)) => tracks.extend(t),
+            Some(Err(e)) => err = Some(e.to_string()),
+            None => {}
+        }
+        attach_library_ids(&s, &mut tracks);
+        let subtitle = if genres.is_empty() {
+            "Listen to a few tracks and SONORA will learn what you like".to_string()
+        } else {
+            format!("Because you listen to {}", genres.join(", "))
+        };
+        sections.push(DiscoverSection { id: "for-you".into(), title: "Recommended For You".into(), subtitle, provider: "mixed".into(), tracks: providers::dedupe(tracks), error: err });
+    }
+    {
+        let c = s.db.lock();
+        let rows = db::recently_discovered(&c, 30, 16).unwrap_or_default();
+        let tracks = rows.iter().map(|r| row_view(&c, r)).collect();
+        sections.push(DiscoverSection { id: "discovered".into(), title: "Recently Discovered".into(), subtitle: "Streamed tracks you first played in the last 30 days".into(), provider: "mixed".into(), tracks, error: None });
+    }
+    for ((id, title, sub, _), r) in tag_sets.iter().zip(results) {
+        let (mut tracks, error) = match r {
+            Some(Ok(t)) => (t, None),
+            Some(Err(e)) => (vec![], Some(e.to_string())),
+            None => (vec![], None),
+        };
+        attach_library_ids(&s, &mut tracks);
+        sections.push(DiscoverSection { id: (*id).into(), title: (*title).into(), subtitle: (*sub).into(), provider: "jamendo".into(), tracks, error });
+    }
+    Ok(json!({ "jamendoReady": jam, "sections": sections }))
+}
+
+/// Remember streamed tracks (metadata + licence only) and return their library ids for playback.
+#[tauri::command]
+pub fn providers_remember(s: S, tracks: Vec<UnifiedTrack>) -> AppResult<Vec<i64>> {
+    let c = s.db.lock();
+    tracks
+        .iter()
+        .map(|t| match t.provider_id.as_str() {
+            "local" => t.library_id.ok_or_else(|| AppError::msg("missing library id")),
+            "jamendo" => {
+                if t.playback_ref.as_deref().map_or(true, |u| !u.starts_with("https://")) {
+                    return Err(AppError::msg(format!("“{}” has no stream on Jamendo", t.title)));
+                }
+                db::upsert_external(&c, t)
+            }
+            other => Err(AppError::msg(format!("{other} tracks are played through their own page"))),
+        })
+        .collect()
+}
+
+// ============================================================ discord
+
+#[tauri::command]
+pub fn discord_configure(s: S, enabled: bool, app_id: Option<String>) -> AppResult<()> {
+    let app_id = app_id.map(|x| x.trim().to_string()).filter(|x| !x.is_empty());
+    if let Some(id) = &app_id {
+        if !(id.len() >= 15 && id.chars().all(|c| c.is_ascii_digit())) {
+            return Err(AppError::msg("A Discord application ID is a long number (Developer Portal → your app → Application ID)"));
+        }
+    }
+    {
+        let c = s.db.lock();
+        db::setting_set(&c, "discordEnabled", &json!(enabled))?;
+        db::setting_set(&c, "discordAppId", &json!(app_id.clone().unwrap_or_default()))?;
+    }
+    let _ = s.discord.lock().send(crate::discord::Msg::Configure { enabled, app_id });
+    Ok(())
+}
+
+#[tauri::command]
+pub fn discord_presence(s: S, presence: Option<crate::discord::Presence>) {
+    let _ = s.discord.lock().send(crate::discord::Msg::Update(presence));
+}
+
+// ============================================================ phone remote & wi-fi sharing
+
+fn inbox_dir(app: &AppHandle) -> PathBuf {
+    app.path().audio_dir().unwrap_or_else(|_| app.state::<AppState>().data_dir.clone()).join("SONORA Inbox")
+}
+
+pub fn remote_start(app: &AppHandle) -> Result<crate::remote::RemoteInfo, String> {
+    let s = app.state::<AppState>();
+    if let Some(r) = s.remote.lock().as_ref() {
+        return Ok(r.info(&inbox_dir(app)));
+    }
+    let inbox = inbox_dir(app);
+    std::fs::create_dir_all(&inbox).map_err(|e| format!("Couldn't create {}: {e}", inbox.display()))?;
+    // The inbox is a normal library folder, so uploads are imported by the folder watcher.
+    {
+        let c = s.db.lock();
+        let p = inbox.to_string_lossy().to_string();
+        let known = db::folders(&c).map(|f| f.iter().any(|x| x.path == p)).unwrap_or(false);
+        if !known {
+            let _ = db::add_folder(&c, &p);
+        }
+    }
+    refresh_watch(&s);
+    let tokens: Vec<String> = db::setting_get(&s.db.lock(), "remoteTokens").ok().flatten()
+        .and_then(|v| serde_json::from_value(v).ok()).unwrap_or_default();
+    let r = crate::remote::Remote::start(app, tokens, inbox.clone())?;
+    let info = r.info(&inbox);
+    *s.remote.lock() = Some(r);
+    Ok(info)
+}
+
+#[tauri::command]
+pub fn remote_set(app: AppHandle, s: S, enabled: bool) -> AppResult<crate::remote::RemoteInfo> {
+    db::setting_set(&s.db.lock(), "remoteEnabled", &json!(enabled))?;
+    if enabled {
+        return remote_start(&app).map_err(AppError::msg);
+    }
+    if let Some(r) = s.remote.lock().take() {
+        r.stop();
+    }
+    Ok(crate::remote::RemoteInfo { running: false, url: None, pair_url: None, pin: None, qr_svg: None, devices: 0, inbox: Some(inbox_dir(&app).to_string_lossy().to_string()), error: None })
+}
+
+#[tauri::command]
+pub fn remote_info(app: AppHandle, s: S) -> crate::remote::RemoteInfo {
+    match s.remote.lock().as_ref() {
+        Some(r) => r.info(&inbox_dir(&app)),
+        None => crate::remote::RemoteInfo { running: false, url: None, pair_url: None, pin: None, qr_svg: None, devices: 0, inbox: Some(inbox_dir(&app).to_string_lossy().to_string()), error: None },
+    }
+}
+
+/// Unpair every phone (they'll need the PIN or QR code again).
+#[tauri::command]
+pub fn remote_forget(app: AppHandle, s: S) -> AppResult<crate::remote::RemoteInfo> {
+    db::setting_set(&s.db.lock(), "remoteTokens", &json!([]))?;
+    let running = s.remote.lock().take();
+    if let Some(r) = running {
+        r.stop();
+        std::thread::sleep(std::time::Duration::from_millis(500));
+        return remote_start(&app).map_err(AppError::msg);
+    }
+    Ok(remote_info(app.clone(), s))
 }

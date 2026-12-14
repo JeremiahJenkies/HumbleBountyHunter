@@ -73,14 +73,12 @@ export const EQ_PRESETS: Record<string, number[]> = {
 };
 
 import type { AudioParams } from "./api";
+import { PACK_BASE } from "./packs";
 
 export interface SoundPreset { id: string; name: string; desc: string; params: Partial<AudioParams> }
 
 /** Everything a preset resets before applying its own values. */
-export const PRESET_BASE: Partial<AudioParams> = {
-  speed: 1, semitones: 0, preservePitch: true, reverbMix: 0, reverbSize: 0.5, bassDb: 0, trebleDb: 0,
-  autopanRate: 0, autopanDepth: 1, lowpassHz: 20000, highpassHz: 20,
-};
+export const PRESET_BASE: Partial<AudioParams> = PACK_BASE;
 
 /** Popular edit styles from TikTok and YouTube, set from commonly published settings. */
 export const SOUND_PRESETS: SoundPreset[] = [

@@ -21,6 +21,12 @@ function useVizFeed() {
   }, []);
 }
 
+/** Subscribe to the engine's analysis frames; returns the shared, continuously updated holder. */
+export function useLiveSpectrum(): { frame: VizFrame | null; at: number } {
+  useVizFeed();
+  return latest;
+}
+
 function cssColor(name: string): [number, number, number] {
   const v = getComputedStyle(document.documentElement).getPropertyValue(name).trim().split(/\s+/).map(Number);
   return v.length === 3 ? (v as [number, number, number]) : [139, 92, 246];

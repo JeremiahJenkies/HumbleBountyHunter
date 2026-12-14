@@ -1,12 +1,12 @@
 // Settings: audio, appearance, gaming & shortcuts, library, SoundCloud, about.
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { disable as autostartOff, enable as autostartOn, isEnabled as autostartIs } from "@tauri-apps/plugin-autostart";
-import { Check, Cloud, ExternalLink, FolderOpen, Gamepad2, Info, Keyboard, Library, LogOut, Palette, RefreshCw, Speaker, Trash2 } from "lucide-react";
+import { Check, Cloud, Radio, Smartphone, ExternalLink, FolderOpen, Gamepad2, Info, Keyboard, Library, LogOut, Palette, RefreshCw, Speaker, Trash2 } from "lucide-react";
 import { useEffect, useState, type ReactNode } from "react";
-import { api, type Folder, type ScAccount, type ScStatus, type ShortcutConfig } from "../lib/api";
+import { api, on, type RemoteInfo, type ProviderInfo, type AudioDiagnostics, type TrackFileInfo, type Folder, type ScAccount, type ScStatus, type ShortcutConfig } from "../lib/api";
 import { fmtAgo, fmtSpeed, SPEED_PRESETS } from "../lib/format";
-import { usePlayer } from "../store/player";
-import { toast, useUi } from "../store/ui";
+import { audioEventLog, usePlayer } from "../store/player";
+import { toast, useUi, type Settings } from "../store/ui";
 import { Logo } from "../components/Chrome";
 import { Artwork, PageHeader, Slider, Toggle } from "../components/ui";
 import { pickFolders } from "./Home";
@@ -16,6 +16,8 @@ const SECTIONS = [
   { id: "appearance", label: "Appearance", icon: Palette },
   { id: "gaming", label: "Gaming & shortcuts", icon: Gamepad2 },
   { id: "library", label: "Library", icon: Library },
+  { id: "sources", label: "Sources & Discord", icon: Radio },
+  { id: "phone", label: "Phone & Wi-Fi", icon: Smartphone },
   { id: "soundcloud", label: "SoundCloud", icon: Cloud },
   { id: "about", label: "About", icon: Info },
 ];
@@ -57,6 +59,8 @@ export function SettingsPage() {
         {section === "appearance" && <AppearanceSettings />}
         {section === "gaming" && <GamingSettings />}
         {section === "library" && <LibrarySettings />}
+        {section === "sources" && <><SourcesSettings /><DiscordSettings /></>}
+        {section === "phone" && <PhoneSettings />}
         {section === "soundcloud" && <SoundCloudSettings />}
         {section === "about" && <About />}
       </div>
@@ -92,35 +96,283 @@ function AudioSettings() {
         </Line>
       </Card>
       <Card title="Quality & level">
-        <Line label="Volume normalisation" desc="Gradually evens out level differences between tracks."><Toggle label="Normalisation" on={p.params.normalize} onChange={(v) => p.setParams({ normalize: v })} /></Line>
-        <Line label="Pre-amp gain" desc={`${p.params.gainDb.toFixed(1)} dB — a soft limiter prevents clipping.`}><div className="w-[220px]"><Slider label="Pre-amp" min={-12} max={12} step={0.5} value={p.params.gainDb} onChange={(v) => p.setParams({ gainDb: v })} /></div></Line>
+        <Line label="Original Audio" desc="Bypass speed, pitch, EQ and effects to compare with the untouched track. Switching is click-free and never saved."><Toggle label="Original Audio" on={p.params.bypass} onChange={(v) => p.setParams({ bypass: v })} /></Line>
+        <Line label="Loudness normalisation" desc="Measures each track's loudness (ITU-R BS.1770 K-weighting with gating) and matches it to −14 LUFS. Limited to −12 / +6 dB."><Toggle label="Normalisation" on={p.params.normalize} onChange={(v) => p.setParams({ normalize: v })} /></Line>
+        <Line label="Match source sample rate" desc="When a new track starts, open the output at the file's own rate if your device supports it, so nothing is resampled. Windows shared mode often fixes the rate to the one set in Sound settings; then SONORA's high-quality resampler is used."><Toggle label="Match source sample rate" on={settings.matchSourceRate} onChange={(v) => setSetting("matchSourceRate", v)} /></Line>
+        <Line label="Automatic headroom" desc="Lowers the pre-amp by half of your largest EQ or bass boost so boosts stay clean instead of hitting the limiter."><Toggle label="Automatic headroom" on={p.params.autoHeadroom} onChange={(v) => p.setParams({ autoHeadroom: v })} /></Line>
+        <Line label="Pre-amp gain" desc={`${p.params.gainDb.toFixed(1)} dB — a −1 dBTP true-peak limiter prevents clipping without distorting.`}><div className="w-[220px]"><Slider label="Pre-amp" min={-12} max={12} step={0.5} value={p.params.gainDb} onChange={(v) => p.setParams({ gainDb: v })} /></div></Line>
         <Line label="Equalizer preferences" desc="Bands, presets, bass, treble and reverb."><button className="btn" onClick={() => useUi.getState().go({ name: "equalizer" })}>Open equalizer</button></Line>
+      </Card>
+      <DiagnosticsCard />
+    </>
+  );
+}
+
+const fmtDb = (v: number, unit: string) => (v <= -119 ? "—" : `${v > 0 ? "+" : ""}${v.toFixed(1)} ${unit}`);
+
+/** Live audio-quality and performance readout. Polls only while the Audio settings are open. */
+function DiagnosticsCard() {
+  const [d, setD] = useState<AudioDiagnostics | null>(null);
+  const [file, setFile] = useState<TrackFileInfo | null>(null);
+  const current = usePlayer((s) => s.current);
+  useEffect(() => {
+    setFile(null);
+    if (current) api.trackInfo(current.id).then(setFile).catch(() => {});
+  }, [current?.id]);
+  useEffect(() => {
+    let alive = true;
+    const tick = () => api.diagnostics().then((x) => alive && setD(x)).catch(() => {});
+    tick();
+    const id = window.setInterval(tick, 1000);
+    return () => { alive = false; window.clearInterval(id); };
+  }, []);
+  if (!d) return null;
+  const resampling = d.srcRate && d.srcRate !== d.outRate;
+  const fileText = file
+    ? [file.codec.toUpperCase(), file.sampleRate ? `${(file.sampleRate / 1000).toFixed(1)} kHz` : null, file.bitsPerSample ? `${file.bitsPerSample}-bit` : null,
+       file.channels ? (file.channels === 1 ? "mono" : file.channels === 2 ? "stereo" : `${file.channels} ch`) : null,
+       !file.lossless && file.avgKbps ? `~${file.avgKbps} kbps` : null].filter(Boolean).join(" · ")
+    : "—";
+  const copyReport = () => {
+    const report = { app: "SONORA", at: new Date().toISOString(), diagnostics: d, file, track: current ? { id: current.id, source: current.source } : null, events: audioEventLog };
+    navigator.clipboard.writeText(JSON.stringify(report, null, 2)).then(() => toast("Diagnostics copied", "info", 2000)).catch(() => toast("Couldn't copy", "error"));
+  };
+  const load = Math.round(d.peakLoad * 100);
+  const healthy = d.underruns === 0 && d.missedCallbacks === 0 && d.peakLoad < 0.7;
+  const stat = (label: string, value: string, warn = false) => (
+    <div className="rounded-2xl border border-white/[0.06] bg-white/[0.03] px-4 py-3">
+      <div className="text-[11px] uppercase tracking-wider text-white/40">{label}</div>
+      <div className={`mt-1 font-display text-[16px] font-semibold tabular-nums ${warn ? "text-amber-300" : ""}`}>{value}</div>
+    </div>
+  );
+  return (
+    <Card title="Audio diagnostics" desc={healthy ? "Playback is clean: no dropouts and plenty of processing headroom." : "Dropouts or high load detected — see below."}>
+      <div className="grid grid-cols-3 gap-3 py-2">
+        {stat("Output", `${(d.outRate / 1000).toFixed(1)} kHz`)}
+        {stat("Source", d.srcRate ? `${(d.srcRate / 1000).toFixed(1)} kHz` : "—")}
+        {stat("Resampling", resampling ? `${(d.srcRate / 1000).toFixed(1)} → ${(d.outRate / 1000).toFixed(1)} kHz` : d.srcRate ? "None (native rate)" : "—")}
+        <div className="col-span-3 rounded-2xl border border-white/[0.06] bg-white/[0.03] px-4 py-3">
+          <div className="text-[11px] uppercase tracking-wider text-white/40">Current file</div>
+          <div className="mt-1 text-[13.5px] font-medium">{fileText}{file?.lossless && <span className="ml-2 rounded-full bg-emerald-400/15 px-2 py-0.5 text-[10.5px] font-semibold text-emerald-300">Lossless</span>}</div>
+          <div className="mt-1 text-[11.5px] text-white/40">Chain: decode → {d.bypass ? "bypass (original)" : "time-stretch & pitch → tone / EQ → effects"} → loudness match → true-peak limiter → volume → {d.device ?? "output"}</div>
+        </div>
+        {stat("Mode", d.bypass ? "Original" : "Processed")}
+        {stat("Loudness (momentary)", fmtDb(d.lufsMomentary, "LUFS"))}
+        {stat("Loudness (track)", fmtDb(d.lufsProgramme, "LUFS"))}
+        {stat("Normalisation gain", `${d.normGainDb > 0 ? "+" : ""}${d.normGainDb.toFixed(1)} dB`)}
+        {stat("True peak (pre-limiter)", fmtDb(d.truePeakDb, "dBTP"), d.truePeakDb > d.ceilingDbtp)}
+        {stat("Limiter reduction", d.limiterGrDb < -0.05 ? `${d.limiterGrDb.toFixed(1)} dB` : "None", d.limiterGrDb < -3)}
+        {stat("Ceiling", `${d.ceilingDbtp.toFixed(1)} dBTP`)}
+        {stat("Audio thread load (peak)", `${load}%`, d.peakLoad > 0.7)}
+        {stat("Dropouts", `${d.underruns + d.missedCallbacks}`, d.underruns + d.missedCallbacks > 0)}
+        {stat("Device", d.device ?? "—")}
+      </div>
+      <div className="flex items-start justify-between gap-4 py-3">
+        <div className="min-w-0 flex-1">
+          <div className="text-[12px] font-medium text-white/70">Recent audio events</div>
+          {audioEventLog.length ? (
+            <ul className="mt-1 max-h-28 space-y-0.5 overflow-y-auto text-[11.5px] text-white/45">
+              {audioEventLog.slice(0, 8).map((e, i) => <li key={i}><span className="tabular-nums text-white/30">{new Date(e.at).toLocaleTimeString()}</span> {e.text}</li>)}
+            </ul>
+          ) : <div className="mt-1 text-[11.5px] text-white/35">No device changes or errors this session.</div>}
+        </div>
+        <button className="btn shrink-0" onClick={copyReport}>Copy report</button>
+      </div>
+    </Card>
+  );
+}
+
+/** Connected providers, and the Jamendo client ID. */
+function SourcesSettings() {
+  const [providers, setProviders] = useState<ProviderInfo[]>([]);
+  const [id, setId] = useState("");
+  const [busy, setBusy] = useState(false);
+  const reload = () => api.providers().then(setProviders).catch(() => {});
+  useEffect(() => { reload(); }, []);
+  const jam = providers.find((p) => p.id === "jamendo");
+  const save = async (value: string | null) => {
+    setBusy(true);
+    try {
+      const on = await api.jamendoSetClientId(value);
+      toast(on ? "Jamendo connected" : "Jamendo disconnected", "info", 2500);
+      setId("");
+      reload();
+    } catch (e) {
+      toast(String(e), "error", 6000);
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <>
+      <Card title="Music sources" desc="Search, Discover and playback use every connected source. A source is only listed as connected once it works.">
+        {providers.map((p) => (
+          <Line key={p.id} label={p.name} desc={p.connected ? `Connected · audio changes: ${p.canModifyAudio}` : p.needs === "planned" ? "Planned for a later version" : `Needs ${p.needs}`}>
+            <span className={`rounded-full px-2.5 py-1 text-[11.5px] font-semibold ${p.connected ? "bg-emerald-400/15 text-emerald-300" : "bg-white/[0.06] text-white/45"}`}>{p.connected ? "Connected" : "Not connected"}</span>
+          </Line>
+        ))}
+      </Card>
+      <Card title="Jamendo" desc="Free, legal independent music under Creative Commons licences, through Jamendo's official API. For non-commercial use. Audio is streamed and buffered only while it plays — never stored for offline use.">
+        <Line label="API client ID" desc={<>Create a free app at <button className="text-accent2 hover:underline" onClick={() => openUrl("https://devportal.jamendo.com/")}>devportal.jamendo.com</button> and paste its Client ID. SONORA checks it before saving.</>}>
+          <form className="flex gap-2" onSubmit={(e) => { e.preventDefault(); if (id.trim()) save(id.trim()); }}>
+            <input className="input w-[220px]" placeholder={jam?.connected ? "•••••••• (saved)" : "Client ID"} value={id} onChange={(e) => setId(e.target.value)} aria-label="Jamendo client ID" />
+            <button className="btn-primary" disabled={busy || !id.trim()} type="submit">{busy ? "Checking…" : "Save"}</button>
+            {jam?.connected && <button className="btn" type="button" disabled={busy} onClick={() => save(null)}>Disconnect</button>}
+          </form>
+        </Line>
+        <Line label="Licences" desc="Every Jamendo track keeps its Creative Commons licence, artist credit and a link to its Jamendo page. No-Derivatives (ND) tracks play exactly as published, without speed, pitch or effects.">
+          <span className="text-[12px] text-white/40">Automatic</span>
+        </Line>
       </Card>
     </>
   );
 }
 
+/** Phone remote and Wi-Fi file sharing (local network only). */
+function PhoneSettings() {
+  const [info, setInfo] = useState<RemoteInfo | null>(null);
+  const [busy, setBusy] = useState(false);
+  const reload = () => api.remoteInfo().then(setInfo).catch(() => {});
+  useEffect(() => {
+    reload();
+    const u = on("remote-paired", reload);
+    return () => { u.then((f) => f()); };
+  }, []);
+  const set = async (v: boolean) => {
+    setBusy(true);
+    try { setInfo(await api.remoteSet(v)); } catch (e) { toast(String(e), "error", 7000); } finally { setBusy(false); }
+  };
+  const on_ = !!info?.running;
+  return (
+    <>
+      <Card title="Phone & Wi-Fi" desc="Use your phone as a remote and send songs between your phone and PC over your home Wi-Fi. Everything stays on your network — no internet or account.">
+        <Line label="Phone remote & file sharing" desc={on_ ? `Running at ${info?.url}` : "Off. When you turn it on, Windows may ask to allow SONORA on private networks — choose Allow."}>
+          <Toggle label="Phone remote" on={on_} onChange={(v) => !busy && set(v)} />
+        </Line>
+      </Card>
+      {on_ && info && (
+        <Card title="Connect your phone" desc="Phone and PC must be on the same Wi-Fi.">
+          <div className="grid gap-6 py-3 md:grid-cols-[240px_1fr]">
+            <div className="rounded-2xl bg-white p-2.5 [&_svg]:h-auto [&_svg]:w-full" aria-label="QR code to connect your phone" dangerouslySetInnerHTML={{ __html: info.qrSvg ?? "" }} />
+            <div className="space-y-4">
+              <div><div className="label">1 · Scan the QR code</div><div className="text-[13px] text-white/60">Open your phone camera and tap the link. It connects instantly.</div></div>
+              <div><div className="label">…or open this address on your phone</div><div className="mt-1 font-mono text-[15px] text-accent2">{info.url}</div><div className="text-[12.5px] text-white/50">and enter the PIN</div>
+                <div className="mt-1 font-display text-[30px] font-semibold tracking-[0.35em] grad-text">{info.pin}</div></div>
+              <div className="text-[12.5px] text-white/50">Tip: on the phone, use “Add to Home Screen” to get SONORA Remote as an app.</div>
+            </div>
+          </div>
+          <Line label="Connected phones" desc={info.devices ? `${info.devices} device${info.devices > 1 ? "s" : ""} paired. Forgetting them makes every phone pair again.` : "None yet."}>
+            <button className="btn" disabled={!info.devices || busy} onClick={async () => { setInfo(await api.remoteForget()); toast("All phones disconnected"); }}>Forget all</button>
+          </Line>
+          <Line label="Songs from your phone go to" desc="This folder is part of your library, so sent songs show up automatically.">
+            <span className="max-w-[320px] truncate text-[12px] text-white/50" title={info.inbox ?? ""}>{info.inbox}</span>
+          </Line>
+          <Line label="What phones can do" desc="Play, pause, skip, seek, speed, volume, Original A/B, Audio Packs, favourite, search and play your library, send songs to the PC, and save your own local songs to the phone. Jamendo and SoundCloud streams are never shared.">
+            <span />
+          </Line>
+        </Card>
+      )}
+    </>
+  );
+}
+
+/** Discord Rich Presence ("Listening to SONORA"). */
+function DiscordSettings() {
+  const { settings: s } = useUi();
+  const [id, setId] = useState(s.discordAppId);
+  const [on, setOn] = useState(s.discordEnabled);
+  const apply = async (enabled: boolean, appId: string) => {
+    try {
+      await api.discordConfigure(enabled, appId || null);
+      useUi.setState((st) => ({ settings: { ...st.settings, discordEnabled: enabled, discordAppId: appId } }));
+      setOn(enabled);
+      toast(enabled ? "Discord status on — it appears while Discord is open" : "Discord status off", "info", 2500);
+    } catch (e) {
+      toast(String(e), "error", 6000);
+    }
+  };
+  return (
+    <Card title="Discord" desc="Show what you're listening to on your Discord profile: song, artist, your Audio Pack and speed, with a live progress bar. Uses the Discord app on this PC; nothing else is shared.">
+      <Line label="Show on Discord" desc={id ? "Updates within a few seconds; clears when you pause." : "Add an application ID first."}>
+        <Toggle label="Discord Rich Presence" on={on} onChange={(v) => id ? apply(v, id) : toast("Add your Discord application ID first", "error")} />
+      </Line>
+      <Line label="Discord application ID" desc={<>At <button className="text-accent2 hover:underline" onClick={() => openUrl("https://discord.com/developers/applications")}>discord.com/developers</button> create an app named SONORA (that name shows as “Listening to SONORA”), copy its Application ID. Optional: under Rich Presence → Art Assets upload an image named <code>sonora</code>.</>}>
+        <form className="flex gap-2" onSubmit={(e) => { e.preventDefault(); apply(true, id.trim()); }}>
+          <input className="input w-[200px]" inputMode="numeric" placeholder="e.g. 1234567890123456789" value={id} onChange={(e) => setId(e.target.value.replace(/[^0-9]/g, ""))} aria-label="Discord application ID" />
+          <button className="btn-primary" type="submit" disabled={!id.trim()}>Save</button>
+        </form>
+      </Line>
+    </Card>
+  );
+}
+
 function AppearanceSettings() {
   const { settings: s, setSetting } = useUi();
-  const accents = [["violet", "#8b5cf6", "#38bdf8"], ["blue", "#3b82f6", "#22d3ee"], ["teal", "#14b8a6", "#7dd3fc"], ["rose", "#ec4899", "#a78bfa"], ["amber", "#f59e0b", "#f472b6"]];
+  const accents = [
+    ["violet", "#8b5cf6", "#38bdf8"], ["blue", "#3b82f6", "#22d3ee"], ["teal", "#14b8a6", "#7dd3fc"], ["rose", "#ec4899", "#a78bfa"],
+    ["amber", "#f59e0b", "#f472b6"], ["emerald", "#10b981", "#a3e635"], ["sunset", "#f97316", "#ec4899"], ["ice", "#7dd3fc", "#c4b5fd"],
+    ["crimson", "#e11d48", "#fb923c"], ["mono", "#94a3b8", "#e2e8f0"],
+  ];
+  const themes: [Settings["theme"], string, string][] = [["dark", "Dark", "#0b0c12"], ["midnight", "Midnight (OLED)", "#000"], ["slate", "Slate", "#111827"], ["deep-ocean", "Deep ocean", "#06131f"], ["plum", "Plum", "#140a1c"]];
+  const custom = !!s.customAccent;
   return (
-    <Card title="Appearance">
-      <Line label="Theme" desc="Midnight uses true black for OLED screens.">
-        <div className="flex gap-1.5">{(["dark", "midnight"] as const).map((t) => <button key={t} className={`chip capitalize ${s.theme === t ? "chip-on" : ""}`} onClick={() => setSetting("theme", t)}>{t}</button>)}</div>
+    <>
+    <Card title="Theme & colour">
+      <Line label="Theme" desc="Background tone. Midnight uses true black for OLED screens.">
+        <div className="flex flex-wrap justify-end gap-1.5">{themes.map(([id, label, c]) => <button key={id} className={`chip gap-1.5 ${s.theme === id ? "chip-on" : ""}`} onClick={() => setSetting("theme", id)}><span className="h-3 w-3 rounded-full border border-white/20" style={{ background: c }} />{label}</button>)}</div>
       </Line>
-      <Line label="Accent colour">
-        <div className="flex gap-2">
+      <Line label="Accent colour" desc="Gradients, highlights and the visualiser.">
+        <div className="flex flex-wrap justify-end gap-2">
           {accents.map(([id, a, b]) => (
-            <button key={id} aria-label={id} onClick={() => setSetting("accent", id)} className={`grid h-8 w-8 place-items-center rounded-full ring-offset-2 ring-offset-ink-900 transition ${s.accent === id ? "ring-2 ring-white" : ""}`} style={{ background: `linear-gradient(135deg, ${a}, ${b})` }}>
-              {s.accent === id && <Check className="h-4 w-4" />}
+            <button key={id} aria-label={id} title={id} onClick={() => { setSetting("accent", id); setSetting("customAccent", null); setSetting("customAccent2", null); }} className={`grid h-8 w-8 place-items-center rounded-full ring-offset-2 ring-offset-ink-900 transition ${!custom && s.accent === id ? "ring-2 ring-white" : ""}`} style={{ background: `linear-gradient(135deg, ${a}, ${b})` }}>
+              {!custom && s.accent === id && <Check className="h-4 w-4" />}
             </button>
           ))}
         </div>
       </Line>
-      <Line label="Interface animations" desc="Turned off automatically in Gaming Mode."><Toggle label="Animations" on={s.animations} onChange={(v) => setSetting("animations", v)} /></Line>
+      <Line label="Custom colours" desc="Pick your own two gradient colours.">
+        <div className="flex items-center gap-2">
+          <input type="color" aria-label="Accent colour 1" className="h-8 w-10 cursor-pointer rounded-lg border border-white/10 bg-transparent" value={s.customAccent ?? "#8b5cf6"} onChange={(e) => setSetting("customAccent", e.target.value)} />
+          <input type="color" aria-label="Accent colour 2" className="h-8 w-10 cursor-pointer rounded-lg border border-white/10 bg-transparent" value={s.customAccent2 ?? "#38bdf8"} onChange={(e) => setSetting("customAccent2", e.target.value)} />
+          {custom && <button className="btn h-8" onClick={() => { setSetting("customAccent", null); setSetting("customAccent2", null); }}>Use preset</button>}
+        </div>
+      </Line>
+      <Line label="Background" desc="Behind every page.">
+        <div className="flex gap-1.5">{(["aurora", "mesh", "solid", "artwork"] as const).map((b) => <button key={b} className={`chip capitalize ${s.background === b ? "chip-on" : ""}`} onClick={() => setSetting("background", b)}>{b === "artwork" ? "Album art" : b}</button>)}</div>
+      </Line>
+    </Card>
+    <Card title="Glass & layout">
+      <Line label="Glass blur" desc={`${s.glassBlur}px — lower is lighter on older GPUs.`}><div className="w-[200px]"><Slider label="Glass blur" min={0} max={40} step={1} value={s.glassBlur} onChange={(v) => setSetting("glassBlur", Math.round(v))} /></div></Line>
+      <Line label="Panel transparency" desc={s.panelOpacity < 0.6 ? "Very see-through" : s.panelOpacity > 1.4 ? "Solid panels" : "Balanced"}><div className="w-[200px]"><Slider label="Panel opacity" min={0.3} max={2} step={0.05} value={s.panelOpacity} onChange={(v) => setSetting("panelOpacity", v)} /></div></Line>
+      <Line label="Corners">
+        <div className="flex gap-1.5">{(["round", "soft", "sharp"] as const).map((c) => <button key={c} className={`chip capitalize ${s.corners === c ? "chip-on" : ""}`} onClick={() => setSetting("corners", c)}>{c}</button>)}</div>
+      </Line>
+      <Line label="Interface size" desc={`${Math.round(s.fontScale * 100)}% — text, buttons and spacing together.`}>
+        <div className="flex gap-1.5">{[0.9, 1, 1.1, 1.25].map((z) => <button key={z} className={`chip ${s.fontScale === z ? "chip-on" : ""}`} onClick={() => setSetting("fontScale", z)}>{Math.round(z * 100)}%</button>)}</div>
+      </Line>
       <Line label="Compact mode" desc="Denser track lists."><Toggle label="Compact" on={s.compact} onChange={(v) => setSetting("compact", v)} /></Line>
       <Line label="Ambient artwork glow" desc="Blurred album art behind Now Playing."><Toggle label="Ambient artwork" on={s.ambientArtwork} onChange={(v) => setSetting("ambientArtwork", v)} /></Line>
-      <Line label="Visualiser" desc="Analysis only runs while it's on screen."><Toggle label="Visualiser" on={s.visualiserEnabled} onChange={(v) => setSetting("visualiserEnabled", v)} /></Line>
+    </Card>
+    <PerformanceSettings />
+    </>
+  );
+}
+
+/** Optimisation switches for slower PCs. */
+function PerformanceSettings() {
+  const { settings: s, setSetting } = useUi();
+  const lite = s.liteMode;
+  return (
+    <Card title="Performance" desc="Turn things off to make SONORA lighter on older or low-end computers. Audio quality is never reduced.">
+      <Line label="Lite mode" desc="One switch for the lightest interface: no blur, shadows, ambient art or animations, solid background, visualiser capped at 30 fps.">
+        <Toggle label="Lite mode" on={lite} onChange={(v) => setSetting("liteMode", v)} />
+      </Line>
+      <Line label="Interface animations" desc={lite ? "Off in Lite mode." : "Also turned off automatically in Gaming Mode."}><Toggle label="Animations" on={s.animations && !lite} onChange={(v) => setSetting("animations", v)} /></Line>
+      <Line label="Visualiser" desc="Audio analysis only runs while a visualiser is on screen."><Toggle label="Visualiser" on={s.visualiserEnabled} onChange={(v) => setSetting("visualiserEnabled", v)} /></Line>
+      <Line label="Visualiser frame rate" desc={lite ? "Capped at 30 fps in Lite mode." : "Lower uses less CPU."}>
+        <div className="flex gap-1.5">{[24, 30, 60, 120].map((f) => <button key={f} className={`chip ${s.visualiserFps === f ? "chip-on" : ""}`} onClick={() => setSetting("visualiserFps", f)}>{f}</button>)}</div>
+      </Line>
+      <Line label="Glass blur" desc={lite ? "Off in Lite mode." : "Set the strength under Glass & layout; 0 is fastest."}><span className="text-[12px] text-white/40">{lite ? "Off" : `${s.glassBlur}px`}</span></Line>
     </Card>
   );
 }
@@ -208,6 +460,9 @@ function LibrarySettings() {
   return (
     <>
       <Card title="Music folders" desc="Scanned recursively. Only changed files are re-read on rescans.">
+        <Line label="Watch folders for changes" desc="Songs you add to, rename in or delete from these folders appear or disappear in SONORA automatically — no rescan needed. Renamed files keep their playlists and history.">
+          <Toggle label="Watch folders" on={s.watchFolders} onChange={(v) => setSetting("watchFolders", v)} />
+        </Line>
         {folders.map((f) => (
           <Line key={f.id} label={f.path} desc={`${f.trackCount} tracks · scanned ${fmtAgo(f.lastScan)}`}>
             <button className="btn hover:!bg-rose-500/20" onClick={async () => { await api.removeFolder(f.id, true); useUi.getState().bumpLibrary(); toast("Folder removed from library (files untouched)"); }}><Trash2 className="h-4 w-4" /> Remove</button>

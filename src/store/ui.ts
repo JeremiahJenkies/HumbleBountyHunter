@@ -12,6 +12,11 @@ export type Route =
   | { name: "favourites" }
   | { name: "recent" }
   | { name: "equalizer" }
+  | { name: "viral" }
+  | { name: "search"; q?: string }
+  | { name: "tiktok" }
+  | { name: "wrapped" }
+  | { name: "profile" }
   | { name: "settings"; section?: string }
   | { name: "nowplaying" };
 
@@ -19,7 +24,7 @@ export interface Toast { id: number; text: string; kind: "info" | "success" | "e
 
 export interface Settings {
   accent: string;
-  theme: "dark" | "midnight";
+  theme: "dark" | "midnight" | "slate" | "deep-ocean" | "plum";
   animations: boolean;
   compact: boolean;
   ambientArtwork: boolean;
@@ -33,6 +38,36 @@ export interface Settings {
   writeTagsToFiles: boolean;
   autoScan: boolean;
   defaultSpeed: number;
+  /** Open the output device at each file's own sample rate when it supports it. */
+  matchSourceRate: boolean;
+  /** User-made Audio Packs. */
+  customPacks: import("../lib/packs").AudioPack[];
+  /** Favourite pack ids (built-in or custom). */
+  favouritePacks: string[];
+  /** Playlist id -> pack id: the pack applies while that playlist plays. */
+  playlistPacks: Record<string, string>;
+  /** Recent universal searches, newest first. */
+  searchHistory: string[];
+  /** Watch library folders and add/remove music automatically. */
+  watchFolders: boolean;
+  /** Last TikTok data import and its matches. */
+  tiktokImport: import("../pages/TikTok").TikTokSaved | null;
+  /** Last weekly Wrapped the listener opened (period key, e.g. 2026-W50). */
+  wrappedSeen: string;
+  profile: import("../pages/Profile").Profile | null;
+  discordEnabled: boolean;
+  discordAppId: string;
+  // Appearance
+  customAccent: string | null;
+  customAccent2: string | null;
+  glassBlur: number;
+  panelOpacity: number;
+  background: "aurora" | "mesh" | "solid" | "artwork";
+  corners: "round" | "soft" | "sharp";
+  fontScale: number;
+  // Performance
+  liteMode: boolean;
+  visualiserFps: number;
 }
 
 const DEFAULTS: Settings = {
@@ -51,6 +86,26 @@ const DEFAULTS: Settings = {
   writeTagsToFiles: false,
   autoScan: true,
   defaultSpeed: 1,
+  matchSourceRate: false,
+  customPacks: [],
+  favouritePacks: [],
+  playlistPacks: {},
+  searchHistory: [],
+  watchFolders: true,
+  tiktokImport: null,
+  wrappedSeen: "",
+  profile: null,
+  discordEnabled: false,
+  discordAppId: "",
+  customAccent: null,
+  customAccent2: null,
+  glassBlur: 24,
+  panelOpacity: 1,
+  background: "aurora",
+  corners: "round",
+  fontScale: 1,
+  liteMode: false,
+  visualiserFps: 60,
 };
 
 interface UiState {
@@ -62,7 +117,7 @@ interface UiState {
   queueOpen: boolean;
   search: string;
   libraryVersion: number;
-  dialog: null | { kind: "addToPlaylist"; trackIds: number[] } | { kind: "editTrack"; trackId: number } | { kind: "newPlaylist"; trackIds?: number[] };
+  dialog: null | { kind: "addToPlaylist"; trackIds: number[] } | { kind: "editTrack"; trackId: number } | { kind: "newPlaylist"; trackIds?: number[] } | { kind: "smartPlaylist"; id?: number; name?: string; rules?: import("../components/SmartPlaylist").Rules };
   go(r: Route): void;
   back(): void;
   setSetting<K extends keyof Settings>(k: K, v: Settings[K]): void;
@@ -124,8 +179,24 @@ export function applyAppearance(s: Settings) {
   const r = document.documentElement;
   r.dataset.accent = s.accent;
   r.dataset.theme = s.theme;
-  r.dataset.animations = s.animations && !useUi.getState().gaming ? "on" : "off";
+  r.dataset.animations = s.animations && !s.liteMode && !useUi.getState().gaming ? "on" : "off";
   r.dataset.compact = s.compact ? "on" : "off";
+  r.dataset.background = s.liteMode ? "solid" : s.background;
+  r.dataset.lite = s.liteMode ? "on" : "off";
+  const hex = (h: string | null) => {
+    const m = h?.match(/^#([0-9a-f]{6})$/i);
+    if (!m) return null;
+    const n = parseInt(m[1], 16);
+    return `${(n >> 16) & 255} ${(n >> 8) & 255} ${n & 255}`;
+  };
+  const a = hex(s.customAccent), b = hex(s.customAccent2);
+  if (a) r.style.setProperty("--accent", a); else r.style.removeProperty("--accent");
+  if (b) r.style.setProperty("--accent2", b); else r.style.removeProperty("--accent2");
+  r.style.setProperty("--glass-blur", `${s.liteMode ? 0 : s.glassBlur}px`);
+  r.style.setProperty("--panel-alpha", String(s.panelOpacity));
+  r.dataset.corners = s.corners;
+  // Whole-interface scale (text, spacing and controls together).
+  (document.body.style as CSSStyleDeclaration & { zoom: string }).zoom = String(s.fontScale);
 }
 
 export function toast(text: string, kind: Toast["kind"] = "info", ms = 3200) {

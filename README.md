@@ -8,6 +8,10 @@ A Windows desktop music player built around one feature: **changing the speed of
 - **Rust app shell** (`src-tauri/src`): Tauri 2, SQLite library, folder scanner, SoundCloud OAuth/API, tray icon, global shortcuts and a mini player window.
 - **Interface** (`src`): React, TypeScript, Tailwind, Framer Motion and Lucide icons.
 
+## What's new in 0.3.0
+
+Viral Audio (82 Audio Packs with real effects), a distortion-free audio engine with true-peak limiting and loudness matching, a parametric EQ with a live graph, Search everywhere and a new Discover page with Jamendo, TikTok Favourites import, watched folders, smart playlists, Wrapped, profiles, Discord Rich Presence, many new themes, Lite mode, and a phone remote with Wi-Fi file sharing. Full notes: [docs/release-notes/0.3.0.md](docs/release-notes/0.3.0.md).
+
 ## Install (Windows 11)
 
 1. Open the repository's **Releases** section (or the **Actions** tab → latest **Build Windows installer** run).

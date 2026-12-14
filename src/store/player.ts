@@ -1,15 +1,22 @@
 // Playback state: queue, shuffle/repeat, gapless hand-over, history recording and engine sync.
 import { create } from "zustand";
-import { api, emit, on, type AudioParams, type EngineEvent, type LoadInfo, type ScTrack, type Status, type Track } from "../lib/api";
+import { FX_DEFAULTS, onPlayContext, usePackUi, type PlayContext } from "../lib/packs";
+import { api, emit, on, type AudioParams, type EngineEvent, type UnifiedTrack, type LoadInfo, type ScTrack, type Status, type Track } from "../lib/api";
 import { clampSpeed, shuffleOrder, stepSpeed } from "../lib/format";
 import { toast } from "./ui";
 
 export type Repeat = "off" | "all" | "one";
 
+export const DEFAULT_PEQ: AudioParams["peq"] = [80, 160, 400, 1000, 2500, 5000, 8000, 12000].map((freq, i) => ({
+  enabled: true, kind: i === 0 ? "lowShelf" : i === 7 ? "highShelf" : "peak", freq, gainDb: 0, q: i === 0 || i === 7 ? 0.71 : 1,
+}));
+
 const DEFAULT_PARAMS: AudioParams = {
   speed: 1, semitones: 0, preservePitch: true, volume: 0.8, muted: false, gainDb: 0, balance: 0, normalize: false,
   eqEnabled: true, eq: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0], bassDb: 0, trebleDb: 0, reverbMix: 0, reverbSize: 0.5,
-  autopanRate: 0, autopanDepth: 1, lowpassHz: 20000, highpassHz: 20,
+  autopanRate: 0, autopanDepth: 1, lowpassHz: 20000, highpassHz: 20, bypass: false, autoHeadroom: true,
+  eqParametric: false, peq: DEFAULT_PEQ,
+  ...FX_DEFAULTS,
 };
 
 interface PlayerState {
@@ -30,7 +37,10 @@ interface PlayerState {
   lastPos: number;
 
   init(): Promise<void>;
-  playTracks(ids: number[], start?: number, startSecs?: number): Promise<void>;
+  /** `ctx` tells linked sounds where playback came from (e.g. a playlist with an Audio Pack). */
+  playTracks(ids: number[], start?: number, startSecs?: number, ctx?: PlayContext): Promise<void>;
+  /** Play tracks from any provider in one queue (unplayable ones are skipped). */
+  playUnified(tracks: UnifiedTrack[], start?: number): Promise<void>;
   playSc(tracks: ScTrack[], start?: number): Promise<void>;
   enqueue(ids: number[], playNext?: boolean): Promise<void>;
   jumpTo(orderIndex: number): Promise<void>;
@@ -52,6 +62,13 @@ interface PlayerState {
 }
 
 const blankStatus: Status = { state: "stopped", position: 0, duration: null, track: 0, buffering: false, speed: 1, outRate: 48000 };
+
+/** Recent device/engine events for the diagnostics panel (newest first, last 30). */
+export const audioEventLog: { at: number; text: string }[] = [];
+function logAudioEvent(text: string) {
+  audioEventLog.unshift({ at: Date.now(), text });
+  audioEventLog.length = Math.min(audioEventLog.length, 30);
+}
 
 /** Interpolated playhead so progress bars move smoothly between 20 Hz engine updates. */
 export function livePosition(s = usePlayer.getState()): number {
@@ -93,7 +110,7 @@ function flushListen() {
   if (!t) return;
   const need = Math.min(30, Math.max(5, t.duration * 0.5));
   if (s.listened >= need) {
-    api.recordPlay(t.id, s.listened, s.params.speed).catch(() => {});
+    api.recordPlay(t.id, s.listened, s.params.speed, s.params.bypass ? null : usePackUi.getState().packId).catch(() => {});
   }
   usePlayer.setState({ listened: 0 });
 }
@@ -204,8 +221,10 @@ export const usePlayer = create<PlayerState>((set, get) => ({
           saveSession();
         }
       } else if (e.type === "error") {
+        logAudioEvent(`Error: ${e.message}`);
         toast(e.message, "error", 6000);
       } else if (e.type === "deviceChanged") {
+        logAudioEvent(`Output: ${e.name} at ${(e.rate / 1000).toFixed(1)} kHz`);
         toast(`Audio output: ${e.name} · ${(e.rate / 1000).toFixed(1)} kHz`, "info", 3000);
       }
     });
@@ -244,13 +263,38 @@ export const usePlayer = create<PlayerState>((set, get) => ({
     }, 10_000);
   },
 
-  async playTracks(ids, start = 0, startSecs = 0) {
+  async playTracks(ids, start = 0, startSecs = 0, ctx) {
     if (!ids.length) return;
+    onPlayContext(ctx ?? null);
     const shuffle = get().shuffle;
     const order = shuffle ? shuffleOrder(ids.length, start) : ids.map((_, i) => i);
     set({ queue: ids, order, pos: shuffle ? 0 : start });
     ensureTracks(ids.slice(0, 2000));
     await loadAt(shuffle ? 0 : start, true, startSecs);
+  },
+
+  async playUnified(tracks, start = 0) {
+    const target = tracks[start];
+    const playable = tracks.filter((t) => t.availability === "playable" || t.availability === "preview");
+    if (!playable.length) {
+      toast("None of these tracks can be played here.", "error");
+      return;
+    }
+    try {
+      // Resolve every track to a library id, keeping queue order.
+      const ids: number[] = [];
+      const sc = playable.filter((t) => t.providerId === "soundcloud" && t.raw);
+      const scIds = sc.length ? await api.scRemember(sc.map((t) => t.raw!)) : [];
+      const rest = playable.filter((t) => t.providerId !== "soundcloud");
+      const restIds = rest.length ? await api.providersRemember(rest) : [];
+      for (const t of playable) {
+        const id = t.providerId === "soundcloud" ? scIds[sc.indexOf(t)] : restIds[rest.indexOf(t)];
+        if (id != null) ids.push(id);
+      }
+      await get().playTracks(ids, Math.max(0, playable.indexOf(target)));
+    } catch (e) {
+      toast(String(e), "error", 6000);
+    }
   },
 
   async playSc(tracks, start = 0) {

@@ -249,6 +249,44 @@ fn push_stereo(src: &[f32], ch: usize, out: &mut Vec<f32>) {
 }
 
 /// Decode a whole file into `points` peak values (0..1) for the seek-bar waveform.
+/// Technical details of an audio file for the quality panel. Fields are `None` when the container
+/// does not say (never guessed).
+#[derive(Clone, Debug, Default)]
+pub struct TrackInfo {
+    pub codec: String,
+    pub codec_long: String,
+    pub sample_rate: Option<u32>,
+    pub bits_per_sample: Option<u32>,
+    pub channels: Option<usize>,
+    pub duration_secs: Option<f64>,
+    /// Average bitrate from file size and duration, kbit/s.
+    pub avg_kbps: Option<u32>,
+    pub lossless: bool,
+}
+
+pub fn probe_info(path: &Path) -> Result<TrackInfo, EngineError> {
+    let src = Source::open(path)?;
+    let info = src.decoder.codec_info();
+    let params = src.decoder.codec_params();
+    let duration = src.duration_secs();
+    let size = std::fs::metadata(path).ok().map(|m| m.len());
+    let short = info.short_name.to_ascii_lowercase();
+    let lossless = ["flac", "alac", "wav", "pcm", "aiff"].iter().any(|n| short.contains(n));
+    Ok(TrackInfo {
+        codec: info.short_name.to_string(),
+        codec_long: info.long_name.to_string(),
+        sample_rate: params.sample_rate,
+        bits_per_sample: params.bits_per_sample.or(params.bits_per_coded_sample).filter(|_| lossless),
+        channels: params.channels.as_ref().map(|c| c.count()),
+        duration_secs: duration,
+        avg_kbps: match (size, duration) {
+            (Some(b), Some(d)) if d > 0.5 => Some((b as f64 * 8.0 / d / 1000.0).round() as u32),
+            _ => None,
+        },
+        lossless,
+    })
+}
+
 pub fn waveform_overview(path: &Path, points: usize) -> Result<Vec<f32>, EngineError> {
     let points = points.clamp(16, 4096);
     let mut src = Source::open(path)?;
