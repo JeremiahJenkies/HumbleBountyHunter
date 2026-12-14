@@ -1577,3 +1577,34 @@ pub fn remote_forget(app: AppHandle, s: S) -> AppResult<crate::remote::RemoteInf
     }
     Ok(remote_info(app.clone(), s))
 }
+
+// ============================================================ library backups
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BackupsPayload {
+    folder: String,
+    library: String,
+    backups: Vec<crate::backup::BackupInfo>,
+}
+
+#[tauri::command]
+pub fn library_backups(s: S) -> BackupsPayload {
+    BackupsPayload {
+        folder: crate::backup::backups_dir(&s.data_dir).to_string_lossy().to_string(),
+        library: s.db_path.to_string_lossy().to_string(),
+        backups: crate::backup::list(&s.data_dir),
+    }
+}
+
+#[tauri::command]
+pub fn library_backup_now(s: S) -> AppResult<crate::backup::BackupInfo> {
+    crate::backup::backup(&s.db.lock(), &s.data_dir, "manual")
+}
+
+/// Restore a backup: takes effect after SONORA restarts (done automatically).
+#[tauri::command]
+pub fn library_restore(app: AppHandle, s: S, name: String) -> AppResult<()> {
+    crate::backup::request_restore(&s.data_dir, &name)?;
+    app.restart();
+}

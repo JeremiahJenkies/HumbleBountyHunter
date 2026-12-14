@@ -12,6 +12,7 @@ mod stats;
 mod discord;
 mod smart;
 mod remote;
+mod backup;
 mod tray;
 
 use std::path::PathBuf;
@@ -145,7 +146,8 @@ pub fn run() {
             std::fs::create_dir_all(&data_dir)?;
             std::fs::create_dir_all(&cache_dir)?;
             let db_path = data_dir.join("sonora.db");
-            let conn = db::open(&db_path).map_err(|e| e.to_string())?;
+            // Safe open: backs up before upgrades, daily backups, auto-recovery from damage.
+            let (conn, recovery) = backup::open_safe(&data_dir).map_err(|e| e.to_string())?;
 
             let ev_handle = handle.clone();
             let viz_handle = handle.clone();
@@ -194,6 +196,15 @@ pub fn run() {
             };
             commands::restore_audio_settings(&state);
             app.manage(state);
+            if recovery.restored_from.is_some() || recovery.started_fresh {
+                let h = handle.clone();
+                let r = recovery.clone();
+                // Tell the UI once it's listening.
+                std::thread::spawn(move || {
+                    std::thread::sleep(std::time::Duration::from_secs(3));
+                    let _ = h.emit("library-recovered", r);
+                });
+            }
             commands::set_watching(&handle, app.state::<AppState>().setting_bool("watchFolders", true));
             if app.state::<AppState>().setting_bool("remoteEnabled", false) {
                 let _ = commands::remote_start(&handle);
@@ -285,6 +296,9 @@ pub fn run() {
             commands::remote_set,
             commands::remote_info,
             commands::remote_forget,
+            commands::library_backups,
+            commands::library_backup_now,
+            commands::library_restore,
             commands::library_set_favourite,
             commands::library_edit_track,
             commands::library_remove_tracks,

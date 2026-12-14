@@ -1,9 +1,9 @@
 // Settings: audio, appearance, gaming & shortcuts, library, SoundCloud, about.
-import { openUrl } from "@tauri-apps/plugin-opener";
+import { openPath, openUrl } from "@tauri-apps/plugin-opener";
 import { disable as autostartOff, enable as autostartOn, isEnabled as autostartIs } from "@tauri-apps/plugin-autostart";
 import { Check, Cloud, Radio, Smartphone, ExternalLink, FolderOpen, Gamepad2, Info, Keyboard, Library, LogOut, Palette, RefreshCw, Speaker, Trash2 } from "lucide-react";
 import { useEffect, useState, type ReactNode } from "react";
-import { api, on, type RemoteInfo, type ProviderInfo, type AudioDiagnostics, type TrackFileInfo, type Folder, type ScAccount, type ScStatus, type ShortcutConfig } from "../lib/api";
+import { api, on, type BackupInfo, type RemoteInfo, type ProviderInfo, type AudioDiagnostics, type TrackFileInfo, type Folder, type ScAccount, type ScStatus, type ShortcutConfig } from "../lib/api";
 import { fmtAgo, fmtSpeed, SPEED_PRESETS } from "../lib/format";
 import { audioEventLog, usePlayer } from "../store/player";
 import { toast, useUi, type Settings } from "../store/ui";
@@ -58,7 +58,7 @@ export function SettingsPage() {
         {section === "audio" && <AudioSettings />}
         {section === "appearance" && <AppearanceSettings />}
         {section === "gaming" && <GamingSettings />}
-        {section === "library" && <LibrarySettings />}
+        {section === "library" && <><LibrarySettings /><BackupSettings /></>}
         {section === "sources" && <><SourcesSettings /><DiscordSettings /></>}
         {section === "phone" && <PhoneSettings />}
         {section === "soundcloud" && <SoundCloudSettings />}
@@ -225,6 +225,37 @@ function SourcesSettings() {
         </Line>
       </Card>
     </>
+  );
+}
+
+/** Library backups: automatic before every update and daily; restore any of the last 10. */
+function BackupSettings() {
+  const [data, setData] = useState<{ folder: string; library: string; backups: BackupInfo[] } | null>(null);
+  const [confirm, setConfirm] = useState<string | null>(null);
+  const reload = () => api.libraryBackups().then(setData).catch(() => {});
+  useEffect(() => { reload(); }, []);
+  const label = (r: string) => r === "daily" ? "Daily" : r === "manual" ? "Manual" : r === "before-restore" ? "Before a restore" : r.startsWith("before-v") ? "Before update" : r;
+  const size = (b: number) => b > 1048576 ? `${(b / 1048576).toFixed(1)} MB` : `${Math.max(1, Math.round(b / 1024))} KB`;
+  return (
+    <Card title="Library backups" desc="Your library, playlists, favourites, history, packs, profile and settings are kept through every update. SONORA also backs everything up automatically before each update and once a day, and restores the newest backup by itself if the library is ever damaged.">
+      <Line label="Back up now" desc={data ? `Saved in ${data.folder}` : ""}>
+        <div className="flex gap-2">
+          <button className="btn" onClick={() => data && openPath(data.folder).catch(() => {})}>Open folder</button>
+          <button className="btn-primary" onClick={async () => { try { await api.libraryBackupNow(); toast("Library backed up", "success"); reload(); } catch (e) { toast(String(e), "error"); } }}>Back up now</button>
+        </div>
+      </Line>
+      {data?.backups.length ? data.backups.map((b) => (
+        <Line key={b.name} label={new Date(b.created * 1000).toLocaleString()} desc={`${label(b.reason)} · ${size(b.bytes)}`}>
+          {confirm === b.name ? (
+            <div className="flex items-center gap-2">
+              <span className="text-[12px] text-amber-200">SONORA restarts and your current library is backed up first.</span>
+              <button className="btn" onClick={() => setConfirm(null)}>Cancel</button>
+              <button className="btn-primary" onClick={() => api.libraryRestore(b.name).catch((e) => toast(String(e), "error"))}>Restore</button>
+            </div>
+          ) : <button className="btn" onClick={() => setConfirm(b.name)}>Restore…</button>}
+        </Line>
+      )) : <div className="py-3 text-[12.5px] text-white/40">No backups yet — the first one is made automatically today.</div>}
+    </Card>
   );
 }
 

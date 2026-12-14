@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::error::AppResult;
 
-const MIGRATIONS: &[&str] = &[
+pub const MIGRATIONS: &[&str] = &[
     // v1 — initial schema
     r#"
     CREATE TABLE artists (
@@ -173,6 +173,11 @@ pub fn open_memory() -> AppResult<Connection> {
     conn.execute_batch("PRAGMA foreign_keys = ON;")?;
     migrate(&conn)?;
     Ok(conn)
+}
+
+/// Schema version this SONORA build expects.
+pub fn schema_version() -> i64 {
+    MIGRATIONS.len() as i64
 }
 
 fn migrate(conn: &Connection) -> AppResult<()> {

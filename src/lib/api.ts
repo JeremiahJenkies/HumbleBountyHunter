@@ -114,6 +114,7 @@ export interface ListeningSummary {
   topGenres: Ranked<string>[]; topPacks: Ranked<string>[]; favouriteSpeed: number | null; alteredSpeedShare: number; newDiscoveries: number; recommended: Track[];
 }
 export interface RemoteInfo { running: boolean; url: string | null; pairUrl: string | null; pin: string | null; qrSvg: string | null; devices: number; inbox: string | null; error: string | null }
+export interface BackupInfo { name: string; created: number; bytes: number; reason: string }
 export interface DiscoverSection { id: string; title: string; subtitle: string; provider: string; tracks: UnifiedTrack[]; error: string | null }
 export interface VizFrame { bands: number[]; wave: number[]; bass: number; mid: number; treble: number; level: number; beat: boolean }
 export type EngineEvent =
@@ -199,6 +200,9 @@ export const api = {
   remoteSet: (enabled: boolean) => invoke<RemoteInfo>("remote_set", { enabled }),
   remoteInfo: () => invoke<RemoteInfo>("remote_info"),
   remoteForget: () => invoke<RemoteInfo>("remote_forget"),
+  libraryBackups: () => invoke<{ folder: string; library: string; backups: BackupInfo[] }>("library_backups"),
+  libraryBackupNow: () => invoke<BackupInfo>("library_backup_now"),
+  libraryRestore: (name: string) => invoke<void>("library_restore", { name }),
   tapeStop: () => invoke<void>("player_tape_stop"),
   providers: () => invoke<ProviderInfo[]>("providers_list"),
   jamendoSetClientId: (clientId: string | null) => invoke<boolean>("jamendo_set_client_id", { clientId }),

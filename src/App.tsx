@@ -42,6 +42,11 @@ function useKeyboard() {
     });
     const unUp = on<{ name: string }>("remote-upload", (u) => toast(`Received “${u.name}” from your phone`, "success", 3500));
     const unPair = on("remote-paired", () => toast("Phone connected", "success"));
+    const unRec = on<{ restoredFrom: string | null; startedFresh: boolean }>("library-recovered", (r) => {
+      if (r.restoredFrom) toast("Your library was restored from a backup.", "success", 7000);
+      else if (r.startedFresh) toast("Your library couldn't be opened, so SONORA started a new one. The old file was kept in the app-data folder.", "error", 12000);
+      useUi.getState().bumpLibrary();
+    });
     // Watched folders: new/removed music appears without a rescan.
     const un = on<{ added: string[]; updated: number; moved: number; removed: number }>("library-changed", (c) => {
       useUi.getState().bumpLibrary();
@@ -60,7 +65,7 @@ function useKeyboard() {
       },
       notify: (m) => toast(m, "info", 2500),
     });
-    return () => { un.then((f) => f()); unRemote.then((f) => f()); unUp.then((f) => f()); unPair.then((f) => f()); };
+    return () => { un.then((f) => f()); unRemote.then((f) => f()); unUp.then((f) => f()); unPair.then((f) => f()); unRec.then((f) => f()); };
   }, []);
   useEffect(() => {
     const k = (e: KeyboardEvent) => {
