@@ -72,11 +72,8 @@ jobs:
           target_commitish: ${{ github.sha }}
           make_latest: true
           overwrite_files: true
-          body: |
-            Windows installers for SONORA ${{ steps.ver.outputs.version }}.
-
-            **Download `SONORA_${{ steps.ver.outputs.version }}_x64-setup.exe`** and run it (no admin rights needed). The `.msi` is an alternative installer.
-            The app isn't code-signed yet, so if Windows SmartScreen appears click **More info → Run anyway**.
+          # Release notes for this version (docs/release-notes/<version>.md).
+          body_path: docs/release-notes/${{ steps.ver.outputs.version }}.md
           files: |
             src-tauri/target/release/bundle/nsis/*.exe
             src-tauri/target/release/bundle/msi/*.msi
