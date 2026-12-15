@@ -43,6 +43,8 @@ const GLIDE_MS: f32 = 30.0;
 const GLIDE_EVERY: usize = 16;
 /// Crossfade between the direct path and the stretcher, in milliseconds.
 const XF_MS: f32 = 40.0;
+/// Fade-in of the stretcher's input after a fresh start (load, seek, device switch).
+const START_RAMP_MS: f32 = 10.0;
 /// Resampler production run, in frames.
 const PROD: usize = 256;
 
@@ -149,6 +151,10 @@ pub struct Renderer {
     d_pos: u64,
     /// Stretcher read head.
     st_pos: u64,
+    /// Stream frames [from, to) after a fresh start fade into the stretcher (see `ramp_input`).
+    st_ramp: (u64, u64),
+    /// Reset and nothing played yet: the start path is chosen again at the first sound.
+    fresh: bool,
     /// Frames of history the stretcher needs for a warm start (block + interval).
     hist: usize,
     /// Stretcher latency at 1:1 (input + output), and its output part.
@@ -238,6 +244,8 @@ impl Renderer {
             rs_end: None,
             d_pos: 0,
             st_pos: 0,
+            st_ramp: (0, 0),
+            fresh: false,
             hist: 0,
             lat: 0,
             out_lat: 0,
@@ -360,6 +368,69 @@ impl Renderer {
         self.fx = Fx::new(rate);
         self.tone_version = 0;
         self.fade = 0.0;
+    }
+
+    /// The output was (re)opened: whatever sat in the old device's buffer is gone, so pending
+    /// fades end at once instead of fading audio nobody will hear.
+    pub(crate) fn output_restarted(&mut self) {
+        self.fade = 0.0;
+    }
+
+    /// Apply queued commands now, while no audio is running (fades complete immediately).
+    pub(crate) fn settle(&mut self) {
+        self.handle_ctl();
+        if self.tape_mode == 1 {
+            // A tape stop in progress lands at once: there is nothing audible to slow down.
+            self.tape = 0.05;
+            self.tape_mode = 0;
+            self.tape_paused = true;
+            self.playing = false;
+        }
+        if self.fade <= 0.0 && !matches!(self.after_fade, AfterFade::Nothing) {
+            self.finish_fade();
+        }
+    }
+
+    /// Where the loaded track should carry on after the output restarts, unless playback is
+    /// stopped or a load or seek is already on its way: the first frame that never left the
+    /// limiter's look-ahead (anything after it was never heard), so nothing is skipped.
+    pub(crate) fn resume_point(&self) -> Option<f64> {
+        let stopped = self.shared.state.load(Relaxed) == PlayState::Stopped as u8;
+        if stopped || self.waiting_first_chunk {
+            return None;
+        }
+        let la = self.limiter.lookahead() as u64;
+        let pos = if !self.playing {
+            // Paused: the fade-out already ended the sound right here.
+            self.shared.pos()
+        } else if self.path != Path::Stretch || self.xf < 0.5 {
+            // Direct and resampled paths play stream frames one for one: exact.
+            self.meta_secs[self.d_pos.saturating_sub(la) as usize & self.mask]
+        } else {
+            let per_frame = self.vari as f64 * self.tstretch as f64 / self.out_rate as f64;
+            (self.shared.pos() - la as f64 * per_frame).max(self.start_secs)
+        };
+        Some(match self.shared.duration() {
+            Some(d) => pos.min(d),
+            None => pos,
+        })
+    }
+
+    /// A fresh start mid-song hands the stretcher a hard edge (silence, then the waveform at
+    /// full level), which it reproduces as a click once its latency has passed, long after the
+    /// output fade-in is over. Fade the first frames of its input in instead (raised cosine).
+    fn ramp_input(&mut self, n_in: usize) {
+        let (from, to) = self.st_ramp;
+        let len = (to - from).max(1) as f32;
+        for f in self.st_pos.max(from)..(self.st_pos + n_in as u64).min(to) {
+            let g = 0.5 - 0.5 * (std::f32::consts::PI * (f - from) as f32 / len).cos();
+            let j = f as usize & self.mask;
+            // Both halves of the mirrored ring, so a read across the wrap sees the same data.
+            for k in [j * 2, (j + self.cap) * 2] {
+                self.ring[k] *= g;
+                self.ring[k + 1] *= g;
+            }
+        }
     }
 
     fn emit(&self, e: EngineEvent) {
@@ -487,6 +558,7 @@ impl Renderer {
         self.rs_w = h as u64;
         self.d_pos = h as u64;
         self.st_pos = h as u64;
+        self.st_ramp = (h as u64, h as u64 + (START_RAMP_MS * 0.001 * self.out_rate as f32) as u64);
         self.rs_end = None;
         self.in_acc = 0.0;
         self.steady = 0;
@@ -494,8 +566,15 @@ impl Renderer {
         self.fed_track = u64::MAX;
         self.norm_snap = true;
         self.pending_dur = None;
-        // A fresh start fades in from silence: begin at the requested speed and pitch at once,
-        // on the right path (the vocoder only when something needs it).
+        self.start_path();
+        self.fresh = true;
+        self.shared.set_pos(pos);
+        self.shared.buffering.store(true, Relaxed);
+    }
+
+    /// A fresh start fades in from silence: begin at the requested speed and pitch at once, on
+    /// the right path (the vocoder only when something needs it).
+    fn start_path(&mut self) {
         let (v, t, sm) = self.targets();
         self.vari = v;
         if self.want_stretch() {
@@ -509,8 +588,6 @@ impl Renderer {
             self.tstretch = 1.0;
             self.semis = 0.0;
         }
-        self.shared.set_pos(pos);
-        self.shared.buffering.store(true, Relaxed);
     }
 
     /// Pull the next chunk of the current generation. Stale chunks are recycled.
@@ -699,6 +776,13 @@ impl Renderer {
             return;
         }
 
+        if self.fresh {
+            // Nothing has played since the reset, and speed or pitch may have changed while
+            // paused or loading: start on the path they need now.
+            self.fresh = false;
+            self.start_path();
+        }
+
         // Controls, smoothed per block for glitch-free changes. Varispeed follows at once; the
         // stretcher's own controls move only once it fully carries the sound.
         let (t_vari, t_str, t_semis) = self.targets();
@@ -799,6 +883,9 @@ impl Renderer {
                 // Tonality limit keeps very high partials clean when transposing.
                 self.stretch.set_transpose_factor(transpose, Some(8000.0 / self.out_rate as f32));
                 self.last_transpose = transpose;
+            }
+            if self.st_pos < self.st_ramp.1 {
+                self.ramp_input(n_in);
             }
             let s = (self.st_pos as usize) & self.mask;
             self.stretch.process(&self.ring[s * 2..(s + n_in) * 2], &mut self.st_buf[..frames * 2]);

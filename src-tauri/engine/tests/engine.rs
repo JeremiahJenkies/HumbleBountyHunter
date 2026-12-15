@@ -1014,3 +1014,147 @@ fn measured_loudness_gives_one_fixed_gain_from_the_first_note() {
         assert!(db.abs() < 0.1, "{a}-{b}s off by {db:.2} dB");
     }
 }
+
+/// Render `secs` (interleaved) at any device rate, e.g. after `switch_output`.
+fn render_at(p: &mut OfflinePlayer, rate: u32, secs: f32) -> Vec<f32> {
+    let mut out = Vec::new();
+    let mut buf = vec![0f32; (rate / 100) as usize * 2];
+    while out.len() < (secs * rate as f32) as usize * 2 {
+        p.render(&mut buf);
+        out.extend_from_slice(&buf);
+    }
+    out
+}
+
+fn left(x: &[f32]) -> Vec<f32> {
+    x.chunks_exact(2).map(|f| f[0]).collect()
+}
+
+fn max_step(x: &[f32]) -> f32 {
+    x.windows(2).map(|w| (w[1] - w[0]).abs()).fold(0f32, f32::max)
+}
+
+#[test]
+fn switching_device_carries_on_from_the_exact_sample_heard() {
+    use sonora_engine::PathKind;
+    // 44.1 kHz file on a 48 kHz device (resampled), then a 44.1 kHz device (untouched).
+    let file = noise_file(44_100, 6.0);
+    let reference = decode_all(&file);
+    let mut p = OfflinePlayer::new(OUT_RATE);
+    quiet_neutral(&p);
+    load(&p, &file);
+    render_interleaved(&mut p, 1.3);
+    assert_eq!(p.diagnostics().path, PathKind::Resampled);
+    let heard = p.status().position;
+
+    p.switch_output(44_100);
+    let out = render_at(&mut p, 44_100, 1.0);
+    assert_eq!(p.status().out_rate, 44_100);
+    assert_eq!(p.status().state, PlayState::Playing);
+    assert_eq!(p.diagnostics().path, PathKind::BitExact);
+    // After the 12 ms fade-in every sample is the file's, starting right where the listener was.
+    // The limiter's 1.5 ms look-ahead had not been heard yet on the old device: it plays now.
+    let heard_to = ((heard - 0.0015) * 44_100.0).round() as usize;
+    let delay = (0..400).find(|&k| out[k * 2] != 0.0).expect("silent after switching");
+    let start = (heard_to - 64..heard_to + 64)
+        .find(|&s| (2_000..2_200).all(|i| out[(i + delay) * 2] == reference[(s + i) * 2]))
+        .expect("output after the switch is not the file's samples");
+    assert!(start.abs_diff(heard_to) <= 1, "resumed at frame {start}, last heard frame {heard_to}");
+    for i in 2_000..40_000 {
+        assert_eq!(out[(i + delay) * 2], reference[(start + i) * 2], "differs at frame {i}");
+        assert_eq!(out[(i + delay) * 2 + 1], reference[(start + i) * 2 + 1]);
+    }
+    let pos = p.status().position;
+    assert!((pos - (heard + 1.0)).abs() < 0.006, "playhead {heard} -> {pos}");
+}
+
+#[test]
+fn device_switches_keep_speed_pitch_pause_and_have_no_clicks() {
+    use sonora_engine::PathKind;
+    let file = sine_file(440.0, 44_100, 30.0);
+    let mut p = OfflinePlayer::new(OUT_RATE);
+    p.params.set_preserve_pitch(true);
+    p.params.set_speed(0.8);
+    load(&p, &file);
+    render_secs(&mut p, 2.0);
+    assert_eq!(p.diagnostics().path, PathKind::Stretched);
+
+    // Slowed with preserved pitch, onto a 96 kHz device: still stretched, still 440 Hz, and
+    // the playhead carries on at 0.8x from where it was (no jump in either direction).
+    let before = p.status().position;
+    p.switch_output(96_000);
+    let mut x = left(&render_at(&mut p, 96_000, 0.01));
+    let first = p.status().position;
+    assert!(first >= before - 0.005 && first < before + 0.01, "playhead jumped {before} -> {first}");
+    x.extend(left(&render_at(&mut p, 96_000, 0.5)));
+    let mid = p.status().position;
+    x.extend(left(&render_at(&mut p, 96_000, 1.5)));
+    let moved = p.status().position - mid;
+    assert!((moved - 1.2).abs() < 0.03, "moved {moved} in 1.5 s (want 1.2 at 0.8x)");
+    assert_eq!(p.diagnostics().path, PathKind::Stretched);
+    let f = measure_freq(&x[48_000..]) * 96_000.0 / OUT_RATE as f32;
+    assert!((f - 440.0).abs() < 4.0, "pitch {f}");
+    // 440 Hz at 0.5 amplitude moves at most ~0.015 per sample at 96 kHz.
+    assert!(max_step(&x) < 0.03, "click after switching {}", max_step(&x));
+
+    // The same device again (a driver reset / reconnect): no jump, no click.
+    let before = p.status().position;
+    p.switch_output(96_000);
+    let x = left(&render_at(&mut p, 96_000, 1.0));
+    let moved = p.status().position - before;
+    assert!(moved > 0.6 && moved < 0.82, "moved {moved}");
+    assert!(max_step(&x) < 0.03, "click after reconnecting {}", max_step(&x));
+
+    // Switching while paused stays paused at the same spot, and resumes from it.
+    p.pause();
+    render_at(&mut p, 96_000, 0.2);
+    let paused_at = p.status().position;
+    p.switch_output(OUT_RATE);
+    let quiet = left(&render_at(&mut p, OUT_RATE, 0.5));
+    assert_eq!(p.status().state, PlayState::Paused);
+    assert!(quiet.iter().all(|v| *v == 0.0), "sound while paused");
+    assert!((p.status().position - paused_at).abs() < 1e-9, "paused playhead moved");
+    p.params.set_speed(1.0);
+    p.play();
+    let x = render_secs(&mut p, 1.0);
+    let moved = p.status().position - paused_at;
+    assert!((moved - 1.0).abs() < 0.03, "moved {moved} after resuming");
+    assert!(max_step(&x) < 0.06, "click on resume {}", max_step(&x));
+    assert!((measure_freq(&x[12_000..]) - 440.0).abs() < 3.0);
+}
+
+#[test]
+fn device_switch_during_a_tape_stop_lands_paused() {
+    let file = sine_file(440.0, 48_000, 10.0);
+    let mut p = OfflinePlayer::new(OUT_RATE);
+    p.params.set_speed(1.2);
+    load(&p, &file);
+    render_secs(&mut p, 1.0);
+    p.tape_stop();
+    render_secs(&mut p, 0.1);
+    p.switch_output(44_100);
+    let x = left(&render_at(&mut p, 44_100, 0.5));
+    assert_eq!(p.status().state, PlayState::Paused);
+    assert!(x.iter().all(|v| *v == 0.0), "the tape stop should have landed");
+    p.play();
+    let x = left(&render_at(&mut p, 44_100, 1.0));
+    assert!(rms(&x[22_050..]) > 0.2, "did not resume");
+}
+
+
+#[test]
+fn starting_mid_song_on_the_stretcher_has_no_click() {
+    // Loading or seeking into the middle of a waveform while slowed (pitch kept) used to hand
+    // the vocoder a hard edge that came out as a click once its latency had passed.
+    let file = sine_file(440.0, 44_100, 30.0);
+    for start in [0.0, 1.2345, 2.0003, 7.77] {
+        let mut p = OfflinePlayer::new(OUT_RATE);
+        p.params.set_preserve_pitch(true);
+        p.params.set_speed(0.8);
+        p.load(LoadRequest { path: file.clone(), track: 1, start_secs: start, locked: false, autoplay: true, loudness: None });
+        let x = render_secs(&mut p, 1.0);
+        // 440 Hz at this level moves at most ~0.019 per sample at 48 kHz.
+        assert!(max_step(&x) < 0.025, "start {start}: click {}", max_step(&x));
+        assert!(rms(&x[24_000..]) > 0.15, "start {start}: too quiet");
+    }
+}
