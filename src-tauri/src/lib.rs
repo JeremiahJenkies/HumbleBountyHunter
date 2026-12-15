@@ -12,6 +12,8 @@ mod stats;
 mod discord;
 mod smart;
 mod remote;
+mod art;
+mod lyrics;
 mod backup;
 mod loudness;
 mod tray;
@@ -124,6 +126,7 @@ pub fn hide_main(app: &tauri::AppHandle) {
 pub fn run() {
     let _ = env_logger_lite();
     tauri::Builder::default()
+        .register_asynchronous_uri_scheme_protocol("thumb", art::protocol)
         .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| show_main(app)))
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
@@ -351,6 +354,9 @@ pub fn run() {
             commands::audio_track_info,
             commands::eq_response,
             commands::visualiser_set,
+            commands::artwork_palette,
+            commands::track_lyrics,
+            commands::audio_signal_path,
             commands::sc_status,
             commands::sc_set_credentials,
             commands::sc_connect,

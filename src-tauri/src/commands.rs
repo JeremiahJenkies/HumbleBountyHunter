@@ -818,6 +818,17 @@ pub struct AudioDiagnostics {
     loudness_total: i64,
 }
 
+/// What the signal path is doing now: "bitExact" | "resampled" | "stretched" (cheap to poll).
+#[tauri::command]
+pub fn audio_signal_path(s: S) -> &'static str {
+    let d = s.engine.diagnostics();
+    match (d.path, d.bypass) {
+        (sonora_engine::PathKind::BitExact, _) => "bitExact",
+        (sonora_engine::PathKind::Resampled, _) => "resampled",
+        (sonora_engine::PathKind::Stretched, _) => "stretched",
+    }
+}
+
 /// Live audio quality and performance figures for the diagnostics panel.
 #[tauri::command]
 pub fn audio_diagnostics(s: S) -> AudioDiagnostics {
@@ -1632,4 +1643,25 @@ pub fn library_backup_now(s: S) -> AppResult<crate::backup::BackupInfo> {
 pub fn library_restore(app: AppHandle, s: S, name: String) -> AppResult<()> {
     crate::backup::request_restore(&s.data_dir, &name)?;
     app.restart();
+}
+
+// ============================================================ artwork colours
+
+/// The cover's colours for the Now Playing backdrop (cached for the session).
+#[tauri::command]
+pub async fn artwork_palette(app: AppHandle, path: String) -> Option<crate::art::Palette> {
+    let cache = app.path().app_cache_dir().ok()?;
+    tauri::async_runtime::spawn_blocking(move || crate::art::palette(&cache, std::path::Path::new(&path))).await.ok().flatten()
+}
+
+// ============================================================ lyrics
+
+/// Lyrics for a local track (a `.lrc` file beside it, else embedded tags), or null.
+#[tauri::command]
+pub async fn track_lyrics(s: S<'_>, track_id: i64) -> AppResult<Option<crate::lyrics::Lyrics>> {
+    let track = db::get_track(&s.db.lock(), track_id)?.ok_or_else(|| AppError::msg("track not found"))?;
+    let Some(path) = track.path.filter(|_| track.source == "local").map(std::path::PathBuf::from) else {
+        return Ok(None);
+    };
+    Ok(tauri::async_runtime::spawn_blocking(move || crate::lyrics::for_file(&path)).await.unwrap_or(None))
 }

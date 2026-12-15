@@ -162,3 +162,18 @@ input[type="range"].slider:focus-visible::-webkit-slider-thumb { box-shadow: 0 0
   position: absolute; inset: -20%; filter: blur(90px) saturate(140%); opacity: 0.38; pointer-events: none;
   transition: background-image 1.2s ease, opacity 1s ease;
 }
+
+/* ---- Lyrics ---- */
+.lyrics-scroll { scrollbar-width: none; -webkit-mask-image: linear-gradient(transparent, #000 18%, #000 82%, transparent); mask-image: linear-gradient(transparent, #000 18%, #000 82%, transparent); }
+.lyrics-scroll::-webkit-scrollbar { display: none; }
+.lyric-line { padding: 5px 4px; font-size: 19px; font-weight: 600; line-height: 1.35; letter-spacing: -0.01em; border-radius: 10px; transition: color .35s ease, transform .35s cubic-bezier(.2,.8,.2,1), opacity .35s ease, text-shadow .35s ease; }
+.lyric-line:not(:disabled):hover { background: rgb(255 255 255 / 0.04); }
+.lyric-now { color: #fff; transform: scale(1.06); text-shadow: 0 0 24px rgb(var(--np-a, var(--accent2)) / 0.55); }
+.lyric-past { color: rgb(255 255 255 / 0.28); }
+.lyric-next { color: rgb(255 255 255 / 0.48); }
+.lyric-plain { color: rgb(255 255 255 / 0.72); font-size: 16px; font-weight: 500; cursor: text; }
+[data-animations="off"] .lyric-line { transition: none; }
+
+/* ---- Now Playing backdrop tinted by the cover ---- */
+.np-blob { position: absolute; width: 62%; height: 72%; border-radius: 9999px; filter: blur(110px); opacity: .26; transition: background-color 1.4s ease; }
+[data-lite="on"] .np-blob { display: none; }

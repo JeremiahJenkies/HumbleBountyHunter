@@ -1,6 +1,6 @@
 import { AnimatePresence, motion } from "framer-motion";
 import { useEffect } from "react";
-import { api, artSrc, on } from "./lib/api";
+import { api, thumbSrc, on } from "./lib/api";
 import { BUILTIN_PACKS, usePackUi } from "./lib/packs";
 import { usePlayer } from "./store/player";
 import { useUi } from "./store/ui";
@@ -169,7 +169,8 @@ function ArtBackground() {
   const bg = useUi((s) => s.settings.background);
   const lite = useUi((s) => s.settings.liteMode);
   const art = usePlayer((s) => s.current?.artwork ?? null);
-  const src = artSrc(art);
+  // Heavily blurred anyway: a small thumbnail looks the same and costs a fraction of the memory.
+  const src = thumbSrc(art, 96);
   if (bg !== "artwork" || lite || !src) return null;
   return <div className="app-art-bg" style={{ backgroundImage: `url("${src}")` }} />;
 }

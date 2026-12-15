@@ -83,12 +83,17 @@ export interface AudioParams {
 export type PeqKind = "peak" | "lowShelf" | "highShelf" | "lowPass" | "highPass" | "notch";
 export interface PeqBand { enabled: boolean; kind: PeqKind; freq: number; gainDb: number; q: number }
 export interface TrackFileInfo { codec: string; codecLong: string; sampleRate: number | null; bitsPerSample: number | null; channels: number | null; avgKbps: number | null; lossless: boolean }
+export type SignalPath = "bitExact" | "resampled" | "stretched";
+/** Lyrics from a .lrc file beside the song or its tags. Synced lines carry a start time (s). */
+export interface Lyrics { synced: boolean; lines: { t: number | null; text: string }[]; source: "lrc" | "embedded" }
+/** Cover colours for the Now Playing backdrop. */
+export interface ArtPalette { primary: [number, number, number]; secondary: [number, number, number]; base: [number, number, number]; luma: number }
 export interface AudioDiagnostics {
   device: string | null; outRate: number; srcRate: number; underruns: number; missedCallbacks: number; callbacks: number;
   peakLoad: number; avgLoad: number; lufsMomentary: number; lufsProgramme: number; normGainDb: number;
   limiterGrDb: number; truePeakDb: number; bypass: boolean; targetLufs: number; ceilingDbtp: number;
   /** What the signal path is doing right now. */
-  path: "bitExact" | "resampled" | "stretched";
+  path: SignalPath;
   /** Measured loudness of the playing track (static normalisation), when analysed. */
   trackLufs: number | null; loudnessDone: number; loudnessTotal: number;
 }
@@ -216,6 +221,9 @@ export const api = {
   discover: () => invoke<{ jamendoReady: boolean; sections: DiscoverSection[] }>("discover_sections"),
   providersRemember: (tracks: UnifiedTrack[]) => invoke<number[]>("providers_remember", { tracks }),
   diagnostics: () => invoke<AudioDiagnostics>("audio_diagnostics"),
+  artworkPalette: (path: string) => invoke<ArtPalette | null>("artwork_palette", { path }),
+  signalPath: () => invoke<SignalPath>("audio_signal_path"),
+  trackLyrics: (trackId: number) => invoke<Lyrics | null>("track_lyrics", { trackId }),
   trackInfo: (trackId: number) => invoke<TrackFileInfo>("audio_track_info", { trackId }),
   eqResponse: (points = 240) => invoke<{ freqs: number[]; db: number[] }>("eq_response", { points }),
   visualiser: (enabled: boolean) => invoke<void>("visualiser_set", { enabled }),
@@ -250,6 +258,22 @@ export function on<T>(event: string, cb: (payload: T) => void): Promise<Unlisten
 export { emit };
 
 /** Local artwork paths go through Tauri's asset protocol; remote URLs pass through. */
+const THUMB_SIZES = [96, 192, 384, 768];
+
+/** A small cached JPEG of a local cover, sized for `px` CSS pixels on this screen. Remote art
+ *  (http/data URLs) is returned as is. Saves decoding full 1000–3000 px covers in lists. */
+export function thumbSrc(p: string | null | undefined, px: number): string | null {
+  if (!p) return null;
+  if (/^https?:/.test(p) || p.startsWith("data:")) return p;
+  const want = px * (typeof window !== "undefined" ? window.devicePixelRatio || 1 : 1);
+  const s = THUMB_SIZES.find((x) => x >= want) ?? THUMB_SIZES[THUMB_SIZES.length - 1];
+  try {
+    return `${convertFileSrc(p, "thumb")}?s=${s}`;
+  } catch {
+    return null;
+  }
+}
+
 export function artSrc(p: string | null | undefined): string | null {
   if (!p) return null;
   if (/^https?:/.test(p) || p.startsWith("data:")) return p;

@@ -40,6 +40,8 @@ export interface Settings {
   defaultSpeed: number;
   /** Open the output device at each file's own sample rate when it supports it. */
   matchSourceRate: boolean;
+  /** Now Playing panel: lyrics when the song has them ("auto"), or always one of the two. */
+  npPanel: "auto" | "lyrics" | "visualiser";
   /** Normalise each track on its own, or keep an album's intended level differences. */
   normalizeMode: "track" | "album";
   /** Measure every track's loudness in the background (pauses in Gaming and Lite mode). */
@@ -92,6 +94,7 @@ const DEFAULTS: Settings = {
   defaultSpeed: 1,
   matchSourceRate: false,
   normalizeMode: "track",
+  npPanel: "auto",
   loudnessAnalysis: true,
   customPacks: [],
   favouritePacks: [],
