@@ -103,9 +103,9 @@ fn run(rx: Receiver<Msg>) {
                     (Some(ar), Some(d)) => format!("{ar} · {d}"),
                     (Some(ar), None) => ar.clone(),
                     (None, Some(d)) => d.clone(),
-                    (None, None) => "SONORA".into(),
+                    (None, None) => "HumbleBountyHunter".into(),
                 };
-                a = a.state(clip(&state)).assets(Assets::new().large_image("sonora").large_text("SONORA"));
+                a = a.state(clip(&state)).assets(Assets::new().large_image("sonora").large_text("HumbleBountyHunter"));
                 let start = now_ms() - (p.position * 1000.0) as i64;
                 let mut ts = Timestamps::new().start(start);
                 if let Some(d) = p.duration.filter(|d| *d > 1.0) {

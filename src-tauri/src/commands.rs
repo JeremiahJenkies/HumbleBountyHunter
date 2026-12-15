@@ -1054,7 +1054,7 @@ pub fn open_mini(app: &AppHandle, on_top: bool) -> AppResult<()> {
         return Ok(());
     }
     WebviewWindowBuilder::new(app, "mini", WebviewUrl::App("index.html#mini".into()))
-        .title("SONORA mini player")
+        .title("HumbleBountyHunter mini player")
         .inner_size(380.0, 112.0)
         .min_inner_size(300.0, 96.0)
         .max_inner_size(720.0, 220.0)
@@ -1465,7 +1465,7 @@ pub async fn discover_sections(s: S<'_>) -> AppResult<Value> {
         }
         attach_library_ids(&s, &mut tracks);
         let subtitle = if genres.is_empty() {
-            "Listen to a few tracks and SONORA will learn what you like".to_string()
+            "Listen to a few tracks and HumbleBountyHunter will learn what you like".to_string()
         } else {
             format!("Because you listen to {}", genres.join(", "))
         };
@@ -1535,7 +1535,14 @@ pub fn discord_presence(s: S, presence: Option<crate::discord::Presence>) {
 // ============================================================ phone remote & wi-fi sharing
 
 fn inbox_dir(app: &AppHandle) -> PathBuf {
-    app.path().audio_dir().unwrap_or_else(|_| app.state::<AppState>().data_dir.clone()).join("SONORA Inbox")
+    let music = app.path().audio_dir().unwrap_or_else(|_| app.state::<AppState>().data_dir.clone());
+    // Keep using the folder from before the rename, so phone uploads stay in one place.
+    let old = music.join("SONORA Inbox");
+    if old.is_dir() {
+        old
+    } else {
+        music.join("HumbleBountyHunter Inbox")
+    }
 }
 
 pub fn remote_start(app: &AppHandle) -> Result<crate::remote::RemoteInfo, String> {
@@ -1620,7 +1627,7 @@ pub fn library_backup_now(s: S) -> AppResult<crate::backup::BackupInfo> {
     crate::backup::backup(&s.db.lock(), &s.data_dir, "manual")
 }
 
-/// Restore a backup: takes effect after SONORA restarts (done automatically).
+/// Restore a backup: takes effect after HumbleBountyHunter restarts (done automatically).
 #[tauri::command]
 pub fn library_restore(app: AppHandle, s: S, name: String) -> AppResult<()> {
     crate::backup::request_restore(&s.data_dir, &name)?;

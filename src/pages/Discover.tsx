@@ -61,7 +61,7 @@ export function DiscoverPage() {
 
       {data && !filled.length && !loading && (
         <Empty icon={<Compass className="h-7 w-7" />} title="Nothing to discover yet"
-          body={data.jamendoReady ? "Jamendo returned no tracks right now. Try Refresh in a moment." : "Connect Jamendo, or play some music so SONORA can learn what you like."} />
+          body={data.jamendoReady ? "Jamendo returned no tracks right now. Try Refresh in a moment." : "Connect Jamendo, or play some music so HumbleBountyHunter can learn what you like."} />
       )}
       {errors.length > 0 && (
         <div className="mt-2 text-[11.5px] text-white/35">Some shelves couldn't load: {Array.from(new Set(errors.map((e) => e.error))).join(" · ")}</div>

@@ -1,4 +1,4 @@
-//! SONORA desktop shell: window, tray, global shortcuts, and the commands the UI calls.
+//! HumbleBountyHunter desktop shell: window, tray, global shortcuts, and the commands the UI calls.
 
 mod commands;
 mod db;
@@ -373,7 +373,7 @@ pub fn run() {
             shortcuts::shortcuts_apply,
         ])
         .run(tauri::generate_context!())
-        .expect("error while running SONORA");
+        .expect("error while running HumbleBountyHunter");
 }
 
 /// Minimal stderr logger (warnings and errors) without pulling in a logging framework.

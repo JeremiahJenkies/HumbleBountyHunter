@@ -75,7 +75,7 @@ function AudioSettings() {
   useEffect(() => { api.devices().then(setDevs); }, []);
   return (
     <>
-      <Card title="Output" desc="SONORA plays through the normal Windows audio mixer (WASAPI shared mode), so other apps and recorders hear exactly what you hear.">
+      <Card title="Output" desc="HumbleBountyHunter plays through the normal Windows audio mixer (WASAPI shared mode), so other apps and recorders hear exactly what you hear.">
         <Line label="Output device" desc={`Currently: ${devs.current ?? "System default"} · ${(p.status.outRate / 1000).toFixed(1)} kHz`}>
           <select className="input w-[300px]" value={devs.current ?? ""} onChange={async (e) => { try { const n = await api.setDevice(e.target.value || null); toast(`Output: ${n}`, "success"); setDevs(await api.devices()); } catch (err) { toast(String(err), "error"); } }} aria-label="Output device">
             <option value="">System default</option>
@@ -86,25 +86,65 @@ function AudioSettings() {
       </Card>
       <Card title="Speed & pitch">
         <Line label="Preserve pitch by default" desc="Time-stretching keeps the key when you change speed."><Toggle label="Preserve pitch" on={p.params.preservePitch} onChange={(v) => p.setParams({ preservePitch: v })} /></Line>
-        <Line label="Default speed when SONORA starts" desc="Your current speed is remembered between tracks; this applies at launch.">
+        <Line label="Default speed when HumbleBountyHunter starts" desc="Your current speed is remembered between tracks; this applies at launch.">
           <select className="input w-[140px]" value={settings.defaultSpeed} onChange={(e) => setSetting("defaultSpeed", parseFloat(e.target.value))} aria-label="Default speed">
             {SPEED_PRESETS.map((s) => <option key={s} value={s}>{fmtSpeed(s)}</option>)}
           </select>
         </Line>
-        <Line label="Engine" desc="Signalsmith Stretch phase-vocoder time-stretching, rendered in Rust in 256-sample blocks with smoothed parameter changes. Speed changes never restart or reposition the track.">
+        <Line label="Engine" desc="With pitch following speed, HumbleBountyHunter resamples like a turntable (pure varispeed, no artefacts). Preserving pitch or shifting it uses the Signalsmith Stretch phase vocoder, switched in and out seamlessly only while it's needed. At 1.00x your music is not processed at all.">
           <span className="text-[12px] text-white/40">0.50x – 2.00x</span>
         </Line>
       </Card>
       <Card title="Quality & level">
         <Line label="Original Audio" desc="Bypass speed, pitch, EQ and effects to compare with the untouched track. Switching is click-free and never saved."><Toggle label="Original Audio" on={p.params.bypass} onChange={(v) => p.setParams({ bypass: v })} /></Line>
-        <Line label="Loudness normalisation" desc="Measures each track's loudness (ITU-R BS.1770 K-weighting with gating) and matches it to −14 LUFS. Limited to −12 / +6 dB."><Toggle label="Normalisation" on={p.params.normalize} onChange={(v) => p.setParams({ normalize: v })} /></Line>
-        <Line label="Match source sample rate" desc="When a new track starts, open the output at the file's own rate if your device supports it, so nothing is resampled. Windows shared mode often fixes the rate to the one set in Sound settings; then SONORA's high-quality resampler is used."><Toggle label="Match source sample rate" on={settings.matchSourceRate} onChange={(v) => setSetting("matchSourceRate", v)} /></Line>
+        <Line label="Loudness normalisation" desc="Matches every song to −14 LUFS with one fixed gain from the first note (ITU-R BS.1770 measurement, limited to −12 / +6 dB). Songs not measured yet adapt gently while they play."><Toggle label="Normalisation" on={p.params.normalize} onChange={(v) => p.setParams({ normalize: v })} /></Line>
+        {p.params.normalize && (
+          <Line label="Normalise by" desc={settings.normalizeMode === "album" ? "Whole albums play at one level, keeping quiet intros and loud finales as the artist intended." : "Every song plays at the same level, ideal for shuffled playlists."}>
+            <div className="flex gap-1.5" role="radiogroup" aria-label="Normalise by">
+              {(["track", "album"] as const).map((m) => (
+                <button key={m} role="radio" aria-checked={settings.normalizeMode === m} className={`chip capitalize ${settings.normalizeMode === m ? "chip-on" : ""}`} onClick={() => setSetting("normalizeMode", m)}>{m}</button>
+              ))}
+            </div>
+          </Line>
+        )}
+        {p.params.normalize && <LoudnessAnalysisLine />}
+        <Line label="Match source sample rate" desc="When a new track starts, open the output at the file's own rate if your device supports it, so nothing is resampled. Windows shared mode often fixes the rate to the one set in Sound settings; then HumbleBountyHunter's high-quality resampler is used."><Toggle label="Match source sample rate" on={settings.matchSourceRate} onChange={(v) => setSetting("matchSourceRate", v)} /></Line>
         <Line label="Automatic headroom" desc="Lowers the pre-amp by half of your largest EQ or bass boost so boosts stay clean instead of hitting the limiter."><Toggle label="Automatic headroom" on={p.params.autoHeadroom} onChange={(v) => p.setParams({ autoHeadroom: v })} /></Line>
         <Line label="Pre-amp gain" desc={`${p.params.gainDb.toFixed(1)} dB — a −1 dBTP true-peak limiter prevents clipping without distorting.`}><div className="w-[220px]"><Slider label="Pre-amp" min={-12} max={12} step={0.5} value={p.params.gainDb} onChange={(v) => p.setParams({ gainDb: v })} /></div></Line>
         <Line label="Equalizer preferences" desc="Bands, presets, bass, treble and reverb."><button className="btn" onClick={() => useUi.getState().go({ name: "equalizer" })}>Open equalizer</button></Line>
       </Card>
       <DiagnosticsCard />
     </>
+  );
+}
+
+const PATHS = {
+  bitExact: { label: "Bit-exact", desc: "Every sample reaches the output exactly as stored in the file (before volume and any EQ you add).", cls: "bg-emerald-400/15 text-emerald-300", dot: "bg-emerald-300" },
+  resampled: { label: "High-quality resampling", desc: "Converted with a 192-tap band-limited sinc filter: flat to 20 kHz, aliasing below −100 dB. Pitch-following speed uses the same clean resampling.", cls: "bg-cyan-400/15 text-cyan-200", dot: "bg-cyan-300" },
+  stretched: { label: "Time-stretched", desc: "The phase vocoder is changing speed while keeping pitch, or shifting pitch. It switches off by itself when you return to 1.00x.", cls: "bg-violet-400/15 text-violet-200", dot: "bg-violet-300" },
+} as const;
+
+/** Background loudness measurement: on/off and progress. */
+function LoudnessAnalysisLine() {
+  const { settings, setSetting } = useUi();
+  const [prog, setProg] = useState<[number, number] | null>(null);
+  useEffect(() => {
+    api.diagnostics().then((d) => setProg([d.loudnessDone, d.loudnessTotal])).catch(() => {});
+    const un = on<[number, number]>("loudness-progress", setProg);
+    return () => { un.then((f) => f()); };
+  }, []);
+  const [done, total] = prog ?? [0, 0];
+  const pct = total ? Math.round((done / total) * 100) : 0;
+  const status = !total ? "No local tracks yet." : done >= total ? `All ${total.toLocaleString()} tracks measured.` : `${done.toLocaleString()} of ${total.toLocaleString()} measured (${pct}%). Uses at most half of one CPU core; pauses in Gaming and Lite mode.`;
+  return (
+    <Line label="Measure loudness in the background" desc={status}>
+      <div className="flex items-center gap-3">
+        {total > 0 && done < total && settings.loudnessAnalysis && (
+          <div className="h-1.5 w-24 overflow-hidden rounded-full bg-white/10" aria-hidden><div className="h-full rounded-full bg-gradient-to-r from-accent to-accent2" style={{ width: `${pct}%` }} /></div>
+        )}
+        <Toggle label="Measure loudness" on={settings.loudnessAnalysis} onChange={(v) => setSetting("loudnessAnalysis", v)} />
+      </div>
+    </Line>
   );
 }
 
@@ -128,13 +168,14 @@ function DiagnosticsCard() {
   }, []);
   if (!d) return null;
   const resampling = d.srcRate && d.srcRate !== d.outRate;
+  const pathInfo = PATHS[d.bypass && d.path === "bitExact" ? "bitExact" : d.path];
   const fileText = file
     ? [file.codec.toUpperCase(), file.sampleRate ? `${(file.sampleRate / 1000).toFixed(1)} kHz` : null, file.bitsPerSample ? `${file.bitsPerSample}-bit` : null,
        file.channels ? (file.channels === 1 ? "mono" : file.channels === 2 ? "stereo" : `${file.channels} ch`) : null,
        !file.lossless && file.avgKbps ? `~${file.avgKbps} kbps` : null].filter(Boolean).join(" · ")
     : "—";
   const copyReport = () => {
-    const report = { app: "SONORA", at: new Date().toISOString(), diagnostics: d, file, track: current ? { id: current.id, source: current.source } : null, events: audioEventLog };
+    const report = { app: "HumbleBountyHunter", at: new Date().toISOString(), diagnostics: d, file, track: current ? { id: current.id, source: current.source } : null, events: audioEventLog };
     navigator.clipboard.writeText(JSON.stringify(report, null, 2)).then(() => toast("Diagnostics copied", "info", 2000)).catch(() => toast("Couldn't copy", "error"));
   };
   const load = Math.round(d.peakLoad * 100);
@@ -150,16 +191,20 @@ function DiagnosticsCard() {
       <div className="grid grid-cols-3 gap-3 py-2">
         {stat("Output", `${(d.outRate / 1000).toFixed(1)} kHz`)}
         {stat("Source", d.srcRate ? `${(d.srcRate / 1000).toFixed(1)} kHz` : "—")}
-        {stat("Resampling", resampling ? `${(d.srcRate / 1000).toFixed(1)} → ${(d.outRate / 1000).toFixed(1)} kHz` : d.srcRate ? "None (native rate)" : "—")}
+        {stat("Resampling", resampling ? `${(d.srcRate / 1000).toFixed(1)} → ${(d.outRate / 1000).toFixed(1)} kHz (sinc)` : d.srcRate ? "None (native rate)" : "—")}
         <div className="col-span-3 rounded-2xl border border-white/[0.06] bg-white/[0.03] px-4 py-3">
-          <div className="text-[11px] uppercase tracking-wider text-white/40">Current file</div>
-          <div className="mt-1 text-[13.5px] font-medium">{fileText}{file?.lossless && <span className="ml-2 rounded-full bg-emerald-400/15 px-2 py-0.5 text-[10.5px] font-semibold text-emerald-300">Lossless</span>}</div>
-          <div className="mt-1 text-[11.5px] text-white/40">Chain: decode → {d.bypass ? "bypass (original)" : "time-stretch & pitch → tone / EQ → effects"} → loudness match → true-peak limiter → volume → {d.device ?? "output"}</div>
+          <div className="flex items-center justify-between gap-3">
+            <div className="text-[11px] uppercase tracking-wider text-white/40">Signal path</div>
+            <span className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-[11px] font-semibold ${pathInfo.cls}`}><span className={`h-1.5 w-1.5 rounded-full ${pathInfo.dot}`} />{pathInfo.label}</span>
+          </div>
+          <div className="mt-1.5 text-[13.5px] font-medium">{fileText}{file?.lossless && <span className="ml-2 rounded-full bg-emerald-400/15 px-2 py-0.5 text-[10.5px] font-semibold text-emerald-300">Lossless</span>}</div>
+          <div className="mt-1 text-[11.5px] text-white/45">{pathInfo.desc}</div>
+          <div className="mt-1 text-[11.5px] text-white/35">Decode → {d.path === "stretched" ? "resample → time-stretch / pitch" : resampling || d.path === "resampled" ? "sinc resampler" : "untouched"} → {d.bypass ? "no tone or effects (Original Audio)" : "tone / EQ → effects"} → loudness {d.trackLufs != null ? "(measured)" : "(adaptive)"} → true-peak limiter → volume → {d.device ?? "output"}</div>
         </div>
         {stat("Mode", d.bypass ? "Original" : "Processed")}
         {stat("Loudness (momentary)", fmtDb(d.lufsMomentary, "LUFS"))}
         {stat("Loudness (track)", fmtDb(d.lufsProgramme, "LUFS"))}
-        {stat("Normalisation gain", `${d.normGainDb > 0 ? "+" : ""}${d.normGainDb.toFixed(1)} dB`)}
+        {stat(d.trackLufs != null ? `Gain (measured ${d.trackLufs.toFixed(1)} LUFS)` : "Normalisation gain (adaptive)", `${d.normGainDb > 0 ? "+" : ""}${d.normGainDb.toFixed(1)} dB`)}
         {stat("True peak (pre-limiter)", fmtDb(d.truePeakDb, "dBTP"), d.truePeakDb > d.ceilingDbtp)}
         {stat("Limiter reduction", d.limiterGrDb < -0.05 ? `${d.limiterGrDb.toFixed(1)} dB` : "None", d.limiterGrDb < -3)}
         {stat("Ceiling", `${d.ceilingDbtp.toFixed(1)} dBTP`)}
@@ -213,7 +258,7 @@ function SourcesSettings() {
         ))}
       </Card>
       <Card title="Jamendo" desc="Free, legal independent music under Creative Commons licences, through Jamendo's official API. For non-commercial use. Audio is streamed and buffered only while it plays — never stored for offline use.">
-        <Line label="API client ID" desc={<>Create a free app at <button className="text-accent2 hover:underline" onClick={() => openUrl("https://devportal.jamendo.com/")}>devportal.jamendo.com</button> and paste its Client ID. SONORA checks it before saving.</>}>
+        <Line label="API client ID" desc={<>Create a free app at <button className="text-accent2 hover:underline" onClick={() => openUrl("https://devportal.jamendo.com/")}>devportal.jamendo.com</button> and paste its Client ID. HumbleBountyHunter checks it before saving.</>}>
           <form className="flex gap-2" onSubmit={(e) => { e.preventDefault(); if (id.trim()) save(id.trim()); }}>
             <input className="input w-[220px]" placeholder={jam?.connected ? "•••••••• (saved)" : "Client ID"} value={id} onChange={(e) => setId(e.target.value)} aria-label="Jamendo client ID" />
             <button className="btn-primary" disabled={busy || !id.trim()} type="submit">{busy ? "Checking…" : "Save"}</button>
@@ -237,7 +282,7 @@ function BackupSettings() {
   const label = (r: string) => r === "daily" ? "Daily" : r === "manual" ? "Manual" : r === "before-restore" ? "Before a restore" : r.startsWith("before-v") ? "Before update" : r;
   const size = (b: number) => b > 1048576 ? `${(b / 1048576).toFixed(1)} MB` : `${Math.max(1, Math.round(b / 1024))} KB`;
   return (
-    <Card title="Library backups" desc="Your library, playlists, favourites, history, packs, profile and settings are kept through every update. SONORA also backs everything up automatically before each update and once a day, and restores the newest backup by itself if the library is ever damaged.">
+    <Card title="Library backups" desc="Your library, playlists, favourites, history, packs, profile and settings are kept through every update. HumbleBountyHunter also backs everything up automatically before each update and once a day, and restores the newest backup by itself if the library is ever damaged.">
       <Line label="Back up now" desc={data ? `Saved in ${data.folder}` : ""}>
         <div className="flex gap-2">
           <button className="btn" onClick={() => data && openPath(data.folder).catch(() => {})}>Open folder</button>
@@ -248,7 +293,7 @@ function BackupSettings() {
         <Line key={b.name} label={new Date(b.created * 1000).toLocaleString()} desc={`${label(b.reason)} · ${size(b.bytes)}`}>
           {confirm === b.name ? (
             <div className="flex items-center gap-2">
-              <span className="text-[12px] text-amber-200">SONORA restarts and your current library is backed up first.</span>
+              <span className="text-[12px] text-amber-200">HumbleBountyHunter restarts and your current library is backed up first.</span>
               <button className="btn" onClick={() => setConfirm(null)}>Cancel</button>
               <button className="btn-primary" onClick={() => api.libraryRestore(b.name).catch((e) => toast(String(e), "error"))}>Restore</button>
             </div>
@@ -277,7 +322,7 @@ function PhoneSettings() {
   return (
     <>
       <Card title="Phone & Wi-Fi" desc="Use your phone as a remote and send songs between your phone and PC over your home Wi-Fi. Everything stays on your network — no internet or account.">
-        <Line label="Phone remote & file sharing" desc={on_ ? `Running at ${info?.url}` : "Off. When you turn it on, Windows may ask to allow SONORA on private networks — choose Allow."}>
+        <Line label="Phone remote & file sharing" desc={on_ ? `Running at ${info?.url}` : "Off. When you turn it on, Windows may ask to allow HumbleBountyHunter on private networks — choose Allow."}>
           <Toggle label="Phone remote" on={on_} onChange={(v) => !busy && set(v)} />
         </Line>
       </Card>
@@ -289,7 +334,7 @@ function PhoneSettings() {
               <div><div className="label">1 · Scan the QR code</div><div className="text-[13px] text-white/60">Open your phone camera and tap the link. It connects instantly.</div></div>
               <div><div className="label">…or open this address on your phone</div><div className="mt-1 font-mono text-[15px] text-accent2">{info.url}</div><div className="text-[12.5px] text-white/50">and enter the PIN</div>
                 <div className="mt-1 font-display text-[30px] font-semibold tracking-[0.35em] grad-text">{info.pin}</div></div>
-              <div className="text-[12.5px] text-white/50">Tip: on the phone, use “Add to Home Screen” to get SONORA Remote as an app.</div>
+              <div className="text-[12.5px] text-white/50">Tip: on the phone, use “Add to Home Screen” to get HumbleBountyHunter Remote as an app.</div>
             </div>
           </div>
           <Line label="Connected phones" desc={info.devices ? `${info.devices} device${info.devices > 1 ? "s" : ""} paired. Forgetting them makes every phone pair again.` : "None yet."}>
@@ -307,7 +352,7 @@ function PhoneSettings() {
   );
 }
 
-/** Discord Rich Presence ("Listening to SONORA"). */
+/** Discord Rich Presence ("Listening to HumbleBountyHunter"). */
 function DiscordSettings() {
   const { settings: s } = useUi();
   const [id, setId] = useState(s.discordAppId);
@@ -327,7 +372,7 @@ function DiscordSettings() {
       <Line label="Show on Discord" desc={id ? "Updates within a few seconds; clears when you pause." : "Add an application ID first."}>
         <Toggle label="Discord Rich Presence" on={on} onChange={(v) => id ? apply(v, id) : toast("Add your Discord application ID first", "error")} />
       </Line>
-      <Line label="Discord application ID" desc={<>At <button className="text-accent2 hover:underline" onClick={() => openUrl("https://discord.com/developers/applications")}>discord.com/developers</button> create an app named SONORA (that name shows as “Listening to SONORA”), copy its Application ID. Optional: under Rich Presence → Art Assets upload an image named <code>sonora</code>.</>}>
+      <Line label="Discord application ID" desc={<>At <button className="text-accent2 hover:underline" onClick={() => openUrl("https://discord.com/developers/applications")}>discord.com/developers</button> create an app named HumbleBountyHunter (that name shows as “Listening to HumbleBountyHunter”), copy its Application ID. Optional: under Rich Presence → Art Assets upload an image named <code>sonora</code>.</>}>
         <form className="flex gap-2" onSubmit={(e) => { e.preventDefault(); apply(true, id.trim()); }}>
           <input className="input w-[200px]" inputMode="numeric" placeholder="e.g. 1234567890123456789" value={id} onChange={(e) => setId(e.target.value.replace(/[^0-9]/g, ""))} aria-label="Discord application ID" />
           <button className="btn-primary" type="submit" disabled={!id.trim()}>Save</button>
@@ -394,7 +439,7 @@ function PerformanceSettings() {
   const { settings: s, setSetting } = useUi();
   const lite = s.liteMode;
   return (
-    <Card title="Performance" desc="Turn things off to make SONORA lighter on older or low-end computers. Audio quality is never reduced.">
+    <Card title="Performance" desc="Turn things off to make HumbleBountyHunter lighter on older or low-end computers. Audio quality is never reduced.">
       <Line label="Lite mode" desc="One switch for the lightest interface: no blur, shadows, ambient art or animations, solid background, visualiser capped at 30 fps.">
         <Toggle label="Lite mode" on={lite} onChange={(v) => setSetting("liteMode", v)} />
       </Line>
@@ -471,12 +516,12 @@ function GamingSettings() {
           ))}
         </Card>
       )}
-      <Card title="NVIDIA ShadowPlay / Instant Replay" desc="SONORA's processed audio (speed, pitch, EQ) is mixed by Windows like any other app, so recorders capture what you hear.">
+      <Card title="NVIDIA ShadowPlay / Instant Replay" desc="HumbleBountyHunter's processed audio (speed, pitch, EQ) is mixed by Windows like any other app, so recorders capture what you hear.">
         <div className="space-y-2 py-3 text-[12.5px] leading-relaxed text-white/60">
           <p>1. Open the NVIDIA app (or GeForce Experience) → Settings → Capture → Audio.</p>
-          <p>2. Use <b className="text-white/80">System sounds</b> capture (or “Separate both tracks” and include system audio). SONORA plays on your default output unless you picked another device above — record that device.</p>
-          <p>3. If music is missing from clips: make sure SONORA and the game output to the same device, and that Windows Sound settings haven't muted SONORA in the volume mixer.</p>
-          <p className="text-white/40">SONORA never hooks into or changes recorders — it only plays normal audio.</p>
+          <p>2. Use <b className="text-white/80">System sounds</b> capture (or “Separate both tracks” and include system audio). HumbleBountyHunter plays on your default output unless you picked another device above — record that device.</p>
+          <p>3. If music is missing from clips: make sure HumbleBountyHunter and the game output to the same device, and that Windows Sound settings haven't muted HumbleBountyHunter in the volume mixer.</p>
+          <p className="text-white/40">HumbleBountyHunter never hooks into or changes recorders — it only plays normal audio.</p>
         </div>
       </Card>
     </>
@@ -491,7 +536,7 @@ function LibrarySettings() {
   return (
     <>
       <Card title="Music folders" desc="Scanned recursively. Only changed files are re-read on rescans.">
-        <Line label="Watch folders for changes" desc="Songs you add to, rename in or delete from these folders appear or disappear in SONORA automatically — no rescan needed. Renamed files keep their playlists and history.">
+        <Line label="Watch folders for changes" desc="Songs you add to, rename in or delete from these folders appear or disappear in HumbleBountyHunter automatically — no rescan needed. Renamed files keep their playlists and history.">
           <Toggle label="Watch folders" on={s.watchFolders} onChange={(v) => setSetting("watchFolders", v)} />
         </Line>
         {folders.map((f) => (
@@ -506,8 +551,8 @@ function LibrarySettings() {
         </div>
       </Card>
       <Card title="Maintenance">
-        <Line label="Scan folders when SONORA starts"><Toggle label="Auto scan" on={s.autoScan} onChange={(v) => setSetting("autoScan", v)} /></Line>
-        <Line label="Write edited tags into files by default" desc="Otherwise edits change only SONORA's database."><Toggle label="Write tags" on={s.writeTagsToFiles} onChange={(v) => setSetting("writeTagsToFiles", v)} /></Line>
+        <Line label="Scan folders when HumbleBountyHunter starts"><Toggle label="Auto scan" on={s.autoScan} onChange={(v) => setSetting("autoScan", v)} /></Line>
+        <Line label="Write edited tags into files by default" desc="Otherwise edits change only HumbleBountyHunter's database."><Toggle label="Write tags" on={s.writeTagsToFiles} onChange={(v) => setSetting("writeTagsToFiles", v)} /></Line>
         <Line label="Duplicate files" desc={dups == null ? "Finds identical audio files by content fingerprint." : `${dups} duplicate group${dups === 1 ? "" : "s"} found`}>
           <button className="btn" onClick={async () => setDups((await api.duplicates()).length)}>Check</button>
         </Line>
@@ -528,7 +573,7 @@ function SoundCloudSettings() {
   useEffect(() => { api.scStatus().then(setSt); api.scAccount().then(setAcc); }, []);
   return (
     <>
-      <Card title="App credentials" desc="SoundCloud requires every client to use its own registered app. Credentials are stored in Windows Credential Manager and only used by SONORA's Rust backend — never in the interface or database.">
+      <Card title="App credentials" desc="SoundCloud requires every client to use its own registered app. Credentials are stored in Windows Credential Manager and only used by HumbleBountyHunter's Rust backend — never in the interface or database.">
         <div className="space-y-3 py-3">
           <ol className="list-decimal space-y-1 pl-5 text-[12.5px] text-white/55">
             <li>Register an app at <button className="text-accent2 hover:underline" onClick={() => openUrl("https://soundcloud.com/you/apps")}>soundcloud.com/you/apps <ExternalLink className="inline h-3 w-3" /></button>.</li>
@@ -576,18 +621,18 @@ function About() {
   const [info, setInfo] = useState<{ version: string; dataDir: string; formats: string[] } | null>(null);
   useEffect(() => { api.info().then(setInfo); }, []);
   return (
-    <Card title="About SONORA">
+    <Card title="About HumbleBountyHunter">
       <div className="flex items-center gap-4 py-4">
         <Logo size={56} />
         <div>
-          <div className="font-display text-[20px] font-semibold tracking-[0.18em]">SONORA</div>
-          <div className="text-[12.5px] text-white/45">Version {info?.version} · Rust audio engine · Tauri 2</div>
+          <div className="font-display text-[20px] font-semibold tracking-tight">Humble<span className="grad-text">BountyHunter</span></div>
+          <div className="text-[12.5px] text-white/45">Version {info?.version} · formerly SONORA · Rust audio engine · Tauri 2</div>
         </div>
       </div>
       <Line label="Supported formats" desc={info?.formats.join(", ")}><span /></Line>
       <Line label="Data folder" desc={info?.dataDir}><span /></Line>
-      <Line label="Starter collection" desc="Four original tracks synthesised for SONORA, CC0 public domain."><span /></Line>
-      <Line label="Quit SONORA" desc="Stops playback and closes the tray icon."><button className="btn hover:!bg-rose-500/20" onClick={() => api.quit()}>Quit</button></Line>
+      <Line label="Starter collection" desc="Four original tracks synthesised for HumbleBountyHunter, CC0 public domain."><span /></Line>
+      <Line label="Quit HumbleBountyHunter" desc="Stops playback and closes the tray icon."><button className="btn hover:!bg-rose-500/20" onClick={() => api.quit()}>Quit</button></Line>
     </Card>
   );
 }

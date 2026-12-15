@@ -3,7 +3,7 @@ import { getCurrentWindow } from "@tauri-apps/api/window";
 import {
   Clock, Cloud, Compass, Gamepad2, Heart, Home, Library, ListMusic, Minus, PictureInPicture2, Search, Settings, SlidersHorizontal, Sparkles, Music2, Gift, Square, X,
 } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { api, isTauri, type Playlist } from "../lib/api";
 import { usePlayer } from "../store/player";
 import { useUi, type Route } from "../store/ui";
@@ -48,7 +48,7 @@ export function TitleBar() {
     <header className="drag relative z-30 flex h-14 shrink-0 items-center gap-4 pl-5 pr-2" onDoubleClick={() => win?.toggleMaximize()}>
       <div className="flex w-[212px] items-center gap-2.5">
         <Logo />
-        <span className="font-display text-[15px] font-semibold tracking-[0.22em] text-white/90">SONORA</span>
+        <span className="font-display text-[15px] font-semibold tracking-tight text-white/90">Humble<span className="grad-text">BountyHunter</span></span>
       </div>
       <div className="no-drag relative w-full max-w-[520px]">
         <Search className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-white/35" />
@@ -113,20 +113,26 @@ export function TitleBar() {
   );
 }
 
-export function Logo({ size = 26 }: { size?: number }) {
+/** The app mark: a reticle locked onto a sound wave (HumbleBountyHunter). Follows the accent colours. */
+export function Logo({ size = 26, tile = true }: { size?: number; tile?: boolean }) {
+  const id = useId();
   return (
     <svg width={size} height={size} viewBox="0 0 32 32" aria-hidden>
       <defs>
-        <linearGradient id="lg" x1="0" y1="0" x2="1" y2="1">
+        <linearGradient id={`${id}r`} x1="0" y1="0" x2="1" y2="1">
           <stop offset="0" stopColor="rgb(var(--accent))" />
           <stop offset="1" stopColor="rgb(var(--accent2))" />
         </linearGradient>
       </defs>
-      <rect width="32" height="32" rx="9" fill="url(#lg)" opacity="0.18" />
-      {[7, 11, 15, 19, 23].map((x, i) => {
-        const h = [8, 14, 20, 14, 8][i];
-        return <rect key={x} x={x - 1.4} y={16 - h / 2} width="2.8" height={h} rx="1.4" fill="url(#lg)" />;
-      })}
+      {tile && <rect width="32" height="32" rx="8" fill={`url(#${id}r)`} opacity="0.16" />}
+      <path d="M24.96 17.74A9.125 9.125 0 0 1 17.74 24.96M14.26 24.96A9.125 9.125 0 0 1 7.04 17.74M7.04 14.26A9.125 9.125 0 0 1 14.26 7.04M17.74 7.04A9.125 9.125 0 0 1 24.96 14.26M26.56 16.00L28.81 16.00M16.00 26.56L16.00 28.81M5.44 16.00L3.19 16.00M16.00 5.44L16.00 3.19" fill="none" stroke={`url(#${id}r)`} strokeWidth="1.5" strokeLinecap="round" />
+      <g fill={`url(#${id}r)`}>
+        <rect x="10.56" y="14.16" width="1.38" height="3.69" rx="0.69" />
+        <rect x="12.94" y="12.66" width="1.38" height="6.69" rx="0.69" />
+        <rect x="15.31" y="11.03" width="1.38" height="9.94" rx="0.69" />
+        <rect x="17.69" y="12.66" width="1.38" height="6.69" rx="0.69" />
+        <rect x="20.06" y="14.16" width="1.38" height="3.69" rx="0.69" />
+      </g>
     </svg>
   );
 }

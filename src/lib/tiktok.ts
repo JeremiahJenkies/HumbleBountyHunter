@@ -1,9 +1,9 @@
 // TikTok favourites import, from TikTok's own "Download your data" export (JSON).
 //
-// The export holds links and dates only, never audio. SONORA never downloads anything from
+// The export holds links and dates only, never audio. HumbleBountyHunter never downloads anything from
 // TikTok: it reads the sound names from the favourite-sound links and looks for the same song in
 // your library and on Jamendo. Liked *videos* carry no sound information, so they are counted
-// but can't be matched without scraping TikTok, which SONORA doesn't do.
+// but can't be matched without scraping TikTok, which HumbleBountyHunter doesn't do.
 
 export interface TikTokSound {
   /** TikTok's numeric sound id, from the link. */

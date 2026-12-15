@@ -58,7 +58,7 @@ export function HomePage() {
     return (
       <>
         <PageHeader title={greet} subtitle="Let's build your library." />
-        <Empty icon={<FolderPlus className="h-7 w-7" />} title="Import your music" body="Add folders with MP3, FLAC, WAV, AAC/M4A, OGG or Opus files. SONORA scans them in the background — thousands of tracks are fine." action={<div className="flex gap-2"><button className="btn-primary" onClick={pickFolders}>Add a folder</button><button className="btn" onClick={() => go({ name: "soundcloud" })}><Cloud className="h-4 w-4" /> Explore SoundCloud</button></div>} />
+        <Empty icon={<FolderPlus className="h-7 w-7" />} title="Import your music" body="Add folders with MP3, FLAC, WAV, AAC/M4A, OGG or Opus files. HumbleBountyHunter scans them in the background — thousands of tracks are fine." action={<div className="flex gap-2"><button className="btn-primary" onClick={pickFolders}>Add a folder</button><button className="btn" onClick={() => go({ name: "soundcloud" })}><Cloud className="h-4 w-4" /> Explore SoundCloud</button></div>} />
       </>
     );
   }
@@ -160,7 +160,7 @@ export function DiscoverPage() {
       <Shelf title="Haven't played yet" icon={<Compass className="h-5 w-5" />} tracks={unplayed} />
       <Shelf title="Quick ones (under 3 minutes)" icon={<Clock className="h-5 w-5" />} tracks={short} />
       {shelves.map((s) => <Shelf key={s.genre} title={s.genre} icon={<Sparkles className="h-5 w-5" />} tracks={s.tracks} />)}
-      {!genres.length && <Empty icon={<Compass className="h-7 w-7" />} title="Nothing to discover yet" body="Import music with genre tags and SONORA will build shelves here." action={<button className="btn-primary" onClick={pickFolders}>Add a folder</button>} />}
+      {!genres.length && <Empty icon={<Compass className="h-7 w-7" />} title="Nothing to discover yet" body="Import music with genre tags and HumbleBountyHunter will build shelves here." action={<button className="btn-primary" onClick={pickFolders}>Add a folder</button>} />}
     </>
   );
 }

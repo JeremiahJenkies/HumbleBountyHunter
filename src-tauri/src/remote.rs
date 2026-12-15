@@ -211,13 +211,13 @@ fn handle(sh: &Shared, mut req: Request) {
             return;
         }
         (Method::Get, "/manifest.webmanifest") => {
-            let m = json!({ "name": "SONORA Remote", "short_name": "SONORA", "start_url": "/", "display": "standalone", "background_color": "#0b0c12", "theme_color": "#0b0c12",
+            let m = json!({ "name": "HumbleBountyHunter Remote", "short_name": "Bounty", "start_url": "/", "display": "standalone", "background_color": "#0b0c12", "theme_color": "#0b0c12",
                 "icons": [{ "src": "/icon.svg", "sizes": "any", "type": "image/svg+xml" }] });
             let _ = req.respond(json_resp(200, m).with_header(header("Content-Type", "application/manifest+json")));
             return;
         }
         (Method::Get, "/icon.svg") => {
-            let svg = r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><defs><linearGradient id="g" x1="0" x2="1" y1="0" y2="1"><stop offset="0" stop-color="#8b5cf6"/><stop offset="1" stop-color="#38bdf8"/></linearGradient></defs><rect width="64" height="64" rx="16" fill="#0b0c12"/><g fill="url(#g)"><rect x="14" y="26" width="5" height="12" rx="2.5"/><rect x="22" y="18" width="5" height="28" rx="2.5"/><rect x="30" y="12" width="5" height="40" rx="2.5"/><rect x="38" y="20" width="5" height="24" rx="2.5"/><rect x="46" y="27" width="5" height="10" rx="2.5"/></g></svg>"##;
+            let svg = r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32"><defs><linearGradient id="g" x1="0" x2="1" y1="0" y2="1"><stop offset="0" stop-color="#a873ff"/><stop offset=".55" stop-color="#54c7ff"/><stop offset="1" stop-color="#2ddbc7"/></linearGradient><linearGradient id="b" x1="0" x2="0" y1="0" y2="1"><stop offset="0" stop-color="#66edff"/><stop offset="1" stop-color="#9e66ff"/></linearGradient></defs><rect width="32" height="32" rx="7" fill="#0e1029"/><path d="M24.96 17.74A9.125 9.125 0 0 1 17.74 24.96M14.26 24.96A9.125 9.125 0 0 1 7.04 17.74M7.04 14.26A9.125 9.125 0 0 1 14.26 7.04M17.74 7.04A9.125 9.125 0 0 1 24.96 14.26M26.56 16.00L28.81 16.00M16.00 26.56L16.00 28.81M5.44 16.00L3.19 16.00M16.00 5.44L16.00 3.19" fill="none" stroke="url(#g)" stroke-width="1.25" stroke-linecap="round"/><g fill="url(#b)"><rect x="10.56" y="14.16" width="1.38" height="3.69" rx="0.69"/><rect x="12.94" y="12.66" width="1.38" height="6.69" rx="0.69"/><rect x="15.31" y="11.03" width="1.38" height="9.94" rx="0.69"/><rect x="17.69" y="12.66" width="1.38" height="6.69" rx="0.69"/><rect x="20.06" y="14.16" width="1.38" height="3.69" rx="0.69"/></g></svg>"##;;
             let _ = req.respond(Response::from_string(svg).with_header(header("Content-Type", "image/svg+xml")));
             return;
         }
@@ -233,7 +233,7 @@ fn handle(sh: &Shared, mut req: Request) {
         return;
     }
     if !authorised(sh, &req) {
-        let _ = req.respond(json_resp(401, json!({ "error": "Not paired. Scan the QR code or enter the PIN shown in SONORA." })));
+        let _ = req.respond(json_resp(401, json!({ "error": "Not paired. Scan the QR code or enter the PIN shown in HumbleBountyHunter." })));
         return;
     }
     let st = sh.app.state::<AppState>();
@@ -285,7 +285,7 @@ fn pair(sh: &Shared, req: &mut Request, peer: Option<IpAddr>) -> Response<std::i
         }
         e.0 += 1;
         e.1 = Instant::now();
-        return json_resp(403, json!({ "error": "That PIN isn't right. Check the PIN in SONORA → Settings → Phone & Wi-Fi." }));
+        return json_resp(403, json!({ "error": "That PIN isn't right. Check the PIN in HumbleBountyHunter → Settings → Phone & Wi-Fi." }));
     }
     let token = random_hex(24);
     {
@@ -430,7 +430,7 @@ fn upload(sh: &Shared, url: &str, req: &mut Request) -> Response<std::io::Cursor
         return json_resp(413, json!({ "error": "That file is too big (600 MB max)." }));
     }
     if std::fs::create_dir_all(&sh.inbox).is_err() {
-        return json_resp(500, json!({ "error": "Couldn't create the SONORA Inbox folder" }));
+        return json_resp(500, json!({ "error": "Couldn't create the inbox folder" }));
     }
     // Never overwrite: add (2), (3)… to the name.
     let mut target = sh.inbox.join(&name);

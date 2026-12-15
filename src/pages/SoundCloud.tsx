@@ -106,7 +106,7 @@ export function SoundCloudPage() {
         <Empty
           icon={<KeyRound className="h-7 w-7" />}
           title="Connect SoundCloud's API"
-          body="SoundCloud requires every app to use its own registered credentials. Register an app at soundcloud.com/you/apps, then paste its client ID and secret in Settings → SoundCloud. They're stored in Windows Credential Manager, not in SONORA's files."
+          body="SoundCloud requires every app to use its own registered credentials. Register an app at soundcloud.com/you/apps, then paste its client ID and secret in Settings → SoundCloud. They're stored in Windows Credential Manager, not in HumbleBountyHunter's files."
           action={<div className="flex gap-2"><button className="btn-primary" onClick={() => go({ name: "settings", section: "soundcloud" })}>Open SoundCloud settings</button><button className="btn" onClick={() => openUrl("https://soundcloud.com/you/apps")}>Register an app <ExternalLink className="h-3.5 w-3.5" /></button></div>}
         />
       </>
@@ -134,7 +134,7 @@ export function SoundCloudPage() {
 
       <div className="mb-4 flex items-start gap-2 rounded-2xl bg-white/[0.03] p-3 text-[12px] leading-relaxed text-white/50">
         <Sparkles className="mt-0.5 h-4 w-4 shrink-0 text-accent2" />
-        <span>SONORA's speed and pitch engine works on SoundCloud tracks whose uploader chose a Creative Commons licence that allows adaptations (<b className="text-white/70">Speed OK</b>). Everything else plays exactly as published at 1.00x, because SoundCloud's API terms don't permit modifying uploads without the creator's consent.</span>
+        <span>HumbleBountyHunter's speed and pitch engine works on SoundCloud tracks whose uploader chose a Creative Commons licence that allows adaptations (<b className="text-white/70">Speed OK</b>). Everything else plays exactly as published at 1.00x, because SoundCloud's API terms don't permit modifying uploads without the creator's consent.</span>
       </div>
 
       {error && <div className="mb-4 rounded-2xl border border-rose-500/25 bg-rose-500/10 p-3 text-[13px] text-rose-200">{error}</div>}

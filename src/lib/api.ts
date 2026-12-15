@@ -87,6 +87,10 @@ export interface AudioDiagnostics {
   device: string | null; outRate: number; srcRate: number; underruns: number; missedCallbacks: number; callbacks: number;
   peakLoad: number; avgLoad: number; lufsMomentary: number; lufsProgramme: number; normGainDb: number;
   limiterGrDb: number; truePeakDb: number; bypass: boolean; targetLufs: number; ceilingDbtp: number;
+  /** What the signal path is doing right now. */
+  path: "bitExact" | "resampled" | "stretched";
+  /** Measured loudness of the playing track (static normalisation), when analysed. */
+  trackLufs: number | null; loudnessDone: number; loudnessTotal: number;
 }
 export interface LoadInfo {
   trackId: number; locked: boolean; lockReason: string | null; preview: boolean; licence: string | null;

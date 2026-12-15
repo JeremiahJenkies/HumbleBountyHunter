@@ -11,20 +11,20 @@ pub struct TrayItems {
 }
 
 pub fn build(app: &AppHandle) -> tauri::Result<()> {
-    let show = MenuItem::with_id(app, "show", "Show SONORA", true, None::<&str>)?;
+    let show = MenuItem::with_id(app, "show", "Show HumbleBountyHunter", true, None::<&str>)?;
     let play = MenuItem::with_id(app, "playPause", "Play / Pause", true, None::<&str>)?;
     let next = MenuItem::with_id(app, "next", "Next track", true, None::<&str>)?;
     let prev = MenuItem::with_id(app, "previous", "Previous track", true, None::<&str>)?;
     let mini = MenuItem::with_id(app, "mini", "Mini player", true, None::<&str>)?;
     let gaming = CheckMenuItem::with_id(app, "gaming", "Gaming Mode", true, false, None::<&str>)?;
-    let quit = MenuItem::with_id(app, "quit", "Quit SONORA", true, None::<&str>)?;
+    let quit = MenuItem::with_id(app, "quit", "Quit HumbleBountyHunter", true, None::<&str>)?;
     let sep = PredefinedMenuItem::separator(app)?;
     let sep2 = PredefinedMenuItem::separator(app)?;
     let menu = Menu::with_items(app, &[&show, &sep, &play, &next, &prev, &sep2, &mini, &gaming, &quit])?;
 
     TrayIconBuilder::with_id("main")
         .icon(app.default_window_icon().cloned().expect("app icon"))
-        .tooltip("SONORA")
+        .tooltip("HumbleBountyHunter")
         .menu(&menu)
         .show_menu_on_left_click(false)
         .on_menu_event(|app, ev| match ev.id().as_ref() {
@@ -65,6 +65,6 @@ pub fn set_gaming_checked(app: &AppHandle, on: bool) {
 pub fn set_tooltip(app: &AppHandle, text: &str) {
     if let Some(t) = app.tray_by_id("main") {
         let tip: String = text.chars().take(120).collect();
-        let _ = t.set_tooltip(Some(if tip.is_empty() { "SONORA".to_string() } else { tip }));
+        let _ = t.set_tooltip(Some(if tip.is_empty() { "HumbleBountyHunter".to_string() } else { tip }));
     }
 }

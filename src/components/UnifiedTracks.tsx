@@ -18,7 +18,7 @@ export function LicenceBadge({ t }: { t: UnifiedTrack }) {
   if (t.providerId === "local") return null;
   const fixed = t.licence.derivatives !== true;
   return (
-    <span title={fixed ? "This licence doesn't allow changes: it plays exactly as published (no speed, pitch or effects)." : "Licence allows SONORA's speed, pitch and effects."}
+    <span title={fixed ? "This licence doesn't allow changes: it plays exactly as published (no speed, pitch or effects)." : "Licence allows HumbleBountyHunter's speed, pitch and effects."}
       className="inline-flex items-center gap-1 rounded-md bg-white/[0.05] px-1.5 py-px text-[10.5px] text-white/50">
       {fixed && <Lock className="h-2.5 w-2.5" />}{t.licence.label}
     </span>

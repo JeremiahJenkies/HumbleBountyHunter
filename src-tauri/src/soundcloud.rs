@@ -140,7 +140,7 @@ fn now() -> i64 {
 impl SoundCloud {
     pub fn new(cache_dir: PathBuf) -> Self {
         let http = reqwest::Client::builder()
-            .user_agent(concat!("SONORA/", env!("CARGO_PKG_VERSION")))
+            .user_agent(concat!("HumbleBountyHunter/", env!("CARGO_PKG_VERSION")))
             .connect_timeout(Duration::from_secs(10))
             .timeout(Duration::from_secs(60))
             .build()
@@ -482,11 +482,11 @@ fn wait_for_code(listener: TcpListener, expected_state: &str) -> AppResult<Strin
         let get = |k: &str| u.query_pairs().find(|(a, _)| a == k).map(|(_, v)| v.into_owned());
         let (ok, msg) = match (get("code"), get("state"), get("error")) {
             (_, _, Some(err)) => (Err(AppError::msg(format!("SoundCloud sign-in was cancelled ({err})."))), "Sign-in cancelled."),
-            (Some(code), Some(st), _) if st == expected_state => (Ok(code), "Connected to SONORA. You can close this tab."),
+            (Some(code), Some(st), _) if st == expected_state => (Ok(code), "Connected to HumbleBountyHunter. You can close this tab."),
             _ => (Err(AppError::msg("Sign-in response did not match (state mismatch).")), "Sign-in failed."),
         };
         let body = format!(
-            "<!doctype html><meta charset=utf-8><title>SONORA</title><body style=\"background:#0d0f17;color:#e8e9f3;font:16px system-ui;display:grid;place-items:center;height:100vh;margin:0\"><p>{msg}</p></body>"
+            "<!doctype html><meta charset=utf-8><title>HumbleBountyHunter</title><body style=\"background:#0d0f17;color:#e8e9f3;font:16px system-ui;display:grid;place-items:center;height:100vh;margin:0\"><p>{msg}</p></body>"
         );
         let _ = write!(stream, "HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len());
         return ok;

@@ -44,7 +44,7 @@ function useKeyboard() {
     const unPair = on("remote-paired", () => toast("Phone connected", "success"));
     const unRec = on<{ restoredFrom: string | null; startedFresh: boolean }>("library-recovered", (r) => {
       if (r.restoredFrom) toast("Your library was restored from a backup.", "success", 7000);
-      else if (r.startedFresh) toast("Your library couldn't be opened, so SONORA started a new one. The old file was kept in the app-data folder.", "error", 12000);
+      else if (r.startedFresh) toast("Your library couldn't be opened, so HumbleBountyHunter started a new one. The old file was kept in the app-data folder.", "error", 12000);
       useUi.getState().bumpLibrary();
     });
     // Watched folders: new/removed music appears without a rescan.

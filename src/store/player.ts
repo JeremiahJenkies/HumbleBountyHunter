@@ -124,7 +124,7 @@ async function syncNext() {
 }
 
 function announce(t: Track | null) {
-  const text = t ? `${t.title} — ${t.artist ?? t.scUser ?? "Unknown artist"}` : "SONORA";
+  const text = t ? `${t.title} — ${t.artist ?? t.scUser ?? "Unknown artist"}` : "HumbleBountyHunter";
   api.trayNowPlaying(text).catch(() => {});
   emit("now-playing", { track: t, params: usePlayer.getState().params, info: usePlayer.getState().info }).catch(() => {});
 }

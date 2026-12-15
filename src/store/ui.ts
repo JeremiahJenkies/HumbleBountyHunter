@@ -40,6 +40,10 @@ export interface Settings {
   defaultSpeed: number;
   /** Open the output device at each file's own sample rate when it supports it. */
   matchSourceRate: boolean;
+  /** Normalise each track on its own, or keep an album's intended level differences. */
+  normalizeMode: "track" | "album";
+  /** Measure every track's loudness in the background (pauses in Gaming and Lite mode). */
+  loudnessAnalysis: boolean;
   /** User-made Audio Packs. */
   customPacks: import("../lib/packs").AudioPack[];
   /** Favourite pack ids (built-in or custom). */
@@ -87,6 +91,8 @@ const DEFAULTS: Settings = {
   autoScan: true,
   defaultSpeed: 1,
   matchSourceRate: false,
+  normalizeMode: "track",
+  loudnessAnalysis: true,
   customPacks: [],
   favouritePacks: [],
   playlistPacks: {},
