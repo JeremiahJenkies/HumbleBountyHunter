@@ -136,6 +136,12 @@ function sessionNow() {
   return { queue: s.queue.slice(0, 5000), order: s.order.slice(0, 5000), pos: s.pos, shuffle: s.shuffle, repeat: s.repeat, position: livePosition(s) };
 }
 
+/** Save the session now (before an update restarts the app). */
+export function flushSession(): Promise<void> {
+  window.clearTimeout(sessionTimer);
+  return api.setSetting("session", sessionNow()).catch(() => {});
+}
+
 function saveSession() {
   window.clearTimeout(sessionTimer);
   sessionTimer = window.setTimeout(() => {

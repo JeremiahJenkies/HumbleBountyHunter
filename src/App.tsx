@@ -4,6 +4,7 @@ import { api, thumbSrc, on } from "./lib/api";
 import { CommandPalette } from "./components/CommandPalette";
 import { BUILTIN_PACKS, usePackUi } from "./lib/packs";
 import { usePlayer } from "./store/player";
+import { useUpdates } from "./store/updates";
 import { useUi } from "./store/ui";
 import { Sidebar, TitleBar } from "./components/Chrome";
 import { PlayerBar } from "./components/PlayerBar";
@@ -128,6 +129,8 @@ function MainApp() {
       await useUi.getState().loadSettings();
       await usePlayer.getState().init();
       if (useUi.getState().settings.autoScan) api.rescan(false).catch(() => {});
+      // Quietly look for a signed update once things have settled.
+      if (useUi.getState().settings.autoUpdate) window.setTimeout(() => useUpdates.getState().check(true), 8000);
     })();
     const u = on<boolean>("gaming-changed", (g) => {
       useUi.setState({ gaming: g });

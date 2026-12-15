@@ -79,6 +79,19 @@
       "wix": {
         "upgradeCode": "a446d9e5-14cb-5ecd-94c6-e860e8e3f24a"
       }
+    },
+    "createUpdaterArtifacts": true
+  },
+  "plugins": {
+    "updater": {
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IEZCNkZDMUQwRDZDRDdFNjUKUldSbGZzM1cwTUZ2K3dKNzhsZzgwUTlvNktMSStpaTFXV1lRTWc1TWJxcmprQ1JPYW9nRE5NY1gK",
+      "endpoints": [
+        "https://github.com/JeremiahJenkies/HumbleBountyHunter/releases/latest/download/latest.json"
+      ],
+      "requireSignedVersion": true,
+      "windows": {
+        "installMode": "passive"
+      }
     }
   }
 }

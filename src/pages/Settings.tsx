@@ -7,6 +7,7 @@ import { api, on, type BackupInfo, type RemoteInfo, type ProviderInfo, type Audi
 import { fmtAgo, fmtSpeed, SPEED_PRESETS } from "../lib/format";
 import { audioEventLog, usePlayer } from "../store/player";
 import { toast, useUi, type Settings } from "../store/ui";
+import { noteLines, useUpdates } from "../store/updates";
 import { Logo } from "../components/Chrome";
 import { Artwork, PageHeader, Slider, Toggle } from "../components/ui";
 import { pickFolders } from "./Home";
@@ -648,6 +649,49 @@ function SoundCloudSettings() {
   );
 }
 
+/** Signed in-app updates from GitHub Releases. */
+function UpdateLines() {
+  const { status, version, notes, progress, error, checkedAt, check, install } = useUpdates();
+  const auto = useUi((s) => s.settings.autoUpdate);
+  const setSetting = useUi((s) => s.setSetting);
+  const busy = status === "checking" || status === "downloading" || status === "installing";
+  const state =
+    status === "checking" ? "Checking…" :
+    status === "none" ? "You have the latest version." :
+    status === "available" ? `Version ${version} is ready to install.` :
+    status === "downloading" ? `Downloading ${version}${progress !== undefined ? ` · ${Math.round(progress * 100)}%` : "…"}` :
+    status === "installing" ? "Installing — HumbleBountyHunter will restart." :
+    status === "error" ? `Couldn't check for updates: ${error}` :
+    checkedAt ? "" : "Updates are signed, so only genuine releases install.";
+  return (
+    <>
+      <Line label="Updates" desc={<span className={status === "error" ? "text-rose-300/80" : ""}>{state}</span>}>
+        {status === "available" ? (
+          <button className="btn btn-primary" onClick={() => install()}>Install and restart</button>
+        ) : (
+          <button className="btn" disabled={busy} onClick={() => check()}>{status === "checking" ? "Checking…" : "Check for updates"}</button>
+        )}
+      </Line>
+      {(status === "downloading" || status === "installing") && (
+        <div className="py-3" role="progressbar" aria-label="Update download" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round((progress ?? 0) * 100)}>
+          <div className="h-1.5 overflow-hidden rounded-full bg-white/[0.06]">
+            <div className="h-full rounded-full bg-gradient-to-r from-accent to-accent2 transition-[width] duration-300" style={{ width: `${Math.round((progress ?? 0.05) * 100)}%` }} />
+          </div>
+        </div>
+      )}
+      {status === "available" && noteLines(notes).length > 0 && (
+        <div className="py-3 text-[12.5px] leading-relaxed text-white/55">
+          <div className="mb-1 text-[11px] uppercase tracking-wider text-white/35">What's new in {version}</div>
+          {noteLines(notes).map((l, i) => <div key={i}>{l}</div>)}
+        </div>
+      )}
+      <Line label="Check for updates automatically" desc="Looks for a new release a few seconds after start-up. Installing always waits for you; your library and settings are kept.">
+        <Toggle on={auto} onChange={(v) => setSetting("autoUpdate", v)} label="Check for updates automatically" />
+      </Line>
+    </>
+  );
+}
+
 function About() {
   const [info, setInfo] = useState<{ version: string; dataDir: string; formats: string[] } | null>(null);
   useEffect(() => { api.info().then(setInfo); }, []);
@@ -660,6 +704,7 @@ function About() {
           <div className="text-[12.5px] text-white/45">Version {info?.version} · formerly SONORA · Rust audio engine · Tauri 2</div>
         </div>
       </div>
+      <UpdateLines />
       <Line label="Supported formats" desc={info?.formats.join(", ")}><span /></Line>
       <Line label="Data folder" desc={info?.dataDir}><span /></Line>
       <Line label="Starter collection" desc="Four original tracks synthesised for HumbleBountyHunter, CC0 public domain."><span /></Line>
