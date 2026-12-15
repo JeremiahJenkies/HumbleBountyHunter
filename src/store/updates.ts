@@ -15,6 +15,8 @@ interface UpdateState {
   /** 0–1 while downloading (undefined when the size is unknown). */
   progress?: number;
   error?: string;
+  /** Shown instead of "latest version" when the newest release carries no update manifest. */
+  note?: string;
   checkedAt?: number;
   check: (quiet?: boolean) => Promise<void>;
   install: () => Promise<void>;
@@ -27,15 +29,18 @@ export const useUpdates = create<UpdateState>((set, get) => ({
   async check(quiet = false) {
     const s = get().status;
     if (s === "checking" || s === "downloading" || s === "installing") return;
-    set({ status: "checking", error: undefined });
+    set({ status: "checking", error: undefined, note: undefined });
     try {
       const u = await check({ timeout: 20_000 });
       pending = u;
       if (u) set({ status: "available", version: u.version, notes: u.body ?? undefined, date: u.date ?? undefined, checkedAt: Date.now() });
       else set({ status: "none", checkedAt: Date.now() });
     } catch (e) {
+      const error = String(e);
+      // The newest release has no update manifest (published without signing): nothing to install.
+      if (/valid release JSON/i.test(error)) set({ status: "none", note: "No update has been published yet.", checkedAt: Date.now() });
       // A quiet start-up check says nothing when offline; the About page shows the reason.
-      set({ status: quiet ? "idle" : "error", error: String(e), checkedAt: Date.now() });
+      else set({ status: quiet ? "idle" : "error", error, checkedAt: Date.now() });
     }
   },
   async install() {

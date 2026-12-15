@@ -4,7 +4,24 @@ vi.mock("@tauri-apps/plugin-updater", () => ({ check: vi.fn() }));
 vi.mock("@tauri-apps/plugin-process", () => ({ relaunch: vi.fn() }));
 vi.mock("./player", () => ({ flushSession: vi.fn(async () => {}) }));
 
-import { noteLines } from "./updates";
+import { check } from "@tauri-apps/plugin-updater";
+import { noteLines, useUpdates } from "./updates";
+
+describe("update check", () => {
+  it("treats a release without an update manifest as nothing to install", async () => {
+    vi.mocked(check).mockRejectedValueOnce("Could not fetch a valid release JSON from the remote");
+    await useUpdates.getState().check();
+    expect(useUpdates.getState()).toMatchObject({ status: "none", note: "No update has been published yet." });
+  });
+  it("reports other failures, but stays quiet at start-up", async () => {
+    vi.mocked(check).mockRejectedValueOnce("error sending request");
+    await useUpdates.getState().check();
+    expect(useUpdates.getState()).toMatchObject({ status: "error", error: "error sending request" });
+    vi.mocked(check).mockRejectedValueOnce("error sending request");
+    await useUpdates.getState().check(true);
+    expect(useUpdates.getState().status).toBe("idle");
+  });
+});
 
 describe("release notes", () => {
   it("turns the Markdown release text into short plain lines", () => {

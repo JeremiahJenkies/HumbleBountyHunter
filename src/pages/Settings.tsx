@@ -651,13 +651,13 @@ function SoundCloudSettings() {
 
 /** Signed in-app updates from GitHub Releases. */
 function UpdateLines() {
-  const { status, version, notes, progress, error, checkedAt, check, install } = useUpdates();
+  const { status, version, notes, progress, error, note, checkedAt, check, install } = useUpdates();
   const auto = useUi((s) => s.settings.autoUpdate);
   const setSetting = useUi((s) => s.setSetting);
   const busy = status === "checking" || status === "downloading" || status === "installing";
   const state =
     status === "checking" ? "Checking…" :
-    status === "none" ? "You have the latest version." :
+    status === "none" ? note ?? "You have the latest version." :
     status === "available" ? `Version ${version} is ready to install.` :
     status === "downloading" ? `Downloading ${version}${progress !== undefined ? ` · ${Math.round(progress * 100)}%` : "…"}` :
     status === "installing" ? "Installing — HumbleBountyHunter will restart." :

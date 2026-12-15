@@ -84,8 +84,10 @@ jobs:
           VERSION: ${{ steps.ver.outputs.version }}
         run: |
           if [ -z "$TAURI_SIGNING_PRIVATE_KEY" ]; then
-            echo "::error::The TAURI_SIGNING_PRIVATE_KEY secret is missing; releases must be signed for in-app updates."
-            exit 1
+            # Still publish the installers; installed copies simply find no update manifest
+            # until a signed release is made (re-run this workflow once the secret is set).
+            echo "::warning::No TAURI_SIGNING_PRIVATE_KEY secret: publishing without latest.json, so in-app updates stay off for this release."
+            exit 0
           fi
           exe=$(ls src-tauri/target/release/bundle/nsis/*_x64-setup.exe)
           npx tauri signer sign --app-version "$VERSION" "$exe"
