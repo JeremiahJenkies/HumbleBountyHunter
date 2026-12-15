@@ -1,6 +1,6 @@
 // Shared building blocks.
 import { AnimatePresence, motion } from "framer-motion";
-import { AlertCircle, CheckCircle2, Info, Music2, X } from "lucide-react";
+import { AlertCircle, CheckCircle2, ChevronLeft, ChevronRight, Info, Music2, X } from "lucide-react";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { artSrc, thumbSrc } from "../lib/api";
@@ -224,4 +224,30 @@ export function Badge({ children, tone = "neutral", title }: { children: ReactNo
     sc: "bg-orange-500/10 text-orange-300 border-orange-500/25",
   };
   return <span title={title} className={`inline-flex items-center gap-1 rounded-md border px-1.5 py-px text-[10.5px] font-semibold uppercase tracking-wide ${tones[tone]}`}>{children}</span>;
+}
+
+/** A horizontal shelf with arrow buttons that appear on hover when there is more to see. */
+export function ScrollRow({ className = "", children }: { className?: string; children: ReactNode }) {
+  const ref = useRef<HTMLDivElement>(null);
+  const [edges, setEdges] = useState({ l: false, r: false });
+  const update = () => {
+    const el = ref.current;
+    if (el) setEdges({ l: el.scrollLeft > 4, r: el.scrollLeft + el.clientWidth < el.scrollWidth - 4 });
+  };
+  useEffect(() => {
+    update();
+    const el = ref.current;
+    if (!el || typeof ResizeObserver === "undefined") return;
+    const ro = new ResizeObserver(update);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
+  const by = (dir: number) => ref.current?.scrollBy({ left: dir * ref.current.clientWidth * 0.8, behavior: "smooth" });
+  return (
+    <div className="group/row relative">
+      <div ref={ref} onScroll={update} className={`no-scrollbar ${className}`}>{children}</div>
+      {edges.l && <button aria-label="Scroll left" onClick={() => by(-1)} className="row-arrow left-0"><ChevronLeft className="h-5 w-5" /></button>}
+      {edges.r && <button aria-label="Scroll right" onClick={() => by(1)} className="row-arrow right-0"><ChevronRight className="h-5 w-5" /></button>}
+    </div>
+  );
 }
