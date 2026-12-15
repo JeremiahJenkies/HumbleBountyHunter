@@ -231,6 +231,17 @@ export const usePlayer = create<PlayerState>((set, get) => ({
         toast(`Audio output: ${e.name} · ${(e.rate / 1000).toFixed(1)} kHz`, "info", 3000);
       }
     });
+    // Media keys, headset buttons and the Windows media overlay.
+    on<{ action: string; secs: number | null }>("media-control", ({ action, secs }) => {
+      const p = get();
+      const playing = p.status.state === "playing";
+      if (action === "toggle" || (action === "play" && !playing) || (action === "pause" && playing)) p.toggle();
+      else if (action === "next") p.next();
+      else if (action === "previous") p.previous();
+      else if (action === "seekTo" && secs != null) p.seek(secs);
+      else if (action === "seekBy" && secs != null) p.seekBy(secs);
+      else if (action === "raise") api.showMain().catch(() => {});
+    });
     on<string>("shortcut-action", (a) => {
       const p = get();
       if (a === "playPause") p.toggle();

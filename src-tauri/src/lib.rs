@@ -14,6 +14,7 @@ mod smart;
 mod remote;
 mod art;
 mod lyrics;
+mod media;
 mod backup;
 mod loudness;
 mod tray;
@@ -230,6 +231,10 @@ pub fn run() {
                 .name("sonora-status".into())
                 .spawn(move || {
                     let mut last_state = 255u8;
+                    // Media keys and the Windows media overlay follow the player from here.
+                    let media = media::start(&tick);
+                    let mut last_track = 0u64;
+                    let mut last_media_push = std::time::Instant::now();
                     loop {
                         let Some(s) = tick.try_state::<AppState>() else { break };
                         if s.quitting.load(Relaxed) {
@@ -238,6 +243,17 @@ pub fn run() {
                         let st = s.engine.status();
                         let code = st.state as u8;
                         let playing = st.state == PlayState::Playing;
+                        if st.track != last_track && st.track != 0 {
+                            last_track = st.track;
+                            if let Ok(Some(t)) = db::get_track(&s.db.lock(), st.track as i64) {
+                                media.send(media::Msg::Track { title: t.title.clone(), artist: t.artist.clone(), album: t.album.clone(), cover: t.artwork.clone(), duration: t.duration });
+                            }
+                            last_state = 255;
+                        }
+                        if code != last_state || (playing && last_media_push.elapsed() > Duration::from_secs(5)) {
+                            last_media_push = std::time::Instant::now();
+                            media.send(media::Msg::State { playing, stopped: st.state == PlayState::Stopped, position: st.position });
+                        }
                         if playing || code != last_state {
                             let _ = tick.emit("player-status", commands::StatusPayload::from_status(&st, &s));
                             last_state = code;
