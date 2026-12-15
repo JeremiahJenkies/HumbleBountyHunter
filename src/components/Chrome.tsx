@@ -65,10 +65,11 @@ export function TitleBar() {
             if (e.key === "Escape") useUi.setState({ search: "" });
             if (e.key === "Enter") searchEverywhere(search);
           }}
-          placeholder="Search everything — Enter searches all sources    Ctrl+F"
+          placeholder="Search everything — Enter searches all sources"
           className="input h-9 rounded-full pl-10 text-[13px]"
           aria-label="Search"
         />
+        <button className="no-drag absolute right-2 top-1/2 flex -translate-y-1/2 items-center gap-1 rounded-full border border-white/10 bg-white/[0.04] px-2 py-0.5 text-[10.5px] text-white/40 hover:text-white/70" title="Command palette: jump anywhere, run any action" onClick={() => window.dispatchEvent(new Event("open-command-palette"))}>Ctrl K</button>
         {focus && (search.trim().length > 1 || settings.searchHistory.length > 0) && route.name !== "search" && (
           <div className="glass-strong absolute left-0 right-0 top-11 z-50 overflow-hidden rounded-2xl border border-white/[0.08] p-1.5 shadow-2xl">
             {search.trim().length > 1 && (

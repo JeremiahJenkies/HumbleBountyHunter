@@ -3,6 +3,7 @@ import { openUrl } from "@tauri-apps/plugin-opener";
 import { ExternalLink, Heart, ListPlus, Pause, Play, Repeat, Repeat1, Shuffle, SkipBack, SkipForward, SlidersHorizontal, Volume2 } from "lucide-react";
 import { api, thumbSrc, type ArtPalette, type SignalPath, type TrackFileInfo } from "../lib/api";
 import { LyricsView, useLyrics } from "../components/Lyrics";
+import { SleepButton } from "../components/SleepButton";
 import { EQ_LABELS, EQ_PRESETS, fmtTime, PRESET_BASE } from "../lib/format";
 import { BUILTIN_PACKS, matchPack, usePackUi, type AudioPack } from "../lib/packs";
 import { applyPack } from "./ViralAudio";
@@ -94,6 +95,7 @@ export function NowPlayingPage() {
               </div>
               <div className="flex items-center gap-1">
                 <button className="icon-btn" aria-label="Add to playlist" onClick={() => useUi.setState({ dialog: { kind: "addToPlaylist", trackIds: [t.id] } })}><ListPlus className="h-4 w-4" /></button>
+                <SleepButton />
                 <button className="icon-btn" aria-label="Equalizer" onClick={() => go({ name: "equalizer" })}><SlidersHorizontal className="h-4 w-4" /></button>
               </div>
             </div>

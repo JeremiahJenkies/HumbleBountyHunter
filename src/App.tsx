@@ -1,6 +1,7 @@
 import { AnimatePresence, motion } from "framer-motion";
 import { useEffect } from "react";
 import { api, thumbSrc, on } from "./lib/api";
+import { CommandPalette } from "./components/CommandPalette";
 import { BUILTIN_PACKS, usePackUi } from "./lib/packs";
 import { usePlayer } from "./store/player";
 import { useUi } from "./store/ui";
@@ -160,6 +161,7 @@ function MainApp() {
       <PlayerBar />
       <Dialogs />
       <Toasts />
+      <CommandPalette />
     </div>
   );
 }

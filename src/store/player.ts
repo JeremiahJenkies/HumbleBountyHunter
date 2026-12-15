@@ -118,7 +118,9 @@ function flushListen() {
 async function syncNext() {
   const s = usePlayer.getState();
   const ni = nextOrderIndex(s);
-  const id = ni == null || s.repeat === "one" ? null : s.queue[s.order[ni]];
+  const { useSleep } = await import("./sleep");
+  const stop = useSleep.getState().afterTrack;
+  const id = ni == null || s.repeat === "one" || stop ? null : s.queue[s.order[ni]];
   const t = id != null ? s.tracks[id] : undefined;
   await api.setNext(t && t.source === "local" ? t.id : null).catch(() => false);
 }
@@ -209,7 +211,8 @@ export const usePlayer = create<PlayerState>((set, get) => ({
     on<EngineEvent>("engine-event", async (e) => {
       const s = get();
       if (e.type === "ended") {
-        if (s.current && e.track === s.current.id) await get().next(true);
+        const { consumeStopAfterTrack } = await import("./sleep");
+        if (s.current && e.track === s.current.id && !consumeStopAfterTrack()) await get().next(true);
       } else if (e.type === "trackChanged") {
         // Gapless hand-over already happened inside the engine; follow it.
         flushListen();
@@ -466,3 +469,8 @@ export const usePlayer = create<PlayerState>((set, get) => ({
     return s.order.slice(s.pos + 1, s.pos + 200).map((qi) => s.tracks[s.queue[qi]]).filter(Boolean);
   },
 }));
+
+/** Re-arm (or clear) the gapless hand-over after something that affects it changed. */
+export function refreshNext() {
+  void syncNext();
+}
