@@ -1,9 +1,9 @@
 // Shared building blocks.
 import { AnimatePresence, motion } from "framer-motion";
-import { AlertCircle, CheckCircle2, Info, Music2, X } from "lucide-react";
+import { AlertCircle, CheckCircle2, ChevronLeft, ChevronRight, Info, Music2, X } from "lucide-react";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
-import { artSrc } from "../lib/api";
+import { artSrc, thumbSrc } from "../lib/api";
 import { useUi } from "../store/ui";
 
 export function Slider({
@@ -48,13 +48,16 @@ export function Toggle({ on, onChange, label }: { on: boolean; onChange: (v: boo
 }
 
 /** Album artwork with a generated gradient fallback so nothing ever looks empty. */
-export function Artwork({ src, title, size = 48, className = "", rounded = "rounded-lg" }: { src?: string | null; title?: string | null; size?: number | string; className?: string; rounded?: string }) {
-  const [failed, setFailed] = useState(false);
-  const url = !failed ? artSrc(src) : null;
+export function Artwork({ src, title, size = 48, className = "", rounded = "rounded-lg", full = false }: { src?: string | null; title?: string | null; size?: number | string; className?: string; rounded?: string; full?: boolean }) {
+  // 0 = thumbnail, 1 = full image (thumbnail failed), 2 = placeholder.
+  const [stage, setStage] = useState(full ? 1 : 0);
+  useEffect(() => setStage(full ? 1 : 0), [src, full]);
+  const url = stage === 0 ? thumbSrc(src, typeof size === "number" ? size : 768) : stage === 1 ? artSrc(src) : null;
+  const setFailed = () => setStage((s) => s + 1);
   const hue = hashHue(title ?? "");
   const style = typeof size === "number" ? { width: size, height: size } : { width: size, height: size };
   return url ? (
-    <img src={url} alt="" draggable={false} loading="lazy" onError={() => setFailed(true)} className={`${rounded} object-cover shrink-0 bg-white/5 ${className}`} style={style} />
+    <img src={url} alt="" draggable={false} loading="lazy" decoding="async" onError={setFailed} className={`${rounded} object-cover shrink-0 bg-white/5 ${className}`} style={style} />
   ) : (
     <div
       className={`${rounded} shrink-0 grid place-items-center ${className}`}
@@ -210,8 +213,10 @@ export function PageHeader({ title, subtitle, children }: { title: string; subti
   );
 }
 
-export function Badge({ children, tone = "neutral", title }: { children: ReactNode; tone?: "neutral" | "accent" | "warn" | "bad" | "sc"; title?: string }) {
+export function Badge({ children, tone = "neutral", title }: { children: ReactNode; tone?: "neutral" | "accent" | "warn" | "bad" | "sc" | "good" | "violet"; title?: string }) {
   const tones = {
+    good: "bg-emerald-400/10 text-emerald-300 border-emerald-400/25",
+    violet: "bg-violet-400/10 text-violet-200 border-violet-400/25",
     neutral: "bg-white/[0.06] text-white/60 border-white/[0.08]",
     accent: "bg-accent/15 text-accent2 border-accent/25",
     warn: "bg-amber-400/10 text-amber-300 border-amber-400/20",
@@ -219,4 +224,30 @@ export function Badge({ children, tone = "neutral", title }: { children: ReactNo
     sc: "bg-orange-500/10 text-orange-300 border-orange-500/25",
   };
   return <span title={title} className={`inline-flex items-center gap-1 rounded-md border px-1.5 py-px text-[10.5px] font-semibold uppercase tracking-wide ${tones[tone]}`}>{children}</span>;
+}
+
+/** A horizontal shelf with arrow buttons that appear on hover when there is more to see. */
+export function ScrollRow({ className = "", children }: { className?: string; children: ReactNode }) {
+  const ref = useRef<HTMLDivElement>(null);
+  const [edges, setEdges] = useState({ l: false, r: false });
+  const update = () => {
+    const el = ref.current;
+    if (el) setEdges({ l: el.scrollLeft > 4, r: el.scrollLeft + el.clientWidth < el.scrollWidth - 4 });
+  };
+  useEffect(() => {
+    update();
+    const el = ref.current;
+    if (!el || typeof ResizeObserver === "undefined") return;
+    const ro = new ResizeObserver(update);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
+  const by = (dir: number) => ref.current?.scrollBy({ left: dir * ref.current.clientWidth * 0.8, behavior: "smooth" });
+  return (
+    <div className="group/row relative">
+      <div ref={ref} onScroll={update} className={`no-scrollbar ${className}`}>{children}</div>
+      {edges.l && <button aria-label="Scroll left" onClick={() => by(-1)} className="row-arrow left-0"><ChevronLeft className="h-5 w-5" /></button>}
+      {edges.r && <button aria-label="Scroll right" onClick={() => by(1)} className="row-arrow right-0"><ChevronRight className="h-5 w-5" /></button>}
+    </div>
+  );
 }

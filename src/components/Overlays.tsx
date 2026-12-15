@@ -309,7 +309,7 @@ function EditTrack({ open, id, onClose }: { open: boolean; id: number | null; on
           <div className="grid grid-cols-2 gap-3">{field("artist", "Artist")}{field("album", "Album")}</div>
           <div className="grid grid-cols-3 gap-3">{field("genre", "Genre")}{field("year", "Year")}{field("trackNo", "Track #")}</div>
           <div className="flex items-center justify-between rounded-2xl bg-white/[0.04] p-3">
-            <div><div className="text-[13px] font-medium">Also write tags into the file</div><div className="text-[11.5px] text-white/45">Off: only SONORA's library changes</div></div>
+            <div><div className="text-[13px] font-medium">Also write tags into the file</div><div className="text-[11.5px] text-white/45">Off: only HumbleBountyHunter's library changes</div></div>
             <Toggle label="Write tags to file" on={write} onChange={setWrite} />
           </div>
           <div className="flex justify-end gap-2 pt-1"><button className="btn" onClick={onClose}>Cancel</button><button className="btn-primary" onClick={save}>Save</button></div>
@@ -343,7 +343,7 @@ export function MiniPlayer() {
     <div className="drag group flex h-screen w-screen items-center gap-3 overflow-hidden rounded-2xl border border-white/10 bg-ink-900/90 p-3 backdrop-blur-xl">
       <Artwork src={track?.artwork} title={track?.title} size={72} rounded="rounded-xl" className="shadow-lg" />
       <div className="min-w-0 flex-1">
-        <div className="truncate text-[13.5px] font-semibold">{track?.title ?? "SONORA"}</div>
+        <div className="truncate text-[13.5px] font-semibold">{track?.title ?? "HumbleBountyHunter"}</div>
         <div className="truncate text-[12px] text-white/50">{track ? track.artist ?? track.scUser ?? "Unknown artist" : "Nothing playing"}</div>
         <div className="no-drag mt-2 flex items-center gap-1">
           <button className="icon-btn h-8 w-8" aria-label="Previous" onClick={() => emit("mini-action", "previous")}><SkipBack className="h-4 w-4" fill="currentColor" /></button>
@@ -363,7 +363,7 @@ export function MiniPlayer() {
         <button className="icon-btn h-7 w-7" aria-label={onTop ? "Stop keeping on top" : "Keep on top"} onClick={() => { api.miniOnTop(!onTop); setOnTop(!onTop); }}>
           {onTop ? <PinOff className="h-3.5 w-3.5" /> : <Pin className="h-3.5 w-3.5" />}
         </button>
-        <button className="icon-btn h-7 w-7" aria-label="Open SONORA" onClick={() => api.showMain()}><Maximize2 className="h-3.5 w-3.5" /></button>
+        <button className="icon-btn h-7 w-7" aria-label="Open HumbleBountyHunter" onClick={() => api.showMain()}><Maximize2 className="h-3.5 w-3.5" /></button>
       </div>
       <div className="absolute bottom-0 left-0 h-[3px] bg-gradient-to-r from-accent to-accent2" style={{ width: `${prog * 100}%` }} />
     </div>

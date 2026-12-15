@@ -66,7 +66,7 @@ export function WrappedPage() {
 
   return (
     <div className="h-full overflow-y-auto">
-      <PageHeader title="Wrapped" subtitle={`${p.label}${p.complete ? "" : " (so far)"} · from what you actually played in SONORA`} />
+      <PageHeader title="Wrapped" subtitle={`${p.label}${p.complete ? "" : " (so far)"} · from what you actually played in HumbleBountyHunter`} />
       <div className="mb-6 flex flex-wrap gap-1.5">
         {OPTIONS.map((x, i) => <button key={x.label} className={`chip ${opt === i ? "chip-on" : ""}`} onClick={() => setOpt(i)}>{x.label}</button>)}
       </div>
@@ -171,7 +171,7 @@ export function WrappedPage() {
               </div>
             </div>
           )}
-          <div className="mb-4 flex items-center gap-2 text-[11.5px] text-white/30"><Flame className="h-3.5 w-3.5" /> Built only from your own plays on this device. Rankings against other listeners need online accounts, which SONORA doesn't have yet.</div>
+          <div className="mb-4 flex items-center gap-2 text-[11.5px] text-white/30"><Flame className="h-3.5 w-3.5" /> Built only from your own plays on this device. Rankings against other listeners need online accounts, which HumbleBountyHunter doesn't have yet.</div>
         </>
       )}
     </div>

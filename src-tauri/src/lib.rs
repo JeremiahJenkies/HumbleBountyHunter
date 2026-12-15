@@ -1,4 +1,4 @@
-//! SONORA desktop shell: window, tray, global shortcuts, and the commands the UI calls.
+//! HumbleBountyHunter desktop shell: window, tray, global shortcuts, and the commands the UI calls.
 
 mod commands;
 mod db;
@@ -12,7 +12,11 @@ mod stats;
 mod discord;
 mod smart;
 mod remote;
+mod art;
+mod lyrics;
+mod media;
 mod backup;
+mod loudness;
 mod tray;
 
 use std::path::PathBuf;
@@ -123,6 +127,7 @@ pub fn hide_main(app: &tauri::AppHandle) {
 pub fn run() {
     let _ = env_logger_lite();
     tauri::Builder::default()
+        .register_asynchronous_uri_scheme_protocol("thumb", art::protocol)
         .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| show_main(app)))
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
@@ -218,6 +223,7 @@ pub fn run() {
             tray::build(&handle)?;
             shortcuts::apply_saved(&handle);
             commands::import_starter_collection(&handle);
+            loudness::spawn(handle.clone());
 
             // Status ticker: 20 Hz while playing, idle otherwise.
             let tick = handle.clone();
@@ -225,6 +231,10 @@ pub fn run() {
                 .name("sonora-status".into())
                 .spawn(move || {
                     let mut last_state = 255u8;
+                    // Media keys and the Windows media overlay follow the player from here.
+                    let media = media::start(&tick);
+                    let mut last_track = 0u64;
+                    let mut last_media_push = std::time::Instant::now();
                     loop {
                         let Some(s) = tick.try_state::<AppState>() else { break };
                         if s.quitting.load(Relaxed) {
@@ -233,6 +243,17 @@ pub fn run() {
                         let st = s.engine.status();
                         let code = st.state as u8;
                         let playing = st.state == PlayState::Playing;
+                        if st.track != last_track && st.track != 0 {
+                            last_track = st.track;
+                            if let Ok(Some(t)) = db::get_track(&s.db.lock(), st.track as i64) {
+                                media.send(media::Msg::Track { title: t.title.clone(), artist: t.artist.clone(), album: t.album.clone(), cover: t.artwork.clone(), duration: t.duration });
+                            }
+                            last_state = 255;
+                        }
+                        if code != last_state || (playing && last_media_push.elapsed() > Duration::from_secs(5)) {
+                            last_media_push = std::time::Instant::now();
+                            media.send(media::Msg::State { playing, stopped: st.state == PlayState::Stopped, position: st.position });
+                        }
                         if playing || code != last_state {
                             let _ = tick.emit("player-status", commands::StatusPayload::from_status(&st, &s));
                             last_state = code;
@@ -349,6 +370,9 @@ pub fn run() {
             commands::audio_track_info,
             commands::eq_response,
             commands::visualiser_set,
+            commands::artwork_palette,
+            commands::track_lyrics,
+            commands::audio_signal_path,
             commands::sc_status,
             commands::sc_set_credentials,
             commands::sc_connect,
@@ -371,7 +395,7 @@ pub fn run() {
             shortcuts::shortcuts_apply,
         ])
         .run(tauri::generate_context!())
-        .expect("error while running SONORA");
+        .expect("error while running HumbleBountyHunter");
 }
 
 /// Minimal stderr logger (warnings and errors) without pulling in a logging framework.

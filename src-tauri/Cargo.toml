@@ -3,9 +3,9 @@ members = [".", "engine"]
 
 [package]
 name = "sonora"
-version = "0.3.1"
-description = "SONORA — desktop music player with pitch-preserving speed control"
-authors = ["SONORA"]
+version = "0.4.0"
+description = "HumbleBountyHunter (formerly SONORA) — desktop music player"
+authors = ["HumbleBountyHunter"]
 edition = "2021"
 default-run = "sonora"
 
@@ -48,6 +48,8 @@ tiny_http = "0.12"
 qrcode = { version = "0.14", default-features = false, features = ["svg"] }
 local-ip-address = "0.6.15"
 getrandom = "0.2"
+souvlaki = { version = "0.8", default-features = false, features = ["use_zbus"] }
+image = { version = "0.25", default-features = false, features = ["jpeg", "png", "webp", "gif", "bmp"] }
 
 [profile.release]
 codegen-units = 1

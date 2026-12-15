@@ -41,7 +41,7 @@ pub fn order_param(sort: &str) -> &'static str {
 impl Jamendo {
     pub fn new(client_id: Option<String>) -> Self {
         let http = reqwest::Client::builder()
-            .user_agent(concat!("SONORA/", env!("CARGO_PKG_VERSION")))
+            .user_agent(concat!("HumbleBountyHunter/", env!("CARGO_PKG_VERSION")))
             .timeout(Duration::from_secs(20))
             .build()
             .expect("http client");

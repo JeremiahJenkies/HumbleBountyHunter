@@ -1,12 +1,16 @@
-# SONORA
+# HumbleBountyHunter
 
-A Windows desktop music player built around one feature: **changing the speed of music in real time without changing its pitch**, with a large local library, SoundCloud discovery, an equaliser, visualisers and a Gaming Mode.
+*Formerly SONORA.* A premium Windows desktop music player: **bit-exact playback at normal speed**, turntable-clean slowed and sped-up playback, pitch-preserving speed control, measured loudness normalisation, synced lyrics, a large local library, Jamendo and SoundCloud discovery, an equaliser, Audio Packs, visualisers and a Gaming Mode.
 
 ![Now Playing](docs/now-playing.png)
 
-- **Rust audio engine** (`src-tauri/engine`): Symphonia decoding, Signalsmith Stretch time-stretching, DSP, FFT analysis and WASAPI output through cpal. It has no UI code and its own test suite.
+- **Rust audio engine** (`src-tauri/engine`): Symphonia decoding, a band-limited sinc resampler (rate conversion and varispeed), Signalsmith Stretch time-stretching only while it is needed, BS.1770 loudness, DSP, FFT analysis and WASAPI output through cpal. It has no UI code and its own test suite.
 - **Rust app shell** (`src-tauri/src`): Tauri 2, SQLite library, folder scanner, SoundCloud OAuth/API, tray icon, global shortcuts and a mini player window.
 - **Interface** (`src`): React, TypeScript, Tailwind, Framer Motion and Lucide icons.
+
+## What's new in 0.4.0
+
+A new name and icon, and a transparent signal path: untouched audio at 1.00x, clean sample-rate conversion, turntable-style slowed playback, loudness measured once per song, synced lyrics, cover-tinted Now Playing, Ctrl+K command palette, sleep timer, media keys with the Windows media overlay, and lighter memory use. Full notes: [docs/release-notes/0.4.0.md](docs/release-notes/0.4.0.md). Audit write-up: [docs/AUDIT_0.4.md](docs/AUDIT_0.4.md).
 
 ## What's new in 0.3.0
 
@@ -15,8 +19,8 @@ Viral Audio (82 Audio Packs with real effects), a distortion-free audio engine w
 ## Install (Windows 11)
 
 1. Open the repository's **Releases** section (or the **Actions** tab → latest **Build Windows installer** run).
-2. Download the **SONORA-windows** artifact.
-3. Unzip it and run `SONORA_x.y.z_x64-setup.exe` (the per-user installer, no admin rights needed). There is also an `.msi`.
+2. Download the **HumbleBountyHunter-windows** artifact.
+3. Unzip it and run `HumbleBountyHunter_x.y.z_x64-setup.exe` (the per-user installer, no admin rights needed). There is also an `.msi`.
 
 Every build of `main` also publishes both installers to the **Releases** section (tagged with the version in `tauri.conf.json`).
 

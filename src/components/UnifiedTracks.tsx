@@ -6,7 +6,7 @@ import { api, type UnifiedTrack } from "../lib/api";
 import { fmtTime } from "../lib/format";
 import { usePlayer } from "../store/player";
 import { toast } from "../store/ui";
-import { Artwork, Badge } from "./ui";
+import { Artwork, Badge, ScrollRow } from "./ui";
 
 export function ProviderBadge({ t }: { t: Pick<UnifiedTrack, "providerId" | "providerName"> }) {
   if (t.providerId === "soundcloud") return <Badge tone="sc">SoundCloud</Badge>;
@@ -18,7 +18,7 @@ export function LicenceBadge({ t }: { t: UnifiedTrack }) {
   if (t.providerId === "local") return null;
   const fixed = t.licence.derivatives !== true;
   return (
-    <span title={fixed ? "This licence doesn't allow changes: it plays exactly as published (no speed, pitch or effects)." : "Licence allows SONORA's speed, pitch and effects."}
+    <span title={fixed ? "This licence doesn't allow changes: it plays exactly as published (no speed, pitch or effects)." : "Licence allows HumbleBountyHunter's speed, pitch and effects."}
       className="inline-flex items-center gap-1 rounded-md bg-white/[0.05] px-1.5 py-px text-[10.5px] text-white/50">
       {fixed && <Lock className="h-2.5 w-2.5" />}{t.licence.label}
     </span>
@@ -41,7 +41,7 @@ async function enqueue(t: UnifiedTrack) {
 export function TrackShelf({ tracks }: { tracks: UnifiedTrack[] }) {
   const play = usePlayer((s) => s.playUnified);
   return (
-    <div className="-mx-1 flex gap-3 overflow-x-auto px-1 pb-2">
+    <ScrollRow className="-mx-1 flex gap-3 overflow-x-auto px-1 pb-2">
       {tracks.map((t, i) => (
         <div key={t.id} className={`group w-[164px] shrink-0 ${canPlay(t) ? "" : "opacity-50"}`}>
           <div className="relative">
@@ -63,7 +63,7 @@ export function TrackShelf({ tracks }: { tracks: UnifiedTrack[] }) {
           )}
         </div>
       ))}
-    </div>
+    </ScrollRow>
   );
 }
 

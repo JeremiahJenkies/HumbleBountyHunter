@@ -73,7 +73,7 @@ export function TikTokPage() {
     if (!matched.length) return;
     try {
       const ids = await api.providersRemember(matched.map((s) => s.match!));
-      const id = await api.createPlaylist("TikTok Favourites", ids, "Favourite sounds from my TikTok data export, matched in SONORA");
+      const id = await api.createPlaylist("TikTok Favourites", ids, "Favourite sounds from my TikTok data export, matched in HumbleBountyHunter");
       useUi.getState().bumpLibrary();
       toast(`Created “TikTok Favourites” with ${ids.length} songs`, "success");
       useUi.getState().go({ name: "playlist", id });
@@ -84,7 +84,7 @@ export function TikTokPage() {
 
   return (
     <div className="h-full overflow-y-auto">
-      <PageHeader title="TikTok Favourites" subtitle="Bring the sounds you favourited on TikTok into SONORA, matched to songs in your library and on Jamendo.">
+      <PageHeader title="TikTok Favourites" subtitle="Bring the sounds you favourited on TikTok into HumbleBountyHunter, matched to songs in your library and on Jamendo.">
         <input ref={fileRef} type="file" accept=".json,application/json" className="hidden" onChange={(e) => { onFile(e.target.files?.[0]); e.target.value = ""; }} />
         <button className="btn-primary" disabled={!!progress} onClick={() => fileRef.current?.click()}><FileJson className="h-4 w-4" /> {saved ? "Import a newer export" : "Import TikTok data"}</button>
       </PageHeader>
@@ -93,7 +93,7 @@ export function TikTokPage() {
         {[
           ["1", "Request your data", "In TikTok: Profile → ☰ → Settings and privacy → Account → Download your data. Choose All data and JSON."],
           ["2", "Download the file", "TikTok prepares it within a few days. Unzip it and find user_data_tiktok.json (or user_data.json)."],
-          ["3", "Import it here", "SONORA reads the favourite-sound names and finds the songs. Nothing is downloaded from TikTok."],
+          ["3", "Import it here", "HumbleBountyHunter reads the favourite-sound names and finds the songs. Nothing is downloaded from TikTok."],
         ].map(([n, t, d]) => (
           <div key={n} className="flex gap-3">
             <span className="grid h-8 w-8 shrink-0 place-items-center rounded-full bg-gradient-to-br from-accent to-accent2 text-[13px] font-bold">{n}</span>

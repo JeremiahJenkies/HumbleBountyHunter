@@ -6,7 +6,7 @@ import { api, type Genre, type HomeData, type Track } from "../lib/api";
 import { fmtLong, fmtSpeed, fmtTime } from "../lib/format";
 import { usePlayer } from "../store/player";
 import { useUi } from "../store/ui";
-import { Artwork, Empty, PageHeader } from "../components/ui";
+import { Artwork, Empty, PageHeader, ScrollRow } from "../components/ui";
 
 export function TrackCard({ t, onPlay }: { t: Track; onPlay: () => void }) {
   return (
@@ -32,9 +32,9 @@ export function Shelf({ title, icon, tracks, action }: { title: string; icon: Re
         <h2 className="section-title flex items-center gap-2"><span className="text-accent2">{icon}</span>{title}</h2>
         {action}
       </div>
-      <div className="-mx-2.5 flex gap-1 overflow-x-auto pb-2">
+      <ScrollRow className="-mx-2.5 flex gap-1 overflow-x-auto pb-2">
         {tracks.map((t, i) => <TrackCard key={`${t.id}-${i}`} t={t} onPlay={() => play(tracks.map((x) => x.id), i)} />)}
-      </div>
+      </ScrollRow>
     </section>
   );
 }
@@ -58,7 +58,7 @@ export function HomePage() {
     return (
       <>
         <PageHeader title={greet} subtitle="Let's build your library." />
-        <Empty icon={<FolderPlus className="h-7 w-7" />} title="Import your music" body="Add folders with MP3, FLAC, WAV, AAC/M4A, OGG or Opus files. SONORA scans them in the background — thousands of tracks are fine." action={<div className="flex gap-2"><button className="btn-primary" onClick={pickFolders}>Add a folder</button><button className="btn" onClick={() => go({ name: "soundcloud" })}><Cloud className="h-4 w-4" /> Explore SoundCloud</button></div>} />
+        <Empty icon={<FolderPlus className="h-7 w-7" />} title="Import your music" body="Add folders with MP3, FLAC, WAV, AAC/M4A, OGG or Opus files. HumbleBountyHunter scans them in the background — thousands of tracks are fine." action={<div className="flex gap-2"><button className="btn-primary" onClick={pickFolders}>Add a folder</button><button className="btn" onClick={() => go({ name: "soundcloud" })}><Cloud className="h-4 w-4" /> Explore SoundCloud</button></div>} />
       </>
     );
   }
@@ -83,7 +83,7 @@ export function HomePage() {
             </div>
           </div>
           <div className="grid grid-cols-3 gap-2">
-            {[["Speed", fmtSpeed(p.params.speed)], ["Pitch", p.params.preservePitch ? "Kept" : "Follows"], ["Favourites", String(data?.stats.favourites ?? 0)]].map(([k, val]) => (
+            {[["Speed", fmtSpeed(p.params.speed)], ["Sound", p.params.bypass ? "Original" : p.params.speed === 1 && p.params.semitones === 0 ? "Untouched" : p.params.preservePitch ? "Pitch kept" : "Vinyl"], ["Favourites", String(data?.stats.favourites ?? 0)]].map(([k, val]) => (
               <div key={k} className="rounded-2xl border border-white/[0.07] bg-white/[0.04] px-4 py-3">
                 <div className="label">{k}</div>
                 <div className="font-display text-[18px] font-semibold">{val}</div>
@@ -160,7 +160,7 @@ export function DiscoverPage() {
       <Shelf title="Haven't played yet" icon={<Compass className="h-5 w-5" />} tracks={unplayed} />
       <Shelf title="Quick ones (under 3 minutes)" icon={<Clock className="h-5 w-5" />} tracks={short} />
       {shelves.map((s) => <Shelf key={s.genre} title={s.genre} icon={<Sparkles className="h-5 w-5" />} tracks={s.tracks} />)}
-      {!genres.length && <Empty icon={<Compass className="h-7 w-7" />} title="Nothing to discover yet" body="Import music with genre tags and SONORA will build shelves here." action={<button className="btn-primary" onClick={pickFolders}>Add a folder</button>} />}
+      {!genres.length && <Empty icon={<Compass className="h-7 w-7" />} title="Nothing to discover yet" body="Import music with genre tags and HumbleBountyHunter will build shelves here." action={<button className="btn-primary" onClick={pickFolders}>Add a folder</button>} />}
     </>
   );
 }

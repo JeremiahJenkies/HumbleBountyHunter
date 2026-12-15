@@ -1,6 +1,8 @@
-# SONORA — development directive
+# HumbleBountyHunter — development directive
 
-SONORA is a Windows desktop music player: Rust audio engine (`src-tauri/engine`), Tauri 2 backend
+HumbleBountyHunter (renamed from SONORA in 0.4.0; internal crate names, the app identifier
+`app.sonora.player` and data paths keep the old name on purpose so libraries carry over) is a
+Windows desktop music player: Rust audio engine (`src-tauri/engine`), Tauri 2 backend
 (`src-tauri/src`), React + TypeScript + Tailwind UI (`src`), SQLite library. Releases are built by
 `.github/workflows/build.yml` and published to GitHub Releases.
 
@@ -24,6 +26,12 @@ phase is current before starting work.
 - The audio callback must not block, allocate in steady state, lock contended mutexes, or touch
   disk/network. Communicate with lock-free atomics (`params.rs`) and bounded channels.
 - Every parameter change is smoothed (`Smooth`, biquad coefficient glide). No clicks.
+- Signal path: source → sinc resampler (`resample.rs`: rate conversion + varispeed) → direct copy
+  or Signalsmith Stretch. Neutral speed/pitch must never run through the stretcher (bit-exact at
+  the device rate); sample-rate conversion must never be done by the stretcher. Pitch-follows-speed
+  and tape stop are varispeed. Keep `PathKind` reporting accurate.
+- Normalisation uses measured loudness (`track_loudness`, BS.1770) as one static gain per track or
+  album; the adaptive meter is only the fallback for unmeasured tracks.
 - Output passes the true-peak limiter (−1 dBTP). Never re-introduce a waveshaping clipper.
 - Processing is non-destructive: source files are never modified; "Original Audio" (`bypass`)
   must always return the untouched sound instantly.

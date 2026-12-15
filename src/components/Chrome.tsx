@@ -3,7 +3,7 @@ import { getCurrentWindow } from "@tauri-apps/api/window";
 import {
   Clock, Cloud, Compass, Gamepad2, Heart, Home, Library, ListMusic, Minus, PictureInPicture2, Search, Settings, SlidersHorizontal, Sparkles, Music2, Gift, Square, X,
 } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { api, isTauri, type Playlist } from "../lib/api";
 import { usePlayer } from "../store/player";
 import { useUi, type Route } from "../store/ui";
@@ -48,7 +48,7 @@ export function TitleBar() {
     <header className="drag relative z-30 flex h-14 shrink-0 items-center gap-4 pl-5 pr-2" onDoubleClick={() => win?.toggleMaximize()}>
       <div className="flex w-[212px] items-center gap-2.5">
         <Logo />
-        <span className="font-display text-[15px] font-semibold tracking-[0.22em] text-white/90">SONORA</span>
+        <span className="font-display text-[15px] font-semibold tracking-tight text-white/90">Humble<span className="grad-text">BountyHunter</span></span>
       </div>
       <div className="no-drag relative w-full max-w-[520px]">
         <Search className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-white/35" />
@@ -65,10 +65,11 @@ export function TitleBar() {
             if (e.key === "Escape") useUi.setState({ search: "" });
             if (e.key === "Enter") searchEverywhere(search);
           }}
-          placeholder="Search everything — Enter searches all sources    Ctrl+F"
+          placeholder="Search everything — Enter searches all sources"
           className="input h-9 rounded-full pl-10 text-[13px]"
           aria-label="Search"
         />
+        <button className="no-drag absolute right-2 top-1/2 flex -translate-y-1/2 items-center gap-1 rounded-full border border-white/10 bg-white/[0.04] px-2 py-0.5 text-[10.5px] text-white/40 hover:text-white/70" title="Command palette: jump anywhere, run any action" onClick={() => window.dispatchEvent(new Event("open-command-palette"))}>Ctrl K</button>
         {focus && (search.trim().length > 1 || settings.searchHistory.length > 0) && route.name !== "search" && (
           <div className="glass-strong absolute left-0 right-0 top-11 z-50 overflow-hidden rounded-2xl border border-white/[0.08] p-1.5 shadow-2xl">
             {search.trim().length > 1 && (
@@ -113,20 +114,12 @@ export function TitleBar() {
   );
 }
 
-export function Logo({ size = 26 }: { size?: number }) {
+/** The app mark: a retro sunset in a hunter's reticle over a neon skyline (HumbleBountyHunter). */
+export function Logo({ size = 26 }: { size?: number; tile?: boolean }) {
+  const p = useId().replace(/:/g, "");
   return (
     <svg width={size} height={size} viewBox="0 0 32 32" aria-hidden>
-      <defs>
-        <linearGradient id="lg" x1="0" y1="0" x2="1" y2="1">
-          <stop offset="0" stopColor="rgb(var(--accent))" />
-          <stop offset="1" stopColor="rgb(var(--accent2))" />
-        </linearGradient>
-      </defs>
-      <rect width="32" height="32" rx="9" fill="url(#lg)" opacity="0.18" />
-      {[7, 11, 15, 19, 23].map((x, i) => {
-        const h = [8, 14, 20, 14, 8][i];
-        return <rect key={x} x={x - 1.4} y={16 - h / 2} width="2.8" height={h} rx="1.4" fill="url(#lg)" />;
-      })}
+      <defs><linearGradient id={`${p}n`} x1="0" y1="0" x2="0" y2="1"><stop offset="0" stopColor="#0b0821"/><stop offset=".5" stopColor="#2a0d4c"/><stop offset=".85" stopColor="#7a1a6e"/><stop offset="1" stopColor="#33093f"/></linearGradient><linearGradient id={`${p}s`} x1="0" y1="0" x2="0" y2="1"><stop offset="0" stopColor="#ffe56b"/><stop offset=".45" stopColor="#ff9442"/><stop offset=".8" stopColor="#ff4d7a"/><stop offset="1" stopColor="#eb2a9e"/></linearGradient><mask id={`${p}m`}><rect width="32" height="32" fill="#fff"/><rect x="0" y="18.28" width="32" height="0.19" fill="#000"/><rect x="0" y="19.22" width="32" height="0.28" fill="#000"/><rect x="0" y="20.22" width="32" height="0.41" fill="#000"/><rect x="0" y="21.34" width="32" height="0.56" fill="#000"/><rect x="0" y="22.66" width="32" height="0.75" fill="#000"/></mask></defs><rect width="32" height="32" rx="7" fill={`url(#${p}n)`}/><circle cx="16.00" cy="17.97" r="8.44" fill={`url(#${p}s)`} mask={`url(#${p}m)`}/><path d="M26.88 19.59A11.00 11.00 0 0 1 17.63 28.85M14.37 28.85A11.00 11.00 0 0 1 5.12 19.59M5.12 16.34A11.00 11.00 0 0 1 14.37 7.09M17.63 7.09A11.00 11.00 0 0 1 26.88 16.34M27.94 17.97L29.88 17.97M16.00 29.91L16.00 31.84M4.06 17.97L2.12 17.97M16.00 6.03L16.00 4.09" fill="none" stroke="#5ee6ff" strokeWidth="1.35" strokeLinecap="round"/><g fill="#12052a"><rect x="0.84" y="27.59" width="1.42" height="4.66"/><rect x="2.45" y="26.25" width="1.42" height="6.00"/><rect x="4.05" y="26.98" width="1.42" height="5.27"/><rect x="5.66" y="25.16" width="1.42" height="7.09"/><rect x="7.26" y="23.45" width="1.42" height="8.80"/><rect x="8.87" y="25.64" width="1.42" height="6.61"/><rect x="10.48" y="24.30" width="1.42" height="7.95"/><rect x="12.08" y="22.48" width="1.42" height="9.78"/><rect x="13.69" y="23.94" width="1.42" height="8.31"/><rect x="15.29" y="21.62" width="1.42" height="10.63"/><rect x="16.90" y="23.08" width="1.42" height="9.17"/><rect x="18.50" y="24.67" width="1.42" height="7.58"/><rect x="20.11" y="22.84" width="1.42" height="9.41"/><rect x="21.71" y="24.91" width="1.42" height="7.34"/><rect x="23.32" y="26.01" width="1.42" height="6.24"/><rect x="24.92" y="24.18" width="1.42" height="8.07"/><rect x="26.53" y="26.62" width="1.42" height="5.63"/><rect x="28.13" y="25.64" width="1.42" height="6.61"/><rect x="29.74" y="27.35" width="1.42" height="4.90"/></g>
     </svg>
   );
 }

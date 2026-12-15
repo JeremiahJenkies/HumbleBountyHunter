@@ -536,6 +536,7 @@ pub async fn player_load(s: S<'_>, track_id: i64, start_secs: Option<f64>, autop
         start_secs: start_secs.unwrap_or(0.0),
         locked: info.locked,
         autoplay: autoplay.unwrap_or(true),
+        loudness: crate::loudness::for_track(&s, track_id),
     });
     Ok(info)
 }
@@ -589,7 +590,8 @@ pub fn player_set_next(s: S, track_id: Option<i64>) -> AppResult<bool> {
         None => None,
     };
     let queued = next.is_some();
-    s.engine.set_next(next);
+    let loudness = track_id.and_then(|id| crate::loudness::for_track(&s, id));
+    s.engine.set_next_with(next, loudness);
     Ok(queued)
 }
 
@@ -807,12 +809,31 @@ pub struct AudioDiagnostics {
     bypass: bool,
     target_lufs: f32,
     ceiling_dbtp: f32,
+    /// "bitExact" | "resampled" | "stretched": what the signal path is doing now.
+    path: &'static str,
+    /// Measured loudness of the playing track (static normalisation), if analysed.
+    track_lufs: Option<f32>,
+    /// Tracks measured / local tracks.
+    loudness_done: i64,
+    loudness_total: i64,
+}
+
+/// What the signal path is doing now: "bitExact" | "resampled" | "stretched" (cheap to poll).
+#[tauri::command]
+pub fn audio_signal_path(s: S) -> &'static str {
+    let d = s.engine.diagnostics();
+    match (d.path, d.bypass) {
+        (sonora_engine::PathKind::BitExact, _) => "bitExact",
+        (sonora_engine::PathKind::Resampled, _) => "resampled",
+        (sonora_engine::PathKind::Stretched, _) => "stretched",
+    }
 }
 
 /// Live audio quality and performance figures for the diagnostics panel.
 #[tauri::command]
 pub fn audio_diagnostics(s: S) -> AudioDiagnostics {
     let d = s.engine.diagnostics();
+    let progress = db::loudness_progress(&s.db.lock()).unwrap_or((0, 0));
     AudioDiagnostics {
         device: s.engine.current_device(),
         out_rate: d.out_rate,
@@ -830,6 +851,14 @@ pub fn audio_diagnostics(s: S) -> AudioDiagnostics {
         bypass: d.bypass,
         target_lufs: sonora_engine::dsp::TARGET_LUFS,
         ceiling_dbtp: sonora_engine::dsp::CEILING_DBTP,
+        path: match d.path {
+            sonora_engine::PathKind::BitExact => "bitExact",
+            sonora_engine::PathKind::Resampled => "resampled",
+            sonora_engine::PathKind::Stretched => "stretched",
+        },
+        track_lufs: crate::loudness::for_track(&s, s.current_track.load(Relaxed)),
+        loudness_done: progress.0,
+        loudness_total: progress.1,
     }
 }
 
@@ -1036,7 +1065,7 @@ pub fn open_mini(app: &AppHandle, on_top: bool) -> AppResult<()> {
         return Ok(());
     }
     WebviewWindowBuilder::new(app, "mini", WebviewUrl::App("index.html#mini".into()))
-        .title("SONORA mini player")
+        .title("HumbleBountyHunter mini player")
         .inner_size(380.0, 112.0)
         .min_inner_size(300.0, 96.0)
         .max_inner_size(720.0, 220.0)
@@ -1447,7 +1476,7 @@ pub async fn discover_sections(s: S<'_>) -> AppResult<Value> {
         }
         attach_library_ids(&s, &mut tracks);
         let subtitle = if genres.is_empty() {
-            "Listen to a few tracks and SONORA will learn what you like".to_string()
+            "Listen to a few tracks and HumbleBountyHunter will learn what you like".to_string()
         } else {
             format!("Because you listen to {}", genres.join(", "))
         };
@@ -1517,7 +1546,14 @@ pub fn discord_presence(s: S, presence: Option<crate::discord::Presence>) {
 // ============================================================ phone remote & wi-fi sharing
 
 fn inbox_dir(app: &AppHandle) -> PathBuf {
-    app.path().audio_dir().unwrap_or_else(|_| app.state::<AppState>().data_dir.clone()).join("SONORA Inbox")
+    let music = app.path().audio_dir().unwrap_or_else(|_| app.state::<AppState>().data_dir.clone());
+    // Keep using the folder from before the rename, so phone uploads stay in one place.
+    let old = music.join("SONORA Inbox");
+    if old.is_dir() {
+        old
+    } else {
+        music.join("HumbleBountyHunter Inbox")
+    }
 }
 
 pub fn remote_start(app: &AppHandle) -> Result<crate::remote::RemoteInfo, String> {
@@ -1602,9 +1638,30 @@ pub fn library_backup_now(s: S) -> AppResult<crate::backup::BackupInfo> {
     crate::backup::backup(&s.db.lock(), &s.data_dir, "manual")
 }
 
-/// Restore a backup: takes effect after SONORA restarts (done automatically).
+/// Restore a backup: takes effect after HumbleBountyHunter restarts (done automatically).
 #[tauri::command]
 pub fn library_restore(app: AppHandle, s: S, name: String) -> AppResult<()> {
     crate::backup::request_restore(&s.data_dir, &name)?;
     app.restart();
+}
+
+// ============================================================ artwork colours
+
+/// The cover's colours for the Now Playing backdrop (cached for the session).
+#[tauri::command]
+pub async fn artwork_palette(app: AppHandle, path: String) -> Option<crate::art::Palette> {
+    let cache = app.path().app_cache_dir().ok()?;
+    tauri::async_runtime::spawn_blocking(move || crate::art::palette(&cache, std::path::Path::new(&path))).await.ok().flatten()
+}
+
+// ============================================================ lyrics
+
+/// Lyrics for a local track (a `.lrc` file beside it, else embedded tags), or null.
+#[tauri::command]
+pub async fn track_lyrics(s: S<'_>, track_id: i64) -> AppResult<Option<crate::lyrics::Lyrics>> {
+    let track = db::get_track(&s.db.lock(), track_id)?.ok_or_else(|| AppError::msg("track not found"))?;
+    let Some(path) = track.path.filter(|_| track.source == "local").map(std::path::PathBuf::from) else {
+        return Ok(None);
+    };
+    Ok(tauri::async_runtime::spawn_blocking(move || crate::lyrics::for_file(&path)).await.unwrap_or(None))
 }

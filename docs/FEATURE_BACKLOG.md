@@ -47,3 +47,12 @@ current phase. ★ = recommended next to its phase.
 35. Whole-track reverse for local files (decode to a temp file in the background, then play it) — V3 E3
 36. Beat-synced glitch and echo times once BPM detection (item 2) lands — V4 E2
 37. Share packs as a short code (settings only) — V4 E1
+
+## From the 0.4 audit
+
+- **Crossfade between songs** (0–12 s, smart fades that skip silence): needs two decoder/resampler chains mixed in the engine.
+- **Loudness compensation at low volume**: gentle equal-loudness (ISO 226) bass/treble lift that follows the volume control.
+- **Library health**: duplicate finder (same audio hash / same title-artist-duration), missing-file cleanup, artwork gaps.
+- **Lyrics editor**: nudge timing, per-song offset, write a `.lrc` beside the song.
+- **Album-aware gapless crossfades off**: never crossfade inside a gapless album.
+- **True-peak aware boost**: cap normalisation boost by measured true peak (now stored) to avoid limiting very dynamic tracks.

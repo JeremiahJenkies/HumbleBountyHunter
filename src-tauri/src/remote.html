@@ -7,7 +7,7 @@
 <meta name="apple-mobile-web-app-capable" content="yes" />
 <link rel="manifest" href="/manifest.webmanifest" />
 <link rel="icon" href="/icon.svg" />
-<title>SONORA Remote</title>
+<title>HumbleBountyHunter Remote</title>
 <style>
   :root { --a: #8b5cf6; --b: #38bdf8; --bg: #0b0c12; }
   * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
@@ -15,7 +15,8 @@
   body { padding: max(16px, env(safe-area-inset-top)) 16px calc(84px + env(safe-area-inset-bottom)); }
   .glass { background: linear-gradient(180deg, rgba(255,255,255,.07), rgba(255,255,255,.03)); border: 1px solid rgba(255,255,255,.08); border-radius: 24px; backdrop-filter: blur(20px); -webkit-backdrop-filter: blur(20px); }
   .grad { background: linear-gradient(135deg, var(--a), var(--b)); }
-  .brand { display: flex; align-items: center; gap: 10px; font-weight: 700; letter-spacing: .2em; font-size: 14px; margin-bottom: 14px; }
+  .brand { display: flex; align-items: center; gap: 10px; font-weight: 700; letter-spacing: .02em; font-size: 15px; margin-bottom: 14px; }
+  .brand img + * { margin-left: -6px; }
   .brand i { width: 26px; height: 26px; border-radius: 8px; display: block; }
   h2 { font-size: 15px; margin: 22px 4px 10px; color: rgba(255,255,255,.85); }
   .muted { color: rgba(255,255,255,.5); font-size: 13px; }
@@ -57,12 +58,12 @@
 </style>
 </head>
 <body>
-<div class="brand"><i class="grad"></i>SONORA</div>
+<div class="brand"><img src="/icon.svg" alt="" width="26" height="26" style="border-radius:8px">Humble<span style="background:linear-gradient(135deg,var(--a),var(--b));-webkit-background-clip:text;color:transparent">BountyHunter</span></div>
 
 <section id="pairView" class="view center">
   <div class="glass" style="padding:24px;width:100%;max-width:360px">
     <div style="font-size:18px;font-weight:700">Connect to your PC</div>
-    <p class="muted">Open SONORA on your PC → Settings → Phone &amp; Wi-Fi, then scan the QR code or type the 6-digit PIN.</p>
+    <p class="muted">Open HumbleBountyHunter on your PC → Settings → Phone &amp; Wi-Fi, then scan the QR code or type the 6-digit PIN.</p>
     <input id="pin" class="pin" inputmode="numeric" maxlength="6" placeholder="••••••" autocomplete="one-time-code" />
     <button class="btn primary" style="width:100%;margin-top:12px" id="pairBtn">Connect</button>
     <p class="muted" id="pairErr" style="color:#fca5a5"></p>
@@ -102,7 +103,7 @@
 <section id="sendView" class="view">
   <div class="glass" style="padding:20px">
     <div style="font-size:17px;font-weight:700">Send music to your PC</div>
-    <p class="muted">Pick songs on your phone. They're copied over Wi-Fi into the <b>SONORA Inbox</b> folder and appear in your library automatically.</p>
+    <p class="muted">Pick songs on your phone. They're copied over Wi-Fi into the <b>Inbox</b> folder in your Music library and appear in your library automatically.</p>
     <input type="file" id="files" accept="audio/*,.mp3,.m4a,.flac,.wav,.ogg,.opus,.aac" multiple style="display:none" />
     <button class="btn primary" style="width:100%" id="pick">Choose songs</button>
     <div id="upl"></div>

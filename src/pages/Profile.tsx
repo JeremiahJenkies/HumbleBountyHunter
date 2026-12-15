@@ -46,7 +46,7 @@ export function resizeImage(file: File, w: number, h: number): Promise<string> {
       URL.revokeObjectURL(img.src);
       resolve(c.toDataURL("image/jpeg", 0.86));
     };
-    img.onerror = () => reject(new Error("That file isn't an image SONORA can read"));
+    img.onerror = () => reject(new Error("That file isn't an image HumbleBountyHunter can read"));
     img.src = URL.createObjectURL(file);
   });
 }
@@ -95,7 +95,7 @@ export function ProfilePage() {
 
   return (
     <div className="h-full overflow-y-auto">
-      <PageHeader title="Profile" subtitle="How you appear in SONORA. Saved on this device." />
+      <PageHeader title="Profile" subtitle="How you appear in HumbleBountyHunter. Saved on this device." />
       <div className="glass relative mb-5 overflow-hidden rounded-[28px]">
         <div className="relative h-44" style={{ background: p.banner ? `center/cover url("${p.banner}")` : BANNERS[p.bannerStyle % BANNERS.length] }}>
           {edit && (
@@ -126,7 +126,7 @@ export function ProfilePage() {
               <>
                 <div className="font-display text-[26px] font-semibold">{profile.name || "Listener"}</div>
                 {profile.bio && <div className="text-[13.5px] text-white/60">{profile.bio}</div>}
-                {profile.createdAt > 0 && <div className="mt-1 text-[11.5px] text-white/35">On SONORA since {new Date(profile.createdAt).toLocaleDateString()}</div>}
+                {profile.createdAt > 0 && <div className="mt-1 text-[11.5px] text-white/35">On HumbleBountyHunter since {new Date(profile.createdAt).toLocaleDateString()}</div>}
               </>
             )}
           </div>

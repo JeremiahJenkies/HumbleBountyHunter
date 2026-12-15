@@ -1,0 +1,113 @@
+//! System media controls: the keyboard's media keys, headset and Bluetooth buttons, and the
+//! Windows media overlay (title, artist and cover, with play/pause/next/previous and a seek bar).
+//! On Windows this is the System Media Transport Controls (SMTC), tied to the main window.
+
+use std::sync::mpsc::{channel, Receiver, Sender};
+use std::time::Duration;
+
+use serde::Serialize;
+use tauri::{AppHandle, Emitter};
+
+pub enum Msg {
+    Track { title: String, artist: Option<String>, album: Option<String>, cover: Option<String>, duration: f64 },
+    State { playing: bool, stopped: bool, position: f64 },
+}
+
+/// Handle for sending updates to the media-controls thread (no-op when unavailable).
+pub struct Media {
+    tx: Option<Sender<Msg>>,
+}
+
+impl Media {
+    pub fn send(&self, m: Msg) {
+        if let Some(tx) = &self.tx {
+            let _ = tx.send(m);
+        }
+    }
+}
+
+#[derive(Clone, Serialize)]
+pub struct ControlEvent {
+    pub action: &'static str,
+    pub secs: Option<f64>,
+}
+
+pub fn start(app: &AppHandle) -> Media {
+    #[cfg(windows)]
+    let hwnd: Option<isize> = {
+        use tauri::Manager;
+        app.get_webview_window("main").and_then(|w| w.hwnd().ok()).map(|h| h.0 as isize)
+    };
+    #[cfg(not(windows))]
+    let hwnd: Option<isize> = None;
+    let (tx, rx) = channel::<Msg>();
+    let app = app.clone();
+    let ok = std::thread::Builder::new().name("hbh-media".into()).spawn(move || run(app, hwnd, rx)).is_ok();
+    Media { tx: ok.then_some(tx) }
+}
+
+fn run(app: AppHandle, hwnd: Option<isize>, rx: Receiver<Msg>) {
+    use souvlaki::{MediaControlEvent, MediaControls, MediaMetadata, MediaPlayback, MediaPosition, PlatformConfig, SeekDirection};
+    if cfg!(windows) && hwnd.is_none() {
+        return;
+    }
+    let config = PlatformConfig { display_name: "HumbleBountyHunter", dbus_name: "humblebountyhunter", hwnd: hwnd.map(|h| h as *mut std::ffi::c_void) };
+    let mut controls = match MediaControls::new(config) {
+        Ok(c) => c,
+        Err(e) => {
+            log::info!("media controls unavailable: {e:?}");
+            return;
+        }
+    };
+    let h = app.clone();
+    let attached = controls.attach(move |ev| {
+        let e = |action: &'static str, secs: Option<f64>| ControlEvent { action, secs };
+        let msg = match ev {
+            MediaControlEvent::Play => e("play", None),
+            MediaControlEvent::Pause => e("pause", None),
+            MediaControlEvent::Toggle => e("toggle", None),
+            MediaControlEvent::Next => e("next", None),
+            MediaControlEvent::Previous => e("previous", None),
+            MediaControlEvent::Stop => e("pause", None),
+            MediaControlEvent::Seek(SeekDirection::Forward) => e("seekBy", Some(10.0)),
+            MediaControlEvent::Seek(SeekDirection::Backward) => e("seekBy", Some(-10.0)),
+            MediaControlEvent::SeekBy(SeekDirection::Forward, d) => e("seekBy", Some(d.as_secs_f64())),
+            MediaControlEvent::SeekBy(SeekDirection::Backward, d) => e("seekBy", Some(-d.as_secs_f64())),
+            MediaControlEvent::SetPosition(MediaPosition(p)) => e("seekTo", Some(p.as_secs_f64())),
+            MediaControlEvent::Raise => e("raise", None),
+            _ => return,
+        };
+        let _ = h.emit("media-control", msg);
+    });
+    if let Err(e) = attached {
+        log::info!("media controls: {e:?}");
+        return;
+    }
+    for msg in rx {
+        let r = match msg {
+            Msg::Track { title, artist, album, cover, duration } => {
+                let cover = cover.map(|c| if c.starts_with("http") { c } else { format!("file://{c}") });
+                controls.set_metadata(MediaMetadata {
+                    title: Some(&title),
+                    artist: artist.as_deref(),
+                    album: album.as_deref(),
+                    cover_url: cover.as_deref(),
+                    duration: (duration > 0.0).then(|| Duration::from_secs_f64(duration)),
+                })
+            }
+            Msg::State { playing, stopped, position } => {
+                let progress = Some(MediaPosition(Duration::from_secs_f64(position.max(0.0))));
+                controls.set_playback(if stopped {
+                    MediaPlayback::Stopped
+                } else if playing {
+                    MediaPlayback::Playing { progress }
+                } else {
+                    MediaPlayback::Paused { progress }
+                })
+            }
+        };
+        if let Err(e) = r {
+            log::debug!("media controls update: {e:?}");
+        }
+    }
+}

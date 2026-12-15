@@ -1,6 +1,7 @@
 import { AnimatePresence, motion } from "framer-motion";
-import { useEffect } from "react";
-import { api, artSrc, on } from "./lib/api";
+import { lazy, Suspense, useEffect } from "react";
+import { api, thumbSrc, on } from "./lib/api";
+import { CommandPalette } from "./components/CommandPalette";
 import { BUILTIN_PACKS, usePackUi } from "./lib/packs";
 import { usePlayer } from "./store/player";
 import { useUi } from "./store/ui";
@@ -9,16 +10,17 @@ import { PlayerBar } from "./components/PlayerBar";
 import { Dialogs, MiniPlayer, QueuePanel } from "./components/Overlays";
 import { Toasts } from "./components/ui";
 import { HomePage } from "./pages/Home";
-import { DiscoverPage } from "./pages/Discover";
-import { SearchPage } from "./pages/Search";
-import { TikTokPage } from "./pages/TikTok";
-import { WrappedPage } from "./pages/Wrapped";
 import { ProfilePage } from "./pages/Profile";
 import { FavouritesPage, LibraryPage, PlaylistPage, PlaylistsPage, RecentPage } from "./pages/Library";
 import { EqualizerPage, NowPlayingPage } from "./pages/NowPlaying";
-import { SettingsPage } from "./pages/Settings";
-import { SoundCloudPage } from "./pages/SoundCloud";
 import { allPacks, ViralAudioPage } from "./pages/ViralAudio";
+// Less-visited pages load on first use, keeping startup light.
+const DiscoverPage = lazy(() => import("./pages/Discover").then((m) => ({ default: m.DiscoverPage })));
+const SearchPage = lazy(() => import("./pages/Search").then((m) => ({ default: m.SearchPage })));
+const TikTokPage = lazy(() => import("./pages/TikTok").then((m) => ({ default: m.TikTokPage })));
+const WrappedPage = lazy(() => import("./pages/Wrapped").then((m) => ({ default: m.WrappedPage })));
+const SettingsPage = lazy(() => import("./pages/Settings").then((m) => ({ default: m.SettingsPage })));
+const SoundCloudPage = lazy(() => import("./pages/SoundCloud").then((m) => ({ default: m.SoundCloudPage })));
 import { registerPackHooks } from "./lib/packs";
 import { toast } from "./store/ui";
 
@@ -44,7 +46,7 @@ function useKeyboard() {
     const unPair = on("remote-paired", () => toast("Phone connected", "success"));
     const unRec = on<{ restoredFrom: string | null; startedFresh: boolean }>("library-recovered", (r) => {
       if (r.restoredFrom) toast("Your library was restored from a backup.", "success", 7000);
-      else if (r.startedFresh) toast("Your library couldn't be opened, so SONORA started a new one. The old file was kept in the app-data folder.", "error", 12000);
+      else if (r.startedFresh) toast("Your library couldn't be opened, so HumbleBountyHunter started a new one. The old file was kept in the app-data folder.", "error", 12000);
       useUi.getState().bumpLibrary();
     });
     // Watched folders: new/removed music appears without a rescan.
@@ -151,7 +153,7 @@ function MainApp() {
               transition={{ duration: 0.16, ease: "easeOut" }}
               className={`h-full px-8 pt-7 ${fullHeight ? "flex flex-col pb-4" : "overflow-y-auto pb-10"}`}
             >
-              <Page />
+              <Suspense fallback={null}><Page /></Suspense>
             </motion.div>
           </AnimatePresence>
           <QueuePanel />
@@ -160,6 +162,7 @@ function MainApp() {
       <PlayerBar />
       <Dialogs />
       <Toasts />
+      <CommandPalette />
     </div>
   );
 }
@@ -169,7 +172,8 @@ function ArtBackground() {
   const bg = useUi((s) => s.settings.background);
   const lite = useUi((s) => s.settings.liteMode);
   const art = usePlayer((s) => s.current?.artwork ?? null);
-  const src = artSrc(art);
+  // Heavily blurred anyway: a small thumbnail looks the same and costs a fraction of the memory.
+  const src = thumbSrc(art, 96);
   if (bg !== "artwork" || lite || !src) return null;
   return <div className="app-art-bg" style={{ backgroundImage: `url("${src}")` }} />;
 }

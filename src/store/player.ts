@@ -118,13 +118,15 @@ function flushListen() {
 async function syncNext() {
   const s = usePlayer.getState();
   const ni = nextOrderIndex(s);
-  const id = ni == null || s.repeat === "one" ? null : s.queue[s.order[ni]];
+  const { useSleep } = await import("./sleep");
+  const stop = useSleep.getState().afterTrack;
+  const id = ni == null || s.repeat === "one" || stop ? null : s.queue[s.order[ni]];
   const t = id != null ? s.tracks[id] : undefined;
   await api.setNext(t && t.source === "local" ? t.id : null).catch(() => false);
 }
 
 function announce(t: Track | null) {
-  const text = t ? `${t.title} — ${t.artist ?? t.scUser ?? "Unknown artist"}` : "SONORA";
+  const text = t ? `${t.title} — ${t.artist ?? t.scUser ?? "Unknown artist"}` : "HumbleBountyHunter";
   api.trayNowPlaying(text).catch(() => {});
   emit("now-playing", { track: t, params: usePlayer.getState().params, info: usePlayer.getState().info }).catch(() => {});
 }
@@ -209,7 +211,8 @@ export const usePlayer = create<PlayerState>((set, get) => ({
     on<EngineEvent>("engine-event", async (e) => {
       const s = get();
       if (e.type === "ended") {
-        if (s.current && e.track === s.current.id) await get().next(true);
+        const { consumeStopAfterTrack } = await import("./sleep");
+        if (s.current && e.track === s.current.id && !consumeStopAfterTrack()) await get().next(true);
       } else if (e.type === "trackChanged") {
         // Gapless hand-over already happened inside the engine; follow it.
         flushListen();
@@ -227,6 +230,17 @@ export const usePlayer = create<PlayerState>((set, get) => ({
         logAudioEvent(`Output: ${e.name} at ${(e.rate / 1000).toFixed(1)} kHz`);
         toast(`Audio output: ${e.name} · ${(e.rate / 1000).toFixed(1)} kHz`, "info", 3000);
       }
+    });
+    // Media keys, headset buttons and the Windows media overlay.
+    on<{ action: string; secs: number | null }>("media-control", ({ action, secs }) => {
+      const p = get();
+      const playing = p.status.state === "playing";
+      if (action === "toggle" || (action === "play" && !playing) || (action === "pause" && playing)) p.toggle();
+      else if (action === "next") p.next();
+      else if (action === "previous") p.previous();
+      else if (action === "seekTo" && secs != null) p.seek(secs);
+      else if (action === "seekBy" && secs != null) p.seekBy(secs);
+      else if (action === "raise") api.showMain().catch(() => {});
     });
     on<string>("shortcut-action", (a) => {
       const p = get();
@@ -466,3 +480,8 @@ export const usePlayer = create<PlayerState>((set, get) => ({
     return s.order.slice(s.pos + 1, s.pos + 200).map((qi) => s.tracks[s.queue[qi]]).filter(Boolean);
   },
 }));
+
+/** Re-arm (or clear) the gapless hand-over after something that affects it changed. */
+export function refreshNext() {
+  void syncNext();
+}

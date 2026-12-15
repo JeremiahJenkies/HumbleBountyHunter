@@ -211,13 +211,13 @@ fn handle(sh: &Shared, mut req: Request) {
             return;
         }
         (Method::Get, "/manifest.webmanifest") => {
-            let m = json!({ "name": "SONORA Remote", "short_name": "SONORA", "start_url": "/", "display": "standalone", "background_color": "#0b0c12", "theme_color": "#0b0c12",
+            let m = json!({ "name": "HumbleBountyHunter Remote", "short_name": "Bounty", "start_url": "/", "display": "standalone", "background_color": "#0b0c12", "theme_color": "#0b0c12",
                 "icons": [{ "src": "/icon.svg", "sizes": "any", "type": "image/svg+xml" }] });
             let _ = req.respond(json_resp(200, m).with_header(header("Content-Type", "application/manifest+json")));
             return;
         }
         (Method::Get, "/icon.svg") => {
-            let svg = r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><defs><linearGradient id="g" x1="0" x2="1" y1="0" y2="1"><stop offset="0" stop-color="#8b5cf6"/><stop offset="1" stop-color="#38bdf8"/></linearGradient></defs><rect width="64" height="64" rx="16" fill="#0b0c12"/><g fill="url(#g)"><rect x="14" y="26" width="5" height="12" rx="2.5"/><rect x="22" y="18" width="5" height="28" rx="2.5"/><rect x="30" y="12" width="5" height="40" rx="2.5"/><rect x="38" y="20" width="5" height="24" rx="2.5"/><rect x="46" y="27" width="5" height="10" rx="2.5"/></g></svg>"##;
+            let svg = r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32"><defs><linearGradient id="hn" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#0b0821"/><stop offset=".5" stop-color="#2a0d4c"/><stop offset=".85" stop-color="#7a1a6e"/><stop offset="1" stop-color="#33093f"/></linearGradient><linearGradient id="hs" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ffe56b"/><stop offset=".45" stop-color="#ff9442"/><stop offset=".8" stop-color="#ff4d7a"/><stop offset="1" stop-color="#eb2a9e"/></linearGradient><mask id="hm"><rect width="32" height="32" fill="#fff"/><rect x="0" y="18.28" width="32" height="0.19" fill="#000"/><rect x="0" y="19.22" width="32" height="0.28" fill="#000"/><rect x="0" y="20.22" width="32" height="0.41" fill="#000"/><rect x="0" y="21.34" width="32" height="0.56" fill="#000"/><rect x="0" y="22.66" width="32" height="0.75" fill="#000"/></mask></defs><rect width="32" height="32" rx="7" fill="url(#hn)"/><circle cx="16.00" cy="17.97" r="8.44" fill="url(#hs)" mask="url(#hm)"/><path d="M26.88 19.59A11.00 11.00 0 0 1 17.63 28.85M14.37 28.85A11.00 11.00 0 0 1 5.12 19.59M5.12 16.34A11.00 11.00 0 0 1 14.37 7.09M17.63 7.09A11.00 11.00 0 0 1 26.88 16.34M27.94 17.97L29.88 17.97M16.00 29.91L16.00 31.84M4.06 17.97L2.12 17.97M16.00 6.03L16.00 4.09" fill="none" stroke="#5ee6ff" stroke-width="1.35" stroke-linecap="round"/><g fill="#12052a"><rect x="0.84" y="27.59" width="1.42" height="4.66"/><rect x="2.45" y="26.25" width="1.42" height="6.00"/><rect x="4.05" y="26.98" width="1.42" height="5.27"/><rect x="5.66" y="25.16" width="1.42" height="7.09"/><rect x="7.26" y="23.45" width="1.42" height="8.80"/><rect x="8.87" y="25.64" width="1.42" height="6.61"/><rect x="10.48" y="24.30" width="1.42" height="7.95"/><rect x="12.08" y="22.48" width="1.42" height="9.78"/><rect x="13.69" y="23.94" width="1.42" height="8.31"/><rect x="15.29" y="21.62" width="1.42" height="10.63"/><rect x="16.90" y="23.08" width="1.42" height="9.17"/><rect x="18.50" y="24.67" width="1.42" height="7.58"/><rect x="20.11" y="22.84" width="1.42" height="9.41"/><rect x="21.71" y="24.91" width="1.42" height="7.34"/><rect x="23.32" y="26.01" width="1.42" height="6.24"/><rect x="24.92" y="24.18" width="1.42" height="8.07"/><rect x="26.53" y="26.62" width="1.42" height="5.63"/><rect x="28.13" y="25.64" width="1.42" height="6.61"/><rect x="29.74" y="27.35" width="1.42" height="4.90"/></g></svg>"##;
             let _ = req.respond(Response::from_string(svg).with_header(header("Content-Type", "image/svg+xml")));
             return;
         }
@@ -233,7 +233,7 @@ fn handle(sh: &Shared, mut req: Request) {
         return;
     }
     if !authorised(sh, &req) {
-        let _ = req.respond(json_resp(401, json!({ "error": "Not paired. Scan the QR code or enter the PIN shown in SONORA." })));
+        let _ = req.respond(json_resp(401, json!({ "error": "Not paired. Scan the QR code or enter the PIN shown in HumbleBountyHunter." })));
         return;
     }
     let st = sh.app.state::<AppState>();
@@ -285,7 +285,7 @@ fn pair(sh: &Shared, req: &mut Request, peer: Option<IpAddr>) -> Response<std::i
         }
         e.0 += 1;
         e.1 = Instant::now();
-        return json_resp(403, json!({ "error": "That PIN isn't right. Check the PIN in SONORA → Settings → Phone & Wi-Fi." }));
+        return json_resp(403, json!({ "error": "That PIN isn't right. Check the PIN in HumbleBountyHunter → Settings → Phone & Wi-Fi." }));
     }
     let token = random_hex(24);
     {
@@ -430,7 +430,7 @@ fn upload(sh: &Shared, url: &str, req: &mut Request) -> Response<std::io::Cursor
         return json_resp(413, json!({ "error": "That file is too big (600 MB max)." }));
     }
     if std::fs::create_dir_all(&sh.inbox).is_err() {
-        return json_resp(500, json!({ "error": "Couldn't create the SONORA Inbox folder" }));
+        return json_resp(500, json!({ "error": "Couldn't create the inbox folder" }));
     }
     // Never overwrite: add (2), (3)… to the name.
     let mut target = sh.inbox.join(&name);

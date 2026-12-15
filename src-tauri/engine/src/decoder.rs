@@ -25,11 +25,13 @@ pub(crate) struct Chunk {
     pub eof: bool,
     /// Duration of the track this chunk belongs to, when known.
     pub duration: Option<f64>,
+    /// Measured integrated loudness of the track (LUFS), when known in advance.
+    pub loudness: Option<f32>,
 }
 
 pub(crate) enum DecCmd {
-    Load { gen: u64, track: u64, path: PathBuf, start_secs: f64 },
-    SetNext(Option<(u64, PathBuf)>),
+    Load { gen: u64, track: u64, path: PathBuf, start_secs: f64, loudness: Option<f32> },
+    SetNext(Option<(u64, PathBuf, Option<f32>)>),
     Seek { gen: u64, secs: f64 },
     Stop { gen: u64 },
     Shutdown,
@@ -39,6 +41,7 @@ struct Active {
     src: Source,
     track: u64,
     path: PathBuf,
+    loudness: Option<f32>,
 }
 
 pub(crate) fn spawn(
@@ -62,8 +65,8 @@ fn run(
     let mut gen = 0u64;
     let mut active: Option<Active> = None;
     // Remembered so a seek after the end of a track can reopen it.
-    let mut last: Option<(u64, PathBuf)> = None;
-    let mut next: Option<(u64, PathBuf)> = None;
+    let mut last: Option<(u64, PathBuf, Option<f32>)> = None;
+    let mut next: Option<(u64, PathBuf, Option<f32>)> = None;
     let mut pending: Option<Chunk> = None;
 
     let take_buf = |rx: &Receiver<Vec<f32>>| {
@@ -101,15 +104,16 @@ fn run(
                 }
                 let rate = a.src.rate;
                 let track = a.track;
+                let loudness = a.loudness;
                 let duration = a.src.duration_secs();
                 if eof {
                     // Gapless hand-over to the queued next track.
                     let mut handed = false;
-                    if let Some((nt, np)) = next.take() {
+                    if let Some((nt, np, nl)) = next.take() {
                         match Source::open(&np) {
                             Ok(src) => {
-                                last = Some((nt, np.clone()));
-                                *a = Active { src, track: nt, path: np };
+                                last = Some((nt, np.clone(), nl));
+                                *a = Active { src, track: nt, path: np, loudness: nl };
                                 handed = true;
                             }
                             Err(e) => {
@@ -120,12 +124,12 @@ fn run(
                             }
                         }
                     }
-                    pending = Some(Chunk { gen, track, rate, data, eof: !handed, duration });
+                    pending = Some(Chunk { gen, track, rate, data, eof: !handed, duration, loudness });
                     if !handed {
                         active = None;
                     }
                 } else {
-                    pending = Some(Chunk { gen, track, rate, data, eof: false, duration });
+                    pending = Some(Chunk { gen, track, rate, data, eof: false, duration, loudness });
                 }
             }
         }
@@ -161,7 +165,7 @@ fn run(
 
         let Some(cmd) = cmd else { continue };
         match cmd {
-            DecCmd::Load { gen: g, track, path, start_secs } => {
+            DecCmd::Load { gen: g, track, path, start_secs, loudness } => {
                 gen = g;
                 pending = None;
                 active = None;
@@ -171,8 +175,8 @@ fn run(
                             let f = (start_secs * src.rate as f64) as u64;
                             let _ = src.seek(f);
                         }
-                        last = Some((track, path.clone()));
-                        active = Some(Active { src, track, path });
+                        last = Some((track, path.clone(), loudness));
+                        active = Some(Active { src, track, path, loudness });
                     }
                     Err(e) => {
                         let _ = events.try_send(EngineEvent::Error {
@@ -180,7 +184,7 @@ fn run(
                             message: e.to_string(),
                         });
                         // Tell the renderer this load produced nothing.
-                        pending = Some(Chunk { gen, track, rate: 48_000, data: Vec::new(), eof: true, duration: None });
+                        pending = Some(Chunk { gen, track, rate: 48_000, data: Vec::new(), eof: true, duration: None, loudness: None });
                     }
                 }
             }
@@ -189,9 +193,9 @@ fn run(
                 gen = g;
                 pending = None;
                 if active.is_none() {
-                    if let Some((t, p)) = last.clone() {
+                    if let Some((t, p, l)) = last.clone() {
                         if let Ok(src) = Source::open(&p) {
-                            active = Some(Active { src, track: t, path: p });
+                            active = Some(Active { src, track: t, path: p, loudness: l });
                         }
                     }
                 }

@@ -1,14 +1,16 @@
 // Now Playing and Equalizer.
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { ExternalLink, Heart, ListPlus, Pause, Play, Repeat, Repeat1, Shuffle, SkipBack, SkipForward, SlidersHorizontal, Volume2 } from "lucide-react";
-import { artSrc } from "../lib/api";
+import { api, thumbSrc, type ArtPalette, type SignalPath, type TrackFileInfo } from "../lib/api";
+import { LyricsView, useLyrics } from "../components/Lyrics";
+import { SleepButton } from "../components/SleepButton";
 import { EQ_LABELS, EQ_PRESETS, fmtTime, PRESET_BASE } from "../lib/format";
 import { BUILTIN_PACKS, matchPack, usePackUi, type AudioPack } from "../lib/packs";
 import { applyPack } from "./ViralAudio";
 import { DEFAULT_PEQ, usePlayer } from "../store/player";
 import { BAND_COLORS, EqGraph, fmtHz, usesGain } from "../components/EqGraph";
 import type { PeqBand, PeqKind } from "../lib/api";
-import { useState } from "react";
+import { useEffect, useState, type CSSProperties } from "react";
 import { useUi } from "../store/ui";
 import { useLivePosition } from "../components/PlayerBar";
 import { SpeedControl } from "../components/SpeedControl";
@@ -20,18 +22,29 @@ export function NowPlayingPage() {
   const { settings, setSetting, go } = useUi();
   const t = p.current;
   const pos = useLivePosition(30);
+  const pal = useArtPalette(t?.artwork);
+  const lyrics = useLyrics(t?.id);
+  // Lyrics first when the song has them (unless you picked the visualiser yourself).
+  const view = settings.npPanel === "visualiser" || (settings.npPanel === "auto" && !lyrics?.lines.length) ? "visualiser" : "lyrics";
   if (!t) return <Empty icon={<Play className="h-7 w-7" />} title="Nothing playing" body="Pick a track from your library or SoundCloud." />;
   const playing = p.status.state === "playing";
   const dur = p.status.duration ?? t.duration;
+  const vars = (pal ? { "--np-a": pal.primary.join(" "), "--np-b": pal.secondary.join(" ") } : {}) as CSSProperties;
   return (
-    <div className="relative">
-      {settings.ambientArtwork && artSrc(t.artwork) && (
-        <div className="ambient -z-10" style={{ backgroundImage: `url("${artSrc(t.artwork)}")`, backgroundSize: "cover", backgroundPosition: "center" }} />
+    <div className="relative" style={vars}>
+      <div aria-hidden className="pointer-events-none absolute -inset-10 -z-10 overflow-hidden">
+        <div className="np-blob" style={{ left: "-12%", top: "-22%", backgroundColor: pal ? `rgb(${pal.primary.join(" ")})` : "rgb(var(--accent))" }} />
+        <div className="np-blob" style={{ right: "-18%", top: "18%", backgroundColor: pal ? `rgb(${pal.secondary.join(" ")})` : "rgb(var(--accent2))" }} />
+      </div>
+      {settings.ambientArtwork && thumbSrc(t.artwork, 192) && (
+        <div className="ambient -z-10" style={{ backgroundImage: `url("${thumbSrc(t.artwork, 192)}")`, backgroundSize: "cover", backgroundPosition: "center" }} />
       )}
       <div className="grid grid-cols-[minmax(300px,420px)_minmax(0,1fr)] gap-8">
         <div>
           <div className="relative">
-            <Artwork src={t.artwork} title={t.album ?? t.title} size="100%" rounded="rounded-[28px]" className="aspect-square shadow-[0_40px_80px_-30px_rgba(0,0,0,0.9)]" />
+            <div className="rounded-[28px] transition-shadow duration-1000" style={{ boxShadow: `0 40px 90px -34px rgb(${pal ? pal.primary.join(" ") : "var(--accent)"} / 0.65), 0 30px 60px -30px rgba(0,0,0,0.9)` }}>
+              <Artwork src={t.artwork} title={t.album ?? t.title} size="100%" rounded="rounded-[28px]" className="aspect-square" />
+            </div>
             {t.source === "jamendo" && p.info?.sourceUrl && (
               <button onClick={() => openUrl(p.info!.sourceUrl!)} title={p.info?.attribution ?? undefined} className="absolute bottom-3 left-3 flex items-center gap-1.5 rounded-full bg-black/60 px-3 py-1.5 text-[11.5px] font-medium text-accent2 backdrop-blur">
                 <ExternalLink className="h-3.5 w-3.5" /> On Jamendo · {p.info?.licence}
@@ -58,7 +71,7 @@ export function NowPlayingPage() {
               {t.source === "soundcloud" ? <Badge tone="sc">SoundCloud · {t.scUser}</Badge> : t.source === "jamendo" ? <Badge tone="accent">Jamendo</Badge> : <Badge>Local file</Badge>}
               {p.info?.licence && <Badge tone={p.info.locked ? "neutral" : "accent"}>{p.info.licence}</Badge>}
               {p.info?.preview && <Badge tone="warn">30-second preview</Badge>}
-              {t.bitrate && <Badge>{t.bitrate} kbps</Badge>}
+              <QualityBadges trackId={t.id} local={t.source === "local"} kbps={t.bitrate} />
               {t.genre && <Badge>{t.genre}</Badge>}
             </div>
           </div>
@@ -82,6 +95,7 @@ export function NowPlayingPage() {
               </div>
               <div className="flex items-center gap-1">
                 <button className="icon-btn" aria-label="Add to playlist" onClick={() => useUi.setState({ dialog: { kind: "addToPlaylist", trackIds: [t.id] } })}><ListPlus className="h-4 w-4" /></button>
+                <SleepButton />
                 <button className="icon-btn" aria-label="Equalizer" onClick={() => go({ name: "equalizer" })}><SlidersHorizontal className="h-4 w-4" /></button>
               </div>
             </div>
@@ -96,17 +110,30 @@ export function NowPlayingPage() {
 
           <div className="glass rounded-3xl p-5">
             <div className="mb-3 flex items-center justify-between">
-              <div className="label">Visualiser</div>
-              <div className="flex gap-1">
-                {(["bars", "wave", "radial", "spectrum"] as VizMode[]).map((m) => (
-                  <button key={m} className={`chip h-6 px-2.5 text-[11.5px] capitalize ${settings.visualiserMode === m ? "chip-on" : ""}`} onClick={() => setSetting("visualiserMode", m)}>{m}</button>
+              <div className="flex gap-1" role="tablist" aria-label="Now Playing panel">
+                {(["lyrics", "visualiser"] as const).map((v) => (
+                  <button key={v} role="tab" aria-selected={view === v} className={`chip h-7 px-3 text-[12px] capitalize ${view === v ? "chip-on" : ""}`} onClick={() => setSetting("npPanel", v)}>
+                    {v}{v === "lyrics" && lyrics?.synced ? <span className="ml-1.5 h-1.5 w-1.5 rounded-full bg-accent2" title="Synced" /> : null}
+                  </button>
                 ))}
               </div>
+              {view === "visualiser" && (
+                <div className="flex gap-1">
+                  {(["bars", "wave", "radial", "spectrum"] as VizMode[]).map((m) => (
+                    <button key={m} className={`chip h-6 px-2.5 text-[11.5px] capitalize ${settings.visualiserMode === m ? "chip-on" : ""}`} onClick={() => setSetting("visualiserMode", m)}>{m}</button>
+                  ))}
+                </div>
+              )}
+              {view === "lyrics" && lyrics && <span className="text-[11px] text-white/35">{lyrics.synced ? "Synced · click a line to jump" : "Not synced"} · {lyrics.source === "lrc" ? ".lrc file" : "from tags"}</span>}
             </div>
-            <div className="grid grid-cols-[minmax(0,1fr)_200px] items-center gap-6">
-              {settings.visualiserEnabled ? <Visualiser mode={settings.visualiserMode} height={170} /> : <div className="grid h-[170px] place-items-center text-[12.5px] text-white/35">Visualiser off (Settings → Appearance)</div>}
-              <BandMeters />
-            </div>
+            {view === "lyrics" ? (
+              <LyricsView lyrics={lyrics} height={300} />
+            ) : (
+              <div className="grid grid-cols-[minmax(0,1fr)_200px] items-center gap-6">
+                {settings.visualiserEnabled ? <Visualiser mode={settings.visualiserMode} height={170} /> : <div className="grid h-[170px] place-items-center text-[12.5px] text-white/35">Visualiser off (Settings → Appearance)</div>}
+                <BandMeters />
+              </div>
+            )}
           </div>
         </div>
       </div>
@@ -294,5 +321,57 @@ function ParametricBands({ bands, selected, onSelect, onBand, onReset, dim }: {
         <button className="btn" onClick={onReset}>Reset parametric bands</button>
       </div>
     </div>
+  );
+}
+
+/** Colours of the playing cover (local artwork only), for the backdrop and glows. */
+function useArtPalette(path: string | null | undefined): ArtPalette | null {
+  const [pal, setPal] = useState<ArtPalette | null>(null);
+  useEffect(() => {
+    if (!path || /^(https?:|data:)/.test(path)) { setPal(null); return; }
+    let alive = true;
+    api.artworkPalette(path).then((x) => alive && setPal(x)).catch(() => alive && setPal(null));
+    return () => { alive = false; };
+  }, [path]);
+  return pal;
+}
+
+const PATH_BADGE: Record<SignalPath, { label: string; tone: "good" | "accent" | "violet"; title: string }> = {
+  bitExact: { label: "Bit-exact", tone: "good", title: "Every sample reaches your output exactly as stored in the file (before volume and EQ)." },
+  resampled: { label: "HQ resampling", tone: "accent", title: "Band-limited sinc resampling (rate conversion or turntable-style speed): flat to 20 kHz, artefacts below −100 dB." },
+  stretched: { label: "Time-stretched", tone: "violet", title: "The phase vocoder is keeping pitch while changing speed, or shifting pitch. It switches off by itself at 1.00x." },
+};
+
+/** File quality (Lossless / Hi-Res) and what the signal path is doing right now. */
+function QualityBadges({ trackId, local, kbps }: { trackId: number; local: boolean; kbps: number | null }) {
+  const [info, setInfo] = useState<TrackFileInfo | null>(null);
+  const [path, setPath] = useState<SignalPath | null>(null);
+  useEffect(() => {
+    setInfo(null);
+    if (local) api.trackInfo(trackId).then(setInfo).catch(() => {});
+  }, [trackId, local]);
+  useEffect(() => {
+    let alive = true;
+    const tick = () => api.signalPath().then((x) => alive && setPath(x)).catch(() => {});
+    tick();
+    const id = window.setInterval(tick, 1500);
+    return () => { alive = false; window.clearInterval(id); };
+  }, []);
+  const hiRes = !!info?.lossless && ((info.sampleRate ?? 0) > 48000 || (info.bitsPerSample ?? 0) > 16);
+  const fmt = info ? `${info.bitsPerSample ? `${info.bitsPerSample}-bit · ` : ""}${info.sampleRate ? `${+(info.sampleRate / 1000).toFixed(1)} kHz` : ""}` : "";
+  return (
+    <>
+      {info?.lossless ? (
+        <Badge tone="good" title={`${info.codec.toUpperCase()} · ${fmt}`}>{hiRes ? "Hi-Res" : "Lossless"} · {info.codec.toUpperCase()} {fmt && `· ${fmt}`}</Badge>
+      ) : info ? (
+        <Badge title={info.codecLong}>{info.codec.toUpperCase()}{info.avgKbps ? ` · ${info.avgKbps} kbps` : ""}</Badge>
+      ) : kbps ? <Badge>{kbps} kbps</Badge> : null}
+      {path && (
+        <Badge tone={PATH_BADGE[path].tone} title={PATH_BADGE[path].title}>
+          <span className={`h-1.5 w-1.5 rounded-full ${path === "bitExact" ? "bg-emerald-300" : path === "resampled" ? "bg-cyan-300" : "bg-violet-300"}`} />
+          {PATH_BADGE[path].label}
+        </Badge>
+      )}
+    </>
   );
 }

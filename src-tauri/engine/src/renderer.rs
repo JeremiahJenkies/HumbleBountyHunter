@@ -1,10 +1,18 @@
 //! The real-time renderer. Runs on the audio thread: never blocks, never touches the disk.
 //!
 //! Signal path per block:
-//! decoded stereo (source rate) -> Signalsmith Stretch (time stretch + pitch + rate conversion)
-//! -> LUFS normalisation & pre-amp (with automatic EQ headroom) -> bass/treble shelves
-//! -> 10-band EQ -> high/low-pass -> 8D pan -> reverb -> balance -> true-peak limiter
+//! decoded stereo (source rate)
+//! -> band-limited sinc resampler: sample-rate conversion plus varispeed (speed with the pitch
+//!    following it, and tape stop), into a stream at the output rate
+//! -> direct path (untouched copy) or Signalsmith Stretch (pitch-preserving speed, pitch shift).
+//!    The two are latency-aligned and crossfaded, so switching between them is seamless, and the
+//!    phase vocoder only runs while it is actually needed
+//! -> loudness normalisation & pre-amp (with automatic EQ headroom) -> bass/treble shelves
+//! -> 10-band EQ -> high/low-pass -> effects -> 8D pan -> reverb -> balance -> true-peak limiter
 //! -> volume -> fades -> output.
+//!
+//! At 1.00x with no pitch shift a file at the device rate comes out sample-for-sample identical
+//! (before gain), and other rates go through a −100 dB resampler instead of the vocoder.
 //!
 //! "Original Audio" (DSP bypass) and licence-locked tracks glide every stage to neutral rather
 //! than cutting it, so switching between processed and original is click-free.
@@ -16,7 +24,8 @@ use crossbeam_channel::{Receiver, Sender};
 use signalsmith_stretch::Stretch;
 
 use crate::decoder::Chunk;
-use crate::dsp::{db_to_lin, volume_curve, Limiter, Loudness, Reverb, Smooth};
+use crate::dsp::{db_to_lin, volume_curve, Limiter, Loudness, Reverb, Smooth, NORM_MAX_BOOST_DB, NORM_MAX_CUT_DB, TARGET_LUFS};
+use crate::resample::Resampler;
 use crate::fx::Fx;
 use crate::params::fx_id;
 use crate::tone::ToneChain;
@@ -32,6 +41,47 @@ const GLIDE_MS: f32 = 30.0;
 
 /// Filters glide every this many frames (small steps: inaudible, cheap).
 const GLIDE_EVERY: usize = 16;
+/// Crossfade between the direct path and the stretcher, in milliseconds.
+const XF_MS: f32 = 40.0;
+/// Resampler production run, in frames.
+const PROD: usize = 256;
+
+/// Which processing carries the sound.
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum Path {
+    /// Stretcher idle: the resampled stream plays as it is.
+    Direct,
+    /// Stretcher warming up at 1:1 beside the direct path (frames left).
+    Arming(usize),
+    /// Stretcher carries the sound (fading in while `xf` < 1).
+    Stretch,
+    /// Stretcher back at 1:1 and aligned: fading over to the direct path.
+    Release,
+}
+
+/// What the signal path is doing, published for the "signal path" display.
+#[repr(u8)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum PathKind {
+    /// Untouched samples: no resampling, no stretching.
+    BitExact = 0,
+    /// High-quality resampling (rate conversion and/or varispeed).
+    Resampled = 1,
+    /// Phase-vocoder time stretch / pitch shift.
+    Stretched = 2,
+}
+
+/// Static normalisation gain for a track of known integrated loudness.
+fn gain_for(lufs: f32) -> f32 {
+    (TARGET_LUFS - lufs).clamp(NORM_MAX_CUT_DB, NORM_MAX_BOOST_DB)
+}
+
+fn glide(v: &mut f32, target: f32, snap: f32) {
+    *v += (target - *v) * 0.12;
+    if (*v - target).abs() < snap {
+        *v = target;
+    }
+}
 
 fn glide_k(rate: u32) -> f32 {
     1.0 - (-(GLIDE_EVERY as f32) / (GLIDE_MS * 0.001 * rate as f32)).exp()
@@ -74,28 +124,65 @@ pub struct Renderer {
     src_rate: u32,
     locked: bool,
     playing: bool,
-    /// The decoder has delivered the end of the stream.
+    /// Playback has finished (or was stopped): nothing left to play until a new load.
     eof: bool,
-    /// Zero frames still to push through the stretcher to flush its tail after EOF.
-    tail_left: usize,
     waiting_first_chunk: bool,
 
     cur: Option<Chunk>,
     cur_off: usize,
-    /// Stereo input frames collected for the next stretch call.
-    in_buf: Vec<f32>,
-    in_frames: usize,
-    in_acc: f64,
     out_buf: Vec<f32>,
-    /// Source frames consumed from the current track.
-    src_pos: f64,
+
+    // ---- input: source -> resampler -> stream at the output rate ----
+    rs: Resampler,
+    /// Resampled stereo stream, mirrored (`cap` frames twice) so any window is contiguous.
+    ring: Box<[f32]>,
+    /// Track position (seconds) and track id of every frame in `ring`.
+    meta_secs: Box<[f64]>,
+    meta_track: Box<[u64]>,
+    cap: usize,
+    mask: usize,
+    /// Frames produced into `ring` (absolute index).
+    rs_w: u64,
+    /// Index of the first frame after the end of the audio.
+    rs_end: Option<u64>,
+    /// Direct-path read head.
+    d_pos: u64,
+    /// Stretcher read head.
+    st_pos: u64,
+    /// Frames of history the stretcher needs for a warm start (block + interval).
+    hist: usize,
+    /// Stretcher latency at 1:1 (input + output), and its output part.
+    lat: usize,
+    out_lat: usize,
+    path: Path,
+    /// 0 = direct path, 1 = stretcher.
+    xf: f32,
+    xf_step: f32,
+    /// Frames the stretcher has run exactly 1:1 untransposed.
+    steady: usize,
+    in_acc: f64,
+    st_buf: Vec<f32>,
+    prod_buf: Vec<f32>,
+    /// Track whose audio was last pushed into the resampler.
+    fed_track: u64,
+    /// Track position the next load/seek starts from.
+    start_secs: f64,
+    /// Loudness (LUFS) known in advance for the few tracks in flight.
+    known: [(u64, Option<f32>); 4],
+    known_idx: usize,
+    /// Static normalisation gain for the audible track, when its loudness is known.
+    known_gain: Option<f32>,
+    norm_snap: bool,
+    pending_dur: Option<(u64, f64)>,
 
     fade: f32,
     fade_target: f32,
     fade_step: f32,
     after_fade: AfterFade,
 
-    speed: f32,
+    /// Smoothed varispeed (speed with pitch following), stretcher time ratio and pitch shift.
+    vari: f32,
+    tstretch: f32,
     semis: f32,
     vol: Smooth,
     pre: Smooth,
@@ -141,6 +228,32 @@ impl Renderer {
         let out_rate = out_rate.max(8000);
         shared.out_rate.store(out_rate, Relaxed);
         let mut r = Self {
+            rs: Resampler::new(8192),
+            ring: Box::new([]),
+            meta_secs: Box::new([]),
+            meta_track: Box::new([]),
+            cap: 0,
+            mask: 0,
+            rs_w: 0,
+            rs_end: None,
+            d_pos: 0,
+            st_pos: 0,
+            hist: 0,
+            lat: 0,
+            out_lat: 0,
+            path: Path::Direct,
+            xf: 0.0,
+            xf_step: 0.0,
+            steady: 0,
+            st_buf: vec![0.0; BLOCK * 2],
+            prod_buf: vec![0.0; PROD * 2],
+            fed_track: u64::MAX,
+            start_secs: 0.0,
+            known: [(u64::MAX, None); 4],
+            known_idx: 0,
+            known_gain: None,
+            norm_snap: true,
+            pending_dur: None,
             stretch: Stretch::preset_default(2, out_rate),
             last_transpose: -1.0,
             params,
@@ -157,20 +270,17 @@ impl Renderer {
             locked: false,
             playing: false,
             eof: true,
-            tail_left: 0,
             waiting_first_chunk: false,
             cur: None,
             cur_off: 0,
-            in_buf: Vec::with_capacity(BLOCK * 2 * 8),
-            in_frames: 0,
             in_acc: 0.0,
             out_buf: vec![0.0; BLOCK * 2],
-            src_pos: 0.0,
             fade: 0.0,
             fade_target: 0.0,
             fade_step: 1.0 / (FADE_MS * 0.001 * out_rate as f32),
             after_fade: AfterFade::Nothing,
-            speed: 1.0,
+            vari: 1.0,
+            tstretch: 1.0,
             semis: 0.0,
             vol: Smooth::new(0.0, 25.0, out_rate),
             pre: Smooth::new(1.0, 40.0, out_rate),
@@ -196,7 +306,24 @@ impl Renderer {
             blocking: false,
         };
         r.vol.value = volume_curve(r.params.volume());
+        r.alloc_stream();
         r
+    }
+
+    /// Size the stream buffers for the current output rate. Not real-time: called on creation
+    /// and device changes only.
+    fn alloc_stream(&mut self) {
+        self.lat = self.stretch.input_latency() + self.stretch.output_latency();
+        self.out_lat = self.stretch.output_latency();
+        self.hist = self.lat + (0.03 * self.out_rate as f32).ceil() as usize + 16;
+        self.cap = (self.hist + self.lat + 8 * BLOCK + PROD).next_power_of_two();
+        self.mask = self.cap - 1;
+        self.ring = vec![0.0; self.cap * 4].into_boxed_slice();
+        self.meta_secs = vec![0.0; self.cap].into_boxed_slice();
+        self.meta_track = vec![0; self.cap].into_boxed_slice();
+        self.xf_step = 1.0 / (XF_MS * 0.001 * self.out_rate as f32);
+        self.reset_stream(self.shared.pos());
+        self.eof = true;
     }
 
     pub(crate) fn shared(&self) -> Arc<Shared> {
@@ -216,6 +343,7 @@ impl Renderer {
         self.shared.out_rate.store(rate, Relaxed);
         self.stretch = Stretch::preset_default(2, rate);
         self.last_transpose = -1.0;
+        self.alloc_stream();
         self.reverb = Reverb::new(rate);
         self.fade_step = 1.0 / (FADE_MS * 0.001 * rate as f32);
         self.vol = Smooth::new(self.vol.value, 25.0, rate);
@@ -349,11 +477,38 @@ impl Renderer {
         self.tape_mode = 0;
         self.tape_paused = false;
         self.last_transpose = -1.0;
-        self.in_frames = 0;
-        self.in_buf.clear();
+        self.rs.reset();
+        // A stretch of silent history, so the stretcher can always be warm-started.
+        let h = self.hist;
+        self.ring[..h * 2].fill(0.0);
+        self.ring[self.cap * 2..(self.cap + h) * 2].fill(0.0);
+        self.meta_secs[..h].fill(pos);
+        self.meta_track[..h].fill(self.track);
+        self.rs_w = h as u64;
+        self.d_pos = h as u64;
+        self.st_pos = h as u64;
+        self.rs_end = None;
         self.in_acc = 0.0;
-        self.tail_left = 0;
-        self.src_pos = pos * self.src_rate as f64;
+        self.steady = 0;
+        self.start_secs = pos;
+        self.fed_track = u64::MAX;
+        self.norm_snap = true;
+        self.pending_dur = None;
+        // A fresh start fades in from silence: begin at the requested speed and pitch at once,
+        // on the right path (the vocoder only when something needs it).
+        let (v, t, sm) = self.targets();
+        self.vari = v;
+        if self.want_stretch() {
+            self.path = Path::Stretch;
+            self.xf = 1.0;
+            self.tstretch = t;
+            self.semis = sm;
+        } else {
+            self.path = Path::Direct;
+            self.xf = 0.0;
+            self.tstretch = 1.0;
+            self.semis = 0.0;
+        }
         self.shared.set_pos(pos);
         self.shared.buffering.store(true, Relaxed);
     }
@@ -376,26 +531,26 @@ impl Renderer {
                 let _ = self.recycle_tx.try_send(c.data);
                 continue;
             }
-            if c.track != self.track || self.waiting_first_chunk {
-                if c.track != self.track {
-                    // Gapless hand-over to the queued track.
-                    self.track = c.track;
-                    self.shared.track.store(c.track, Relaxed);
-                    self.src_pos = 0.0;
-                    self.emit(EngineEvent::TrackChanged { track: c.track });
-                }
+            if self.waiting_first_chunk || c.track != self.fed_track {
+                // A new track (or the first audio after a load/seek) starts at the next frame.
+                let start = if self.waiting_first_chunk { self.start_secs } else { 0.0 };
+                self.rs.begin_segment(c.track, c.rate.max(1), start, c.loudness);
+                self.known[self.known_idx] = (c.track, c.loudness);
+                self.known_idx = (self.known_idx + 1) % self.known.len();
+                self.fed_track = c.track;
                 if self.waiting_first_chunk {
                     self.waiting_first_chunk = false;
-                    self.src_pos = self.shared.pos() * c.rate as f64;
+                    self.src_rate = c.rate.max(1);
+                    self.known_gain = c.loudness.map(gain_for);
+                    self.shared.buffering.store(false, Relaxed);
                 }
-                self.src_rate = c.rate.max(1);
-                self.shared.buffering.store(false, Relaxed);
             }
             if let Some(d) = c.duration {
-                self.shared.set_duration(d);
-            }
-            if c.rate != self.src_rate && !c.data.is_empty() {
-                self.src_rate = c.rate.max(1);
+                if c.track == self.track {
+                    self.shared.set_duration(d);
+                } else {
+                    self.pending_dur = Some((c.track, d));
+                }
             }
             self.cur = Some(c);
             self.cur_off = 0;
@@ -403,38 +558,106 @@ impl Renderer {
         }
     }
 
-    /// Collect `want` stereo frames into `in_buf`. Returns false on underrun.
-    fn fill_input(&mut self, want: usize) -> bool {
-        while self.in_frames < want {
-            if self.cur.is_none() && (self.eof || !self.next_chunk()) {
-                if self.eof {
-                    // Flushing the tail with silence.
-                    let n = want - self.in_frames;
-                    self.in_buf.extend(std::iter::repeat(0.0).take(n * 2));
-                    self.in_frames += n;
-                    return true;
-                }
-                return false;
+    /// Move decoded audio into the resampler. False when nothing more is available yet.
+    fn feed(&mut self) -> bool {
+        if self.cur.is_none() && !self.next_chunk() {
+            return false;
+        }
+        let space = self.rs.space();
+        let c = self.cur.as_ref().expect("chunk");
+        let take = (c.data.len() / 2 - self.cur_off).min(space);
+        let s = self.cur_off * 2;
+        self.rs.push(&c.data[s..s + take * 2]);
+        self.cur_off += take;
+        if self.cur_off * 2 >= c.data.len() {
+            let c = self.cur.take().expect("chunk");
+            if c.eof {
+                self.rs.set_eof();
             }
-            let c = self.cur.as_ref().unwrap();
-            let avail = c.data.len() / 2 - self.cur_off;
-            let take = avail.min(want - self.in_frames);
-            let s = self.cur_off * 2;
-            self.in_buf.extend_from_slice(&c.data[s..s + take * 2]);
-            self.in_frames += take;
-            self.cur_off += take;
-            self.src_pos += take as f64;
-            if self.cur_off * 2 >= c.data.len() {
-                let c = self.cur.take().unwrap();
-                if c.eof {
-                    self.eof = true;
-                    // Push enough silence through to hear the stretcher's tail.
-                    self.tail_left = self.stretch.input_latency() + self.stretch.output_latency() + BLOCK;
-                }
-                let _ = self.recycle_tx.try_send(c.data);
-            }
+            let _ = self.recycle_tx.try_send(c.data);
         }
         true
+    }
+
+    /// Extend the resampled stream up to frame `upto`. False on underrun.
+    fn ensure(&mut self, upto: u64) -> bool {
+        let speed = (self.vari * self.tape) as f64;
+        while self.rs_w < upto {
+            let ratio = self.rs.ratio(self.out_rate, speed);
+            let can = self.rs.available(ratio);
+            if can == 0 {
+                if !self.feed() {
+                    return false;
+                }
+                continue;
+            }
+            let n = can.min((upto - self.rs_w) as usize).min(PROD);
+            let base = self.rs_w as usize;
+            let mask = self.mask;
+            let t0 = self.rs.position();
+            {
+                let (secs, track) = (&mut self.meta_secs, &mut self.meta_track);
+                self.rs.produce(ratio, &mut self.prod_buf[..n * 2], |i, s, seg| {
+                    let j = (base + i) & mask;
+                    secs[j] = s;
+                    track[j] = seg.track;
+                });
+            }
+            for i in 0..n {
+                let j = (base + i) & mask;
+                let (l, r) = (self.prod_buf[i * 2], self.prod_buf[i * 2 + 1]);
+                self.ring[j * 2] = l;
+                self.ring[j * 2 + 1] = r;
+                self.ring[(j + self.cap) * 2] = l;
+                self.ring[(j + self.cap) * 2 + 1] = r;
+            }
+            if self.rs_end.is_none() {
+                if let Some(e) = self.rs.eof_at() {
+                    if self.rs.position() >= e as f64 {
+                        let k = ((e as f64 - t0) / ratio).ceil().clamp(0.0, n as f64) as u64;
+                        self.rs_end = Some(base as u64 + k);
+                    }
+                }
+            }
+            self.rs_w += n as u64;
+        }
+        true
+    }
+
+    /// (varispeed, stretcher time ratio, semitones) the controls ask for.
+    fn targets(&self) -> (f32, f32, f32) {
+        if self.neutral() {
+            return (1.0, 1.0, 0.0);
+        }
+        let p = &self.params;
+        let (speed, semis) = (p.speed(), p.semitones());
+        if p.preserve_pitch() {
+            (1.0, speed, semis)
+        } else {
+            (speed, 1.0, semis)
+        }
+    }
+
+    fn want_stretch(&self) -> bool {
+        let (_, t, s) = self.targets();
+        t != 1.0 || s != 0.0
+    }
+
+    /// Warm-start the stretcher so its output lines up exactly with the direct path: it gets
+    /// the history ending `lat` frames ahead of the direct read head.
+    fn arm(&mut self) {
+        let st = self.d_pos + self.lat as u64;
+        if !self.ensure(st) {
+            return; // look-ahead not decoded yet: try again next block
+        }
+        self.stretch.reset();
+        self.last_transpose = -1.0;
+        let a = ((st - self.hist as u64) as usize) & self.mask;
+        self.stretch.seek(&self.ring[a * 2..(a + self.hist) * 2], 1.0);
+        self.st_pos = st;
+        self.in_acc = 0.0;
+        self.steady = 0;
+        self.path = Path::Arming(self.out_lat + BLOCK);
     }
 
     /// Licence lock or "Original Audio": every modifying stage goes neutral.
@@ -476,20 +699,14 @@ impl Renderer {
             return;
         }
 
-        // Parameters, smoothed per block for glitch-free changes.
-        let (target_speed, target_semis, preserve) = if self.neutral() {
-            (1.0, 0.0, true)
-        } else {
-            (self.params.speed(), self.params.semitones(), self.params.preserve_pitch())
-        };
-        self.speed += (target_speed - self.speed) * 0.12;
-        if (self.speed - target_speed).abs() < 1e-4 {
-            self.speed = target_speed;
-        }
-        self.semis += (target_semis - self.semis) * 0.12;
-        if (self.semis - target_semis).abs() < 1e-3 {
-            self.semis = target_semis;
-        }
+        // Controls, smoothed per block for glitch-free changes. Varispeed follows at once; the
+        // stretcher's own controls move only once it fully carries the sound.
+        let (t_vari, t_str, t_semis) = self.targets();
+        let want_stretch = t_str != 1.0 || t_semis != 0.0;
+        glide(&mut self.vari, t_vari, 1e-4);
+        let free = self.path == Path::Stretch && self.xf >= 1.0 && want_stretch;
+        glide(&mut self.tstretch, if free { t_str } else { 1.0 }, 1e-4);
+        glide(&mut self.semis, if free { t_semis } else { 0.0 }, 1e-3);
         // Tape stop / start: speed and pitch fall (or rise) together like a real deck.
         match self.tape_mode {
             1 => {
@@ -512,62 +729,162 @@ impl Renderer {
             }
             _ => {}
         }
-        let tape = self.tape;
-        let rate_ratio = self.src_rate as f64 / self.out_rate as f64;
-        let input_per_output = (self.speed * tape) as f64 * rate_ratio;
-        let mut transpose = rate_ratio as f32 * 2f32.powf(self.semis / 12.0);
-        if !preserve {
-            transpose *= self.speed;
-        }
-        transpose *= tape;
-        if (transpose - self.last_transpose).abs() > 1e-6 {
-            // Tonality limit keeps very high partials clean when transposing.
-            self.stretch.set_transpose_factor(transpose, Some(8000.0 / self.out_rate as f32));
-            self.last_transpose = transpose;
-        }
 
-        let need = self.in_acc + frames as f64 * input_per_output;
-        let n_in = need.floor() as usize;
-        if !self.fill_input(n_in) {
+        // Path changes.
+        match self.path {
+            Path::Direct => {
+                if want_stretch {
+                    self.arm();
+                }
+            }
+            Path::Arming(left) => {
+                self.path = if !want_stretch {
+                    Path::Direct
+                } else if left <= frames {
+                    Path::Stretch
+                } else {
+                    Path::Arming(left - frames)
+                };
+            }
+            Path::Stretch => {
+                if !want_stretch && self.tstretch == 1.0 && self.semis == 0.0 {
+                    self.steady += frames;
+                    // Once everything the stretcher outputs was made at 1:1, it lines up with
+                    // the stream exactly `lat` frames behind its read head.
+                    if self.steady >= self.out_lat + 2 * BLOCK {
+                        if self.xf >= 1.0 {
+                            self.d_pos = self.st_pos - self.lat as u64;
+                        }
+                        self.path = Path::Release;
+                    }
+                } else {
+                    self.steady = 0;
+                }
+            }
+            Path::Release => {
+                if want_stretch {
+                    self.path = Path::Stretch;
+                    self.steady = 0;
+                }
+            }
+        }
+        let stretch_live = self.path != Path::Direct;
+        let direct_live = self.path != Path::Stretch || self.xf < 1.0;
+        let xf_target = if self.path == Path::Stretch { 1.0 } else { 0.0 };
+
+        // Input for both readers.
+        let need = self.in_acc + frames as f64 * self.tstretch as f64;
+        let n_in = if stretch_live { need.floor() as usize } else { 0 };
+        let mut upto = 0;
+        if direct_live {
+            upto = self.d_pos + frames as u64;
+        }
+        if stretch_live {
+            upto = upto.max(self.st_pos + n_in as u64);
+        }
+        if !self.ensure(upto) {
             // Underrun: decoder hasn't caught up. Output silence, keep state.
             self.shared.buffering.store(true, Relaxed);
             self.shared.diag.underruns.fetch_add(1, Relaxed);
             block.fill(0.0);
             return;
         }
-        self.in_acc = need - n_in as f64;
-        if self.out_buf.len() < frames * 2 {
-            self.out_buf.resize(frames * 2, 0.0);
+        if self.shared.buffering.load(Relaxed) {
+            self.shared.buffering.store(false, Relaxed);
+        }
+
+        if stretch_live {
+            let transpose = 2f32.powf(self.semis / 12.0);
+            if (transpose - self.last_transpose).abs() > 1e-6 {
+                // Tonality limit keeps very high partials clean when transposing.
+                self.stretch.set_transpose_factor(transpose, Some(8000.0 / self.out_rate as f32));
+                self.last_transpose = transpose;
+            }
+            let s = (self.st_pos as usize) & self.mask;
+            self.stretch.process(&self.ring[s * 2..(s + n_in) * 2], &mut self.st_buf[..frames * 2]);
+            self.st_pos += n_in as u64;
+            self.in_acc = need - n_in as f64;
         }
         let out = &mut self.out_buf[..frames * 2];
-        self.stretch.process(&self.in_buf[..n_in * 2], &mut *out);
-        // Keep any surplus input (only when an earlier underrun left extra frames).
-        self.in_buf.drain(..n_in * 2);
-        self.in_frames -= n_in;
+        if direct_live {
+            let d = (self.d_pos as usize) & self.mask;
+            out.copy_from_slice(&self.ring[d * 2..(d + frames) * 2]);
+            self.d_pos += frames as u64;
+        }
+        if stretch_live && direct_live {
+            // Both are time-aligned: a plain (constant-voltage) crossfade is seamless.
+            for i in 0..frames {
+                if self.xf != xf_target {
+                    self.xf = if xf_target > self.xf { (self.xf + self.xf_step).min(1.0) } else { (self.xf - self.xf_step).max(0.0) };
+                }
+                let w = self.xf;
+                out[i * 2] += (self.st_buf[i * 2] - out[i * 2]) * w;
+                out[i * 2 + 1] += (self.st_buf[i * 2 + 1] - out[i * 2 + 1]) * w;
+            }
+            if self.path == Path::Release && self.xf <= 0.0 {
+                self.path = Path::Direct;
+            }
+        } else if stretch_live {
+            out.copy_from_slice(&self.st_buf[..frames * 2]);
+            self.xf = 1.0;
+        } else {
+            self.xf = 0.0;
+        }
 
-        // Playhead: source frames consumed minus what is still inside the stretcher.
-        let latency_src = self.stretch.input_latency() as f64 * rate_ratio
-            + self.stretch.output_latency() as f64 * input_per_output;
-        let pos = ((self.src_pos - latency_src) / self.src_rate as f64).max(0.0);
-        if !self.eof || self.tail_left > 0 {
+        // Playhead: the stream frame being heard now.
+        let heard = if direct_live && self.xf < 0.5 {
+            self.d_pos.saturating_sub(1)
+        } else {
+            let l = self.stretch.input_latency() as f64 + self.stretch.output_latency() as f64 * self.tstretch as f64;
+            (self.st_pos as f64 - 1.0 - l).max(0.0) as u64
+        };
+        let j = heard as usize & self.mask;
+        let (secs, trk) = (self.meta_secs[j], self.meta_track[j]);
+        if trk != self.track {
+            // Gapless hand-over, reported when it is actually heard.
+            self.track = trk;
+            self.shared.track.store(trk, Relaxed);
+            if let Some((t, d)) = self.pending_dur {
+                if t == trk {
+                    self.shared.set_duration(d);
+                    self.pending_dur = None;
+                }
+            }
+            self.known_gain = self.known.iter().find(|(t, _)| *t == trk).and_then(|(_, l)| *l).map(gain_for);
+            if let Some(seg) = self.rs.segment() {
+                self.src_rate = seg.rate;
+            }
+            self.emit(EngineEvent::TrackChanged { track: trk });
+        }
+        let pos = match self.shared.duration() {
+            Some(d) => secs.min(d),
+            None => secs,
+        };
+        let ended = self.rs_end.is_some_and(|e| heard >= e + self.limiter.lookahead() as u64);
+        if !ended {
             self.shared.set_pos(pos);
         }
+        let kind = if self.xf >= 0.5 {
+            PathKind::Stretched
+        } else if self.src_rate == self.out_rate && self.vari == 1.0 && self.tape == 1.0 && self.rs.exact() {
+            PathKind::BitExact
+        } else {
+            PathKind::Resampled
+        };
+        self.shared.diag.path.store(kind as u8, Relaxed);
 
         self.post_process(frames);
         block.copy_from_slice(&self.out_buf[..frames * 2]);
 
-        if self.eof {
-            self.tail_left = self.tail_left.saturating_sub(n_in.max(frames));
-            if self.tail_left == 0 && self.cur.is_none() {
-                self.playing = false;
-                self.fade = 0.0;
-                self.eof = true;
-                self.set_state(PlayState::Stopped);
-                if let Some(d) = self.shared.duration() {
-                    self.shared.set_pos(d);
-                }
-                self.emit(EngineEvent::Ended { track: self.track });
+        if ended {
+            self.playing = false;
+            self.fade = 0.0;
+            self.eof = true;
+            self.set_state(PlayState::Stopped);
+            if let Some(d) = self.shared.duration() {
+                self.shared.set_pos(d);
             }
+            self.emit(EngineEvent::Ended { track: self.track });
         }
     }
 
@@ -598,7 +915,21 @@ impl Renderer {
             self.loud_track = self.track;
             self.loud.reset();
         }
-        let ng_t = if normalize { db_to_lin(self.loud.correction_db()) } else { 1.0 };
+        // Known loudness: one fixed gain for the whole track (no riding). Otherwise the live
+        // meter adapts slowly.
+        let ng_t = match (normalize, self.known_gain) {
+            (false, _) => 1.0,
+            (true, Some(g)) => db_to_lin(g),
+            (true, None) => db_to_lin(self.loud.correction_db()),
+        };
+        self.norm_gain.set_ms(if self.known_gain.is_some() { 60.0 } else { 1500.0 }, self.out_rate);
+        if self.norm_snap {
+            // A fresh start fades in from silence: begin at the right level.
+            self.norm_snap = false;
+            if self.known_gain.is_some() || !normalize {
+                self.norm_gain.value = ng_t;
+            }
+        }
         self.limiter.begin_block();
         self.fx.begin_block(&self.params, !tone);
         let fx_on = self.fx.active;
