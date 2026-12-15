@@ -43,7 +43,9 @@ pub fn build(app: &AppHandle) -> tauri::Result<()> {
                 app.exit(0);
             }
             other => {
-                let _ = app.emit("shortcut-action", other);
+                if !crate::headless::handles(app, other) {
+                    let _ = app.emit("shortcut-action", other);
+                }
             }
         })
         .on_tray_icon_event(|tray, ev| {

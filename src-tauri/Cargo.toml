@@ -48,6 +48,7 @@ tiny_http = "0.12"
 qrcode = { version = "0.14", default-features = false, features = ["svg"] }
 local-ip-address = "0.6.15"
 getrandom = "0.2"
+sysinfo = { version = "0.33", default-features = false, features = ["system"] }
 souvlaki = { version = "0.8", default-features = false, features = ["use_zbus"] }
 image = { version = "0.25", default-features = false, features = ["jpeg", "png", "webp", "gif", "bmp"] }
 

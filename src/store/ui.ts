@@ -31,6 +31,8 @@ export interface Settings {
   visualiserMode: "bars" | "wave" | "radial" | "spectrum";
   visualiserEnabled: boolean;
   closeToTray: boolean;
+  /** Tray-only playback: unload the interface while the window is in the tray. */
+  trayUnload: boolean;
   startMinimized: boolean;
   gamingHideWindow: boolean;
   gamingMiniPlayer: boolean;
@@ -85,6 +87,7 @@ const DEFAULTS: Settings = {
   visualiserMode: "bars",
   visualiserEnabled: true,
   closeToTray: true,
+  trayUnload: false,
   startMinimized: false,
   gamingHideWindow: true,
   gamingMiniPlayer: false,

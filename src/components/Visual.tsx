@@ -58,9 +58,13 @@ export function Visualiser({ mode, className = "", height = 180 }: { mode: VizMo
     const ro = new ResizeObserver(resize);
     ro.observe(c);
 
+    let idle = 0;
     const draw = () => {
       const f = latest.frame;
       const fresh = f && performance.now() - latest.at < 400 && playing;
+      // Paused: let the bars settle for a moment, then stop drawing until playback resumes.
+      idle = fresh ? 0 : idle + 1;
+      if (idle > 90) return;
       const k = 0.28;
       for (let i = 0; i < 64; i++) bands[i] += ((fresh ? f!.bands[i] : 0) - bands[i]) * k;
       for (let i = 0; i < 128; i++) wave[i] += ((fresh ? f!.wave[i] : 0) - wave[i]) * 0.4;
@@ -159,11 +163,18 @@ export function BandMeters() {
       s.mid += ((fresh ? f!.mid : 0) - s.mid) * 0.2;
       s.treble += ((fresh ? f!.treble : 0) - s.treble) * 0.2;
       if (fresh && f!.beat) beatUntil = performance.now() + 120;
+      const settled = !fresh && s.bass < 0.002 && s.mid < 0.002 && s.treble < 0.002;
+      if (settled) {
+        // Nothing moving: check again occasionally instead of re-rendering every frame.
+        setV((prev) => (prev.bass || prev.mid || prev.treble || prev.beat ? { bass: 0, mid: 0, treble: 0, beat: false } : prev));
+        raf = window.setTimeout(() => requestAnimationFrame(tick), 250) as unknown as number;
+        return;
+      }
       setV({ ...s, beat: performance.now() < beatUntil });
       raf = requestAnimationFrame(tick);
     };
     raf = requestAnimationFrame(tick);
-    return () => cancelAnimationFrame(raf);
+    return () => { cancelAnimationFrame(raf); window.clearTimeout(raf); };
   }, []);
   return (
     <div className="grid grid-cols-[auto_1fr] items-center gap-x-3 gap-y-2.5">

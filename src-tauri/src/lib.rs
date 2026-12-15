@@ -13,7 +13,9 @@ mod discord;
 mod smart;
 mod remote;
 mod art;
+mod headless;
 mod lyrics;
+mod resources;
 mod media;
 mod backup;
 mod loudness;
@@ -27,7 +29,7 @@ use std::time::Duration;
 use parking_lot::Mutex;
 use serde::Serialize;
 use sonora_engine::{Engine, EngineEvent, PlayState, VizFrame};
-use tauri::{Emitter, Manager, WindowEvent};
+use tauri::{Emitter, Listener, Manager, WindowEvent};
 
 pub struct AppState {
     pub db: Mutex<rusqlite::Connection>,
@@ -102,6 +104,8 @@ enum EnginePayload {
 }
 
 pub fn show_main(app: &tauri::AppHandle) {
+    // Tray-only playback: bring the interface back first.
+    headless::restore(app);
     if let Some(w) = app.get_webview_window("main") {
         let _ = w.unminimize();
         let _ = w.show();
@@ -120,6 +124,10 @@ pub fn hide_main(app: &tauri::AppHandle) {
     if let Some(s) = app.try_state::<AppState>() {
         s.main_visible.store(false, Relaxed);
         s.refresh_visualiser();
+        // Tray-only playback: unload the interface to free its memory; music keeps playing.
+        if s.setting_bool("trayUnload", false) {
+            headless::unload(app);
+        }
     }
 }
 
@@ -163,9 +171,13 @@ pub fn run() {
                             if let Some(s) = ev_handle.try_state::<AppState>() {
                                 s.current_track.store(track as i64, Relaxed);
                             }
+                            headless::on_changed(&ev_handle, track);
                             EnginePayload::TrackChanged { track }
                         }
-                        EngineEvent::Ended { track } => EnginePayload::Ended { track },
+                        EngineEvent::Ended { track } => {
+                            headless::on_ended(&ev_handle, track);
+                            EnginePayload::Ended { track }
+                        }
                         EngineEvent::Error { track, message } => EnginePayload::Error { track, message },
                         EngineEvent::DeviceChanged { name, rate } => EnginePayload::DeviceChanged { name, rate },
                     };
@@ -201,6 +213,17 @@ pub fn run() {
             };
             commands::restore_audio_settings(&state);
             app.manage(state);
+            app.manage(headless::Headless::default());
+            headless::start(&handle);
+            {
+                // The mini player's buttons, when the main interface is unloaded.
+                let h = handle.clone();
+                handle.listen("mini-action", move |e| {
+                    if let Ok(a) = serde_json::from_str::<String>(e.payload()) {
+                        headless::handles(&h, &a);
+                    }
+                });
+            }
             if recovery.restored_from.is_some() || recovery.started_fresh {
                 let h = handle.clone();
                 let r = recovery.clone();
@@ -243,6 +266,7 @@ pub fn run() {
                         let st = s.engine.status();
                         let code = st.state as u8;
                         let playing = st.state == PlayState::Playing;
+                        headless::tick(&tick, st.track, playing, st.position, s.engine.params().speed() as f64);
                         if st.track != last_track && st.track != 0 {
                             last_track = st.track;
                             if let Ok(Some(t)) = db::get_track(&s.db.lock(), st.track as i64) {
@@ -373,6 +397,9 @@ pub fn run() {
             commands::artwork_palette,
             commands::track_lyrics,
             commands::audio_signal_path,
+            commands::player_ui_attach,
+            commands::ui_unload_ready,
+            commands::app_resources,
             commands::sc_status,
             commands::sc_set_credentials,
             commands::sc_connect,

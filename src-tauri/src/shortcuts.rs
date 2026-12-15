@@ -124,7 +124,9 @@ pub fn run_action(app: &AppHandle, action: &str) {
     match action {
         "playPause" => {
             params_changed = false;
-            let _ = app.emit("shortcut-action", "playPause");
+            if !crate::headless::handles(app, "playPause") {
+                let _ = app.emit("shortcut-action", "playPause");
+            }
         }
         "volumeUp" => p.set_volume((p.volume() + 0.05).min(1.0)),
         "volumeDown" => p.set_volume((p.volume() - 0.05).max(0.0)),
@@ -140,7 +142,9 @@ pub fn run_action(app: &AppHandle, action: &str) {
         }
         other => {
             params_changed = false;
-            let _ = app.emit("shortcut-action", other);
+            if !crate::headless::handles(app, other) {
+                let _ = app.emit("shortcut-action", other);
+            }
         }
     }
     if params_changed {
