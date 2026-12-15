@@ -66,6 +66,7 @@ export function noteLines(md: string | undefined, max = 8): string[] {
   return md
     .split("\n")
     .map((l) => l.replace(/^#+\s*/, "").replace(/^[-*]\s+/, "• ").replace(/\*\*(.+?)\*\*/g, "$1").replace(/`([^`]+)`/g, "$1").trim())
-    .filter((l) => l && !/^(HumbleBountyHunter )?\d+\.\d+\.\d+$/.test(l))
+    .filter((l) => l && !/^(HumbleBountyHunter )?\d+\.\d+\.\d+$/.test(l) && !/^Install:/i.test(l))
+    .map((l) => (l.length > 160 ? `${l.slice(0, 157).trimEnd()}…` : l))
     .slice(0, max);
 }
