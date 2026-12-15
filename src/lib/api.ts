@@ -83,6 +83,10 @@ export interface AudioParams {
 export type PeqKind = "peak" | "lowShelf" | "highShelf" | "lowPass" | "highPass" | "notch";
 export interface PeqBand { enabled: boolean; kind: PeqKind; freq: number; gainDb: number; q: number }
 export interface TrackFileInfo { codec: string; codecLong: string; sampleRate: number | null; bitsPerSample: number | null; channels: number | null; avgKbps: number | null; lossless: boolean }
+/** Memory (MB) and CPU (% of the machine) of the app and its interface processes. */
+export interface AppResources { appMb: number; interfaceMb: number; interfaceProcesses: number; cpuPercent: number; interfaceLoaded: boolean }
+/** The queue as saved between runs (and handed over during tray-only playback). */
+export interface SavedSession { queue: number[]; order: number[]; pos: number; shuffle: boolean; repeat: "off" | "all" | "one"; position: number }
 export type SignalPath = "bitExact" | "resampled" | "stretched";
 /** Lyrics from a .lrc file beside the song or its tags. Synced lines carry a start time (s). */
 export interface Lyrics { synced: boolean; lines: { t: number | null; text: string }[]; source: "lrc" | "embedded" }
@@ -197,6 +201,10 @@ export const api = {
   seek: (secs: number) => invoke<void>("player_seek", { secs }),
   setNext: (trackId: number | null) => invoke<boolean>("player_set_next", { trackId }),
   status: () => invoke<Status>("player_status"),
+  /** Take back the queue that played from the tray while the interface was unloaded. */
+  uiAttach: () => invoke<SavedSession | null>("player_ui_attach"),
+  uiUnloadReady: () => invoke<void>("ui_unload_ready"),
+  resources: () => invoke<AppResources>("app_resources"),
   setParams: (params: Partial<AudioParams>) => invoke<AudioParams>("player_set_params", { params }),
   getParams: () => invoke<AudioParams>("player_get_params"),
   waveform: (trackId: number, points = 600) => invoke<number[]>("player_waveform", { trackId, points }),

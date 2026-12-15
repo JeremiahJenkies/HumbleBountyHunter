@@ -1,7 +1,7 @@
 // Playback state: queue, shuffle/repeat, gapless hand-over, history recording and engine sync.
 import { create } from "zustand";
 import { FX_DEFAULTS, onPlayContext, usePackUi, type PlayContext } from "../lib/packs";
-import { api, emit, on, type AudioParams, type EngineEvent, type UnifiedTrack, type LoadInfo, type ScTrack, type Status, type Track } from "../lib/api";
+import { api, type SavedSession, emit, on, type AudioParams, type EngineEvent, type UnifiedTrack, type LoadInfo, type ScTrack, type Status, type Track } from "../lib/api";
 import { clampSpeed, shuffleOrder, stepSpeed } from "../lib/format";
 import { toast } from "./ui";
 
@@ -131,16 +131,21 @@ function announce(t: Track | null) {
   emit("now-playing", { track: t, params: usePlayer.getState().params, info: usePlayer.getState().info }).catch(() => {});
 }
 
+function sessionNow() {
+  const s = usePlayer.getState();
+  return { queue: s.queue.slice(0, 5000), order: s.order.slice(0, 5000), pos: s.pos, shuffle: s.shuffle, repeat: s.repeat, position: livePosition(s) };
+}
+
+/** Save the session now (before an update restarts the app). */
+export function flushSession(): Promise<void> {
+  window.clearTimeout(sessionTimer);
+  return api.setSetting("session", sessionNow()).catch(() => {});
+}
+
 function saveSession() {
   window.clearTimeout(sessionTimer);
   sessionTimer = window.setTimeout(() => {
-    const s = usePlayer.getState();
-    api
-      .setSetting("session", {
-        queue: s.queue.slice(0, 5000), order: s.order.slice(0, 5000), pos: s.pos, shuffle: s.shuffle, repeat: s.repeat,
-        position: livePosition(s),
-      })
-      .catch(() => {});
+    api.setSetting("session", sessionNow()).catch(() => {});
   }, 1500);
 }
 
@@ -255,10 +260,18 @@ export const usePlayer = create<PlayerState>((set, get) => ({
       else if (a === "toggle") p.toggle();
       else if (a === "hello") announce(p.current);
     });
-    // Restore the last session, paused at the same spot.
+    // Tray-only playback: save the queue at once when the interface is about to be unloaded.
+    on("ui-unloading", () => {
+      window.clearTimeout(sessionTimer);
+      flushListen();
+      api.setSetting("session", sessionNow()).catch(() => {}).finally(() => api.uiUnloadReady().catch(() => {}));
+    });
+    // Restore the last session, paused at the same spot. If the music kept playing from the tray
+    // while the interface was unloaded, take that queue back and carry on without a break.
     try {
-      const all = await api.settings();
-      const sess = all["session"] as { queue: number[]; order: number[]; pos: number; shuffle: boolean; repeat: Repeat; position: number } | undefined;
+      const handed = await api.uiAttach().catch(() => null);
+      const all = handed ? {} : await api.settings();
+      const sess = handed ?? (all["session"] as SavedSession | undefined);
       if (sess && sess.queue?.length) {
         set({ queue: sess.queue, order: sess.order?.length === sess.queue.length ? sess.order : sess.queue.map((_, i) => i), pos: Math.min(sess.pos ?? 0, sess.queue.length - 1), shuffle: !!sess.shuffle, repeat: sess.repeat ?? "off" });
         await ensureTracks(sess.queue.slice(0, 2000));
@@ -266,7 +279,14 @@ export const usePlayer = create<PlayerState>((set, get) => ({
         const id = currentId(st);
         if (id != null && st.tracks[id]) {
           set({ current: st.tracks[id] });
-          if (st.tracks[id].source === "local") await loadAt(st.pos, false, sess.position ?? 0);
+          const live = handed ? await api.status().catch(() => null) : null;
+          if (live && live.track === id && live.state !== "stopped") {
+            set({ status: live, statusAt: performance.now(), lastPos: live.position });
+            announce(get().current);
+            syncNext();
+          } else if (st.tracks[id].source === "local") {
+            await loadAt(st.pos, false, sess.position ?? 0);
+          }
         }
       }
     } catch {

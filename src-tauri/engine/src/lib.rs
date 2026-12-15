@@ -309,6 +309,17 @@ impl Controller {
     }
 }
 
+/// Before an output (re)opens: settle the renderer and, when a track is playing or paused,
+/// seek it to the heard position, so a device switch or reconnect carries on exactly where the
+/// listener was (nothing skipped or repeated, a short fade-in) whatever the new device's rate.
+fn carry_over(renderer: &mut Renderer, controller: &Controller, resync: bool) {
+    renderer.output_restarted();
+    renderer.settle();
+    if let Some(pos) = resync.then(|| renderer.resume_point()).flatten() {
+        controller.seek(pos);
+    }
+}
+
 struct Core {
     controller: Controller,
     renderer: Renderer,
@@ -409,6 +420,7 @@ impl Engine {
             let lost_tx2 = lost_tx.clone();
             let events = core.events_tx.clone();
             let running = running.clone();
+            let controller = core.controller.clone();
             thread::Builder::new()
                 .name("sonora-device".into())
                 .spawn(move || {
@@ -417,6 +429,7 @@ impl Engine {
                             thread::sleep(Duration::from_millis(400));
                             while lost_rx.try_recv().is_ok() {}
                             *output.lock() = None;
+                            carry_over(&mut renderer.lock(), &controller, true);
                             let want = pref.lock().clone();
                             let rate = *rpref.lock();
                             let res = output::open(want.as_deref(), rate, renderer.clone(), lost_tx2.clone())
@@ -465,11 +478,17 @@ impl Engine {
         &self.controller.params
     }
 
-    /// Open a named output device (`None` = system default). Playback continues where it was.
+    /// Open a named output device (`None` = system default). Playback carries on from exactly
+    /// where it was, at whatever rate the new device runs.
     pub fn set_output_device(&self, name: Option<String>) -> Result<String, EngineError> {
+        self.reopen(name, true)
+    }
+
+    fn reopen(&self, name: Option<String>, resync: bool) -> Result<String, EngineError> {
         *self.device_pref.lock() = name.clone();
         // Drop the old stream first so exclusive drivers release the device.
         *self.output.lock() = None;
+        carry_over(&mut self.renderer.lock(), &self.controller, resync);
         let rate = *self.rate_pref.lock();
         let o = output::open(name.as_deref(), rate, self.renderer.clone(), self.lost_tx.clone())?;
         let dname = o.device_name.clone();
@@ -493,8 +512,9 @@ impl Engine {
         if target_met {
             return Ok(current.unwrap_or(0));
         }
+        // A new track is loaded right after this, so there is nothing to carry over.
         let name = self.device_pref.lock().clone();
-        self.set_output_device(name)?;
+        self.reopen(name, false)?;
         Ok(self.output.lock().as_ref().map(|o| o.rate).unwrap_or(0))
     }
 
@@ -548,6 +568,12 @@ impl OfflinePlayer {
 
     pub fn events(&self) -> Vec<EngineEvent> {
         self.events.try_iter().collect()
+    }
+
+    /// Switch to an output running at `rate`, the way the live engine does on a device change.
+    pub fn switch_output(&mut self, rate: u32) {
+        carry_over(&mut self.renderer, &self.controller, true);
+        self.renderer.set_out_rate(rate);
     }
 
     pub fn viz(&self) -> &VizRing {

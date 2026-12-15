@@ -1,12 +1,13 @@
 // Window title bar and navigation sidebar.
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import {
-  Clock, Cloud, Compass, Gamepad2, Heart, Home, Library, ListMusic, Minus, PictureInPicture2, Search, Settings, SlidersHorizontal, Sparkles, Music2, Gift, Square, X,
+  Clock, Cloud, Compass, Download, Gamepad2, Heart, Home, Library, ListMusic, Minus, PictureInPicture2, Search, Settings, SlidersHorizontal, Sparkles, Music2, Gift, Square, X,
 } from "lucide-react";
 import { useEffect, useId, useRef, useState } from "react";
 import { api, isTauri, type Playlist } from "../lib/api";
 import { usePlayer } from "../store/player";
 import { useUi, type Route } from "../store/ui";
+import { useUpdates } from "../store/updates";
 import { period, toUnix, tzOffsetMin } from "../lib/periods";
 import { Avatar, DEFAULT_PROFILE } from "../pages/Profile";
 import { Artwork } from "./ui";
@@ -97,6 +98,7 @@ export function TitleBar() {
           <Avatar profile={{ ...DEFAULT_PROFILE, ...settings.profile }} size={28} />
           <span className="max-w-[120px] truncate text-[12.5px] font-medium text-white/80">{settings.profile?.name || "Set up profile"}</span>
         </button>
+        <UpdateChip />
         <button
           className={`chip h-8 ${gaming ? "chip-on" : ""}`}
           onClick={() => setGaming(!gaming)}
@@ -111,6 +113,18 @@ export function TitleBar() {
         <button className="icon-btn rounded-lg hover:!bg-rose-500/80" aria-label="Close" onClick={() => win?.close()}><X className="h-4 w-4" /></button>
       </div>
     </header>
+  );
+}
+
+/** Shown only when a newer signed release is waiting; opens Settings → About to install it. */
+function UpdateChip() {
+  const { status, version } = useUpdates();
+  const go = useUi((s) => s.go);
+  if (status !== "available" && status !== "downloading" && status !== "installing") return null;
+  return (
+    <button className="chip chip-on h-8" title="A new version is ready to install" onClick={() => go({ name: "settings", section: "about" })}>
+      <Download className="h-3.5 w-3.5" /> {status === "available" ? `Update to ${version}` : "Updating…"}
+    </button>
   );
 }
 

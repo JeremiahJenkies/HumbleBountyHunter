@@ -110,6 +110,7 @@ input, textarea, [contenteditable] { user-select: text; }
     @apply inline-flex items-center gap-1.5 rounded-full px-3 h-7 text-[12px] font-medium border border-white/[0.08]
            bg-white/[0.04] text-white/70 hover:text-white hover:bg-white/[0.08] transition whitespace-nowrap;
   }
+  .chip:focus-visible { @apply outline-none ring-2 ring-accent/60; }
   .chip-on { @apply text-white border-transparent; background: linear-gradient(135deg, rgb(var(--accent) / 0.9), rgb(var(--accent2) / 0.75)); }
   .input {
     @apply h-10 w-full rounded-xl bg-white/[0.05] border border-white/[0.08] px-3.5 text-[13.5px] text-white placeholder:text-white/35
@@ -139,6 +140,11 @@ input[type="range"].slider::-webkit-slider-thumb {
   box-shadow: 0 0 0 4px rgb(var(--accent) / 0.25), 0 2px 8px rgba(0,0,0,0.5); transition: transform 0.12s;
 }
 input[type="range"].slider:hover::-webkit-slider-thumb { transform: scale(1.15); }
+/* Keyboard focus is always visible; components with their own ring override this. */
+:where(button, a[href], [role="button"], [role="switch"], [role="tab"], [tabindex]:not([tabindex="-1"])):focus-visible {
+  outline: 2px solid rgb(var(--accent) / 0.65);
+  outline-offset: 2px;
+}
 input[type="range"].slider:focus-visible { outline: none; }
 input[type="range"].slider:focus-visible::-webkit-slider-thumb { box-shadow: 0 0 0 5px rgb(var(--accent) / 0.5); }
 

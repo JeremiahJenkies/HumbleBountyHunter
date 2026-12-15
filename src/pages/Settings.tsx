@@ -3,10 +3,11 @@ import { openPath, openUrl } from "@tauri-apps/plugin-opener";
 import { disable as autostartOff, enable as autostartOn, isEnabled as autostartIs } from "@tauri-apps/plugin-autostart";
 import { Check, Cloud, Radio, Smartphone, ExternalLink, FolderOpen, Gamepad2, Info, Keyboard, Library, LogOut, Palette, RefreshCw, Speaker, Trash2 } from "lucide-react";
 import { useEffect, useState, type ReactNode } from "react";
-import { api, on, type BackupInfo, type RemoteInfo, type ProviderInfo, type AudioDiagnostics, type TrackFileInfo, type Folder, type ScAccount, type ScStatus, type ShortcutConfig } from "../lib/api";
+import { api, on, type BackupInfo, type RemoteInfo, type ProviderInfo, type AudioDiagnostics, type AppResources, type TrackFileInfo, type Folder, type ScAccount, type ScStatus, type ShortcutConfig } from "../lib/api";
 import { fmtAgo, fmtSpeed, SPEED_PRESETS } from "../lib/format";
 import { audioEventLog, usePlayer } from "../store/player";
 import { toast, useUi, type Settings } from "../store/ui";
+import { noteLines, useUpdates } from "../store/updates";
 import { Logo } from "../components/Chrome";
 import { Artwork, PageHeader, Slider, Toggle } from "../components/ui";
 import { pickFolders } from "./Home";
@@ -434,6 +435,33 @@ function AppearanceSettings() {
   );
 }
 
+/** Live memory and CPU of the app (Rust side) and its interface (WebView2), while visible. */
+function MemoryReadout() {
+  const [r, setR] = useState<AppResources | null>(null);
+  useEffect(() => {
+    let alive = true;
+    const tick = () => api.resources().then((x) => alive && setR(x)).catch(() => {});
+    tick();
+    const id = window.setInterval(tick, 2000);
+    return () => { alive = false; window.clearInterval(id); };
+  }, []);
+  if (!r) return null;
+  const cell = (label: string, value: string, hint: string) => (
+    <div className="rounded-2xl border border-white/[0.06] bg-white/[0.03] px-4 py-3">
+      <div className="text-[11px] uppercase tracking-wider text-white/40">{label}</div>
+      <div className="mt-1 font-display text-[16px] font-semibold tabular-nums">{value}</div>
+      <div className="mt-0.5 text-[11px] text-white/35">{hint}</div>
+    </div>
+  );
+  return (
+    <div className="grid grid-cols-3 gap-3 py-3" aria-live="polite">
+      {cell("App & audio engine", `${r.appMb.toFixed(0)} MB`, "Rust: playback, library, tray")}
+      {cell("Interface", `${r.interfaceMb.toFixed(0)} MB`, `${r.interfaceProcesses} WebView2 process${r.interfaceProcesses === 1 ? "" : "es"}`)}
+      {cell("CPU", `${r.cpuPercent.toFixed(1)}%`, "of your whole processor")}
+    </div>
+  );
+}
+
 /** Optimisation switches for slower PCs. */
 function PerformanceSettings() {
   const { settings: s, setSetting } = useUi();
@@ -449,6 +477,10 @@ function PerformanceSettings() {
         <div className="flex gap-1.5">{[24, 30, 60, 120].map((f) => <button key={f} className={`chip ${s.visualiserFps === f ? "chip-on" : ""}`} onClick={() => setSetting("visualiserFps", f)}>{f}</button>)}</div>
       </Line>
       <Line label="Glass blur" desc={lite ? "Off in Lite mode." : "Set the strength under Glass & layout; 0 is fastest."}><span className="text-[12px] text-white/40">{lite ? "Off" : `${s.glassBlur}px`}</span></Line>
+      <Line label="Unload the interface in the tray" desc={s.closeToTray ? "Tray-only playback: when you close the window, the interface is unloaded to free most of the app's memory. Music keeps playing through your queue, and the tray, media keys, shortcuts and mini player keep working. Opening it again takes a moment." : "Needs “Close button minimises to tray” (Gaming & shortcuts) to be on."}>
+        <Toggle label="Unload the interface in the tray" on={s.trayUnload && s.closeToTray} onChange={(v) => setSetting("trayUnload", v)} />
+      </Line>
+      <MemoryReadout />
     </Card>
   );
 }
@@ -617,6 +649,49 @@ function SoundCloudSettings() {
   );
 }
 
+/** Signed in-app updates from GitHub Releases. */
+function UpdateLines() {
+  const { status, version, notes, progress, error, note, checkedAt, check, install } = useUpdates();
+  const auto = useUi((s) => s.settings.autoUpdate);
+  const setSetting = useUi((s) => s.setSetting);
+  const busy = status === "checking" || status === "downloading" || status === "installing";
+  const state =
+    status === "checking" ? "Checking…" :
+    status === "none" ? note ?? "You have the latest version." :
+    status === "available" ? `Version ${version} is ready to install.` :
+    status === "downloading" ? `Downloading ${version}${progress !== undefined ? ` · ${Math.round(progress * 100)}%` : "…"}` :
+    status === "installing" ? "Installing — HumbleBountyHunter will restart." :
+    status === "error" ? `Couldn't check for updates: ${error}` :
+    checkedAt ? "" : "Updates are signed, so only genuine releases install.";
+  return (
+    <>
+      <Line label="Updates" desc={<span className={status === "error" ? "text-rose-300/80" : ""}>{state}</span>}>
+        {status === "available" ? (
+          <button className="btn btn-primary" onClick={() => install()}>Install and restart</button>
+        ) : (
+          <button className="btn" disabled={busy} onClick={() => check()}>{status === "checking" ? "Checking…" : "Check for updates"}</button>
+        )}
+      </Line>
+      {(status === "downloading" || status === "installing") && (
+        <div className="py-3" role="progressbar" aria-label="Update download" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round((progress ?? 0) * 100)}>
+          <div className="h-1.5 overflow-hidden rounded-full bg-white/[0.06]">
+            <div className="h-full rounded-full bg-gradient-to-r from-accent to-accent2 transition-[width] duration-300" style={{ width: `${Math.round((progress ?? 0.05) * 100)}%` }} />
+          </div>
+        </div>
+      )}
+      {status === "available" && noteLines(notes).length > 0 && (
+        <div className="py-3 text-[12.5px] leading-relaxed text-white/55">
+          <div className="mb-1 text-[11px] uppercase tracking-wider text-white/35">What's new in {version}</div>
+          {noteLines(notes).map((l, i) => <div key={i}>{l}</div>)}
+        </div>
+      )}
+      <Line label="Check for updates automatically" desc="Looks for a new release a few seconds after start-up. Installing always waits for you; your library and settings are kept.">
+        <Toggle on={auto} onChange={(v) => setSetting("autoUpdate", v)} label="Check for updates automatically" />
+      </Line>
+    </>
+  );
+}
+
 function About() {
   const [info, setInfo] = useState<{ version: string; dataDir: string; formats: string[] } | null>(null);
   useEffect(() => { api.info().then(setInfo); }, []);
@@ -629,6 +704,7 @@ function About() {
           <div className="text-[12.5px] text-white/45">Version {info?.version} · formerly SONORA · Rust audio engine · Tauri 2</div>
         </div>
       </div>
+      <UpdateLines />
       <Line label="Supported formats" desc={info?.formats.join(", ")}><span /></Line>
       <Line label="Data folder" desc={info?.dataDir}><span /></Line>
       <Line label="Starter collection" desc="Four original tracks synthesised for HumbleBountyHunter, CC0 public domain."><span /></Line>

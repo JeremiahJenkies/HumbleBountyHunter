@@ -77,7 +77,18 @@ fn run(app: AppHandle, hwnd: Option<isize>, rx: Receiver<Msg>) {
             MediaControlEvent::Raise => e("raise", None),
             _ => return,
         };
-        let _ = h.emit("media-control", msg);
+        // With the interface unloaded (tray-only playback) the queue is run from Rust.
+        let routed = match (msg.action, msg.secs) {
+            ("raise", _) => {
+                crate::show_main(&h);
+                true
+            }
+            (a @ ("seekBy" | "seekTo"), Some(x)) => crate::headless::handles(&h, &format!("{a}:{x}")),
+            (a, _) => crate::headless::handles(&h, a),
+        };
+        if !routed {
+            let _ = h.emit("media-control", msg);
+        }
     });
     if let Err(e) = attached {
         log::info!("media controls: {e:?}");

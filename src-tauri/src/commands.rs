@@ -1665,3 +1665,30 @@ pub async fn track_lyrics(s: S<'_>, track_id: i64) -> AppResult<Option<crate::ly
     };
     Ok(tauri::async_runtime::spawn_blocking(move || crate::lyrics::for_file(&path)).await.unwrap_or(None))
 }
+
+// ============================================================ tray-only playback
+
+/// The reloaded interface takes back the queue that played while it was unloaded.
+#[tauri::command]
+pub fn player_ui_attach(app: AppHandle) -> Option<crate::headless::QueueState> {
+    crate::headless::attach(&app)
+}
+
+/// The interface has saved its queue and may be unloaded.
+#[tauri::command]
+pub fn ui_unload_ready(app: AppHandle) {
+    crate::headless::ack(&app);
+}
+
+/// Memory and CPU of the app and its interface (Settings → Performance).
+#[tauri::command]
+pub async fn app_resources(app: AppHandle) -> crate::resources::Resources {
+    let loaded = !app.try_state::<crate::headless::Headless>().is_some_and(|h| h.is_active());
+    tauri::async_runtime::spawn_blocking(move || crate::resources::sample(loaded)).await.unwrap_or(crate::resources::Resources {
+        app_mb: 0.0,
+        interface_mb: 0.0,
+        interface_processes: 0,
+        cpu_percent: 0.0,
+        interface_loaded: loaded,
+    })
+}

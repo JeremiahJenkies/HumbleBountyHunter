@@ -8,8 +8,15 @@ import { Artwork, Badge, Slider, Toggle } from "./ui";
 import { SoundPresets } from "../pages/NowPlaying";
 
 export function useLivePosition(fps = 30): number {
-  const [p, setP] = useState(0);
+  const [p, setP] = useState(() => livePosition());
+  const playing = usePlayer((s) => s.status.state === "playing");
+  const statusAt = usePlayer((s) => s.statusAt);
+  // Paused or stopped: follow status changes (seeks) only; no animation loop burning CPU.
   useEffect(() => {
+    if (!playing) setP(livePosition());
+  }, [playing, statusAt]);
+  useEffect(() => {
+    if (!playing) return;
     let raf = 0;
     let last = 0;
     const tick = (t: number) => {
@@ -21,7 +28,7 @@ export function useLivePosition(fps = 30): number {
     };
     raf = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(raf);
-  }, [fps]);
+  }, [fps, playing]);
   return p;
 }
 

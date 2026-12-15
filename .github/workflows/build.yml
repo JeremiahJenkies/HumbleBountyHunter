@@ -46,7 +46,17 @@ jobs:
         run: cargo test --release -p sonora --lib
 
       - name: Build installer
-        run: npx tauri build
+        shell: bash
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: |
+          if [ -n "$TAURI_SIGNING_PRIVATE_KEY" ]; then
+            npx tauri build
+          else
+            echo "::warning::No update-signing key, so this build has no update artifacts."
+            npx tauri build --config '{"bundle":{"createUpdaterArtifacts":false}}'
+          fi
 
       - name: Upload installers
         uses: actions/upload-artifact@v4
@@ -63,6 +73,27 @@ jobs:
         shell: bash
         run: echo "version=$(node -p "require('./src-tauri/tauri.conf.json').version")" >> "$GITHUB_OUTPUT"
 
+      # In-app updates: sign the installer for this exact version (installed copies refuse
+      # anything else) and publish the manifest they read from the latest release.
+      - name: Sign update and write latest.json
+        if: github.event_name != 'pull_request'
+        shell: bash
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+          VERSION: ${{ steps.ver.outputs.version }}
+        run: |
+          if [ -z "$TAURI_SIGNING_PRIVATE_KEY" ]; then
+            # Still publish the installers; installed copies simply find no update manifest
+            # until a signed release is made (re-run this workflow once the secret is set).
+            echo "::warning::No TAURI_SIGNING_PRIVATE_KEY secret: publishing without latest.json, so in-app updates stay off for this release."
+            exit 0
+          fi
+          exe=$(ls src-tauri/target/release/bundle/nsis/*_x64-setup.exe)
+          npx tauri signer sign --app-version "$VERSION" "$exe"
+          node scripts/latest-json.mjs "$VERSION" "$exe" > latest.json
+          cat latest.json
+
       - name: Publish GitHub release
         if: github.event_name != 'pull_request'
         uses: softprops/action-gh-release@v2
@@ -77,3 +108,4 @@ jobs:
           files: |
             src-tauri/target/release/bundle/nsis/*.exe
             src-tauri/target/release/bundle/msi/*.msi
+            latest.json
