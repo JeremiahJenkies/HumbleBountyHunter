@@ -106,7 +106,7 @@ effect, plus a per-pack *intensity* macro. Built-ins are read-only; edits save a
 | X1 | Accessible on phone | §12 ALT-3: LAN remote/companion PWA first; native mobile later | DONE (ALT-3: LAN phone remote web app, PWA-installable) |
 | X2 | Wi-Fi file sharing between devices | LAN transfer with pairing code, encrypted, user-approved | DONE (phone → PC into SONORA Inbox; PC → phone for local songs only) |
 | X3 | Same account on two devices syncs | Needs a sync server (§12 ALT-4) | ALT — owner decided local-only (2026-12-14) |
-| LT1 | Ultra-light mode "< 5 MB RAM" | §12 ALT-2 | ALT |
+| LT1 | Ultra-light mode "< 5 MB RAM" | §12 ALT-2 | ALT — DONE as Lite mode + tray-only playback with a live memory readout (0.5.0) |
 | LT2 | Many optimisation features you can enable/disable | Toggles: visualiser, animations, blur, artwork size, analysis FPS, background analysis, tray-only playback | DONE |
 
 ## 8. Polish (Phase 9)

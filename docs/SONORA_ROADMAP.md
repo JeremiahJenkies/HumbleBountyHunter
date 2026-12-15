@@ -11,9 +11,37 @@ IDs refer to `SONORA_MASTER_SPEC.md`.
 | 4 | Providers & discovery | M1/M2 provider trait + unified model → L1 licence store → local + SoundCloud adapters → J1 Jamendo → U1 universal search → D1 Discover | — | **BUILT** (2026-12-14); Jamendo live test needs a `client_id`, SoundCloud needs app approval |
 | 5 | Library | LB1 watched folders, LB2 TikTok data-export import (ALT-1), LB3 queue/smart playlists/artwork, LB4 add-to-playlist redesign | 4 (matching against providers for LB2) | TODO |
 | 6 | Stats, Wrapped, profiles | W1 stats → W2 Wrapped (needs pack usage from 3) → PR1 local profiles → DC1 Discord Rich Presence → TH1 themes | 3, 5 | **DONE** (2026-12-14); Discord needs the user's app ID |
-| 7 ← NEXT | Performance & Lite mode | LT1 Lite mode + tray-only engine (ALT-2), LT2 optimisation toggles, memory/CPU profiling | 1–6 | TODO |
+| 7 | Performance & Lite mode | LT1 Lite mode + tray-only engine (ALT-2), LT2 optimisation toggles, memory/CPU profiling | 1–6 | **DONE** (2026-12-15) |
 | 8 | Cross-device (local) | X1 LAN companion PWA (ALT-3), X2 LAN file sharing; **decision point**: hosted backend for accounts/sync/public profiles/Top listener (ALT-4) | 6, 7 | **DONE** (LAN); owner chose local-only, no server |
-| 9 | Polish & release | Windows test matrix, device-switching tests, installer + auto-update, UI refinements, 0.3.0 release | all | TODO |
+| 9 | Polish & release | Windows test matrix, device-switching tests, installer + auto-update, UI refinements, 0.5.0 release | all | **DONE** (2026-12-15); manual matrix rows need real PCs |
+
+## Phase 9 delivered (0.5.0)
+
+- Device switching: changing output device, or a reconnect after a driver reset or unplug,
+  resumes from the first sample not yet heard at the new device's rate, with a short fade-in;
+  pauses and tape stops stay paused. Engine tests prove exact-sample continuity.
+- Found by those tests and fixed: starting mid-song on the stretcher (load, seek or device
+  switch while slowed with pitch kept) clicked once the vocoder's latency had passed; and a
+  speed change while paused after a seek began with the vocoder's latency gap.
+- In-app updates: Tauri updater with signed releases (`requireSignedVersion`), Settings → About
+  (check, notes, install and restart), automatic start-up check, title-bar chip; CI signs and
+  publishes `latest.json`. Releases now come from the public repo
+  JeremiahJenkies/HumbleBountyHunter.
+- Installer: neon sidebar and header art (`scripts/installer_art.py`), installer icon.
+- UI: keyboard focus visible on every control.
+- `docs/TEST_MATRIX.md`: what is automated, and the manual checklist for real Windows PCs.
+
+## Phase 7 delivered
+
+- Tray-only playback (ALT-2 b): optional "Unload the interface in the tray". The WebView is
+  emptied (a blank page) while hidden and the Rust side keeps the queue going: next/previous,
+  shuffle, repeat, gapless, play counts, tray, media keys, shortcuts and the mini player. The
+  interface takes the queue back without a gap when reopened. The window itself stays, because
+  the Windows media overlay is tied to it; fully closing WebView2 is in the backlog.
+- Settings → Performance shows live memory of the app (engine, library, tray) and of its
+  WebView2 processes, and CPU, polled only while it is on screen.
+- Idle CPU: the position bar, band meters and visualiser stop their animation loops while
+  paused instead of redrawing at 60 fps.
 
 ## Phase 8 delivered (local-only, by the owner's decision)
 

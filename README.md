@@ -8,6 +8,10 @@
 - **Rust app shell** (`src-tauri/src`): Tauri 2, SQLite library, folder scanner, SoundCloud OAuth/API, tray icon, global shortcuts and a mini player window.
 - **Interface** (`src`): React, TypeScript, Tailwind, Framer Motion and Lucide icons.
 
+## What's new in 0.5.0
+
+In-app updates (signed, from this repository's releases), tray-only playback that unloads the interface to free memory, a live memory and CPU readout, near-zero CPU while paused, output-device switching that carries on from the exact moment you were hearing, no click when starting mid-song while slowed with the key kept, new installer artwork and visible keyboard focus everywhere. Full notes: [docs/release-notes/0.5.0.md](docs/release-notes/0.5.0.md). Manual test checklist: [docs/TEST_MATRIX.md](docs/TEST_MATRIX.md).
+
 ## What's new in 0.4.0
 
 A new name and icon, and a transparent signal path: untouched audio at 1.00x, clean sample-rate conversion, turntable-style slowed playback, loudness measured once per song, synced lyrics, cover-tinted Now Playing, Ctrl+K command palette, sleep timer, media keys with the Windows media overlay, and lighter memory use. Full notes: [docs/release-notes/0.4.0.md](docs/release-notes/0.4.0.md). Audit write-up: [docs/AUDIT_0.4.md](docs/AUDIT_0.4.md).
@@ -22,7 +26,9 @@ Viral Audio (82 Audio Packs with real effects), a distortion-free audio engine w
 2. Download the **HumbleBountyHunter-windows** artifact.
 3. Unzip it and run `HumbleBountyHunter_x.y.z_x64-setup.exe` (the per-user installer, no admin rights needed). There is also an `.msi`.
 
-Every build of `main` also publishes both installers to the **Releases** section (tagged with the version in `tauri.conf.json`).
+Every build of `main` also publishes both installers to the **Releases** section (tagged with the version in `tauri.conf.json`), together with `latest.json`, the signed update manifest.
+
+**Updates:** from 0.5.0 on the app updates itself (Settings → About, or the **Update** chip in the title bar). Releases are signed with the project's update key; the public key is in `src-tauri/tauri.conf.json` and CI signs with the `TAURI_SIGNING_PRIVATE_KEY` / `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` repository secrets. Anyone on 0.4.0 or older installs 0.5.0 once by hand.
 
 The installer is not code-signed, so Windows SmartScreen may warn you the first time. Click **More info → Run anyway**. If WebView2 is missing, the installer downloads it.
 

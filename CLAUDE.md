@@ -4,7 +4,9 @@ HumbleBountyHunter (renamed from SONORA in 0.4.0; internal crate names, the app 
 `app.sonora.player` and data paths keep the old name on purpose so libraries carry over) is a
 Windows desktop music player: Rust audio engine (`src-tauri/engine`), Tauri 2 backend
 (`src-tauri/src`), React + TypeScript + Tailwind UI (`src`), SQLite library. Releases are built by
-`.github/workflows/build.yml` and published to GitHub Releases.
+`.github/workflows/build.yml` and published to GitHub Releases of the public repo
+JeremiahJenkies/HumbleBountyHunter, with a signed `latest.json` for the in-app updater (the
+private signing key lives only in the repo secrets; never commit it).
 
 The full product specification is `docs/SONORA_MASTER_SPEC.md`; build order is
 `docs/SONORA_ROADMAP.md`; extra ideas are `docs/FEATURE_BACKLOG.md`. Read the roadmap to see which

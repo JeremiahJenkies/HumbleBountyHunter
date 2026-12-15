@@ -56,3 +56,17 @@ current phase. ★ = recommended next to its phase.
 - **Lyrics editor**: nudge timing, per-song offset, write a `.lrc` beside the song.
 - **Album-aware gapless crossfades off**: never crossfade inside a gapless album.
 - **True-peak aware boost**: cap normalisation boost by measured true peak (now stored) to avoid limiting very dynamic tracks.
+
+## From phases 7 and 9 (0.5.0)
+
+- **Close WebView2 completely in tray-only mode**: needs a hidden native window of our own for
+  the Windows media overlay (SMTC is tied to a window), then the main window can be destroyed
+  and rebuilt on open. Only the engine's own memory would be left while in the tray.
+- **WebView2 low-memory target while hidden** (`MemoryUsageTargetLevel = Low`): cheap extra
+  saving whenever the window is in the tray, even without unloading.
+- **Zero-latency start on the stretcher**: after a seek while slowed with pitch kept there is
+  about 0.1 s of silence (the vocoder's latency). Pre-roll from the decoder before the seek point
+  would let the first note start at once.
+- **Update channels** (stable/beta) on top of the signed updater — V3 E2.
+- **Code-signing certificate** for the installer, so SmartScreen stops warning.
+
