@@ -597,6 +597,28 @@ pub fn db_to_lin(db: f32) -> f32 {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn integrated_loudness_reads_reference_tone_and_gates_silence() {
+        let rate = 48_000;
+        let tone: Vec<f32> = (0..rate * 10)
+            .flat_map(|i| {
+                let v = 0.1 * (2.0 * PI * 997.0 * i as f32 / rate as f32).sin();
+                [v, v]
+            })
+            .collect();
+        let mut m = IntegratedLoudness::new(rate as u32);
+        m.push(&tone);
+        let a = m.finish().unwrap();
+        assert!((a.integrated + 20.0).abs() < 0.2, "{a:?}");
+        assert!((a.true_peak_db + 20.0).abs() < 0.1, "{a:?}");
+        // Ten seconds of silence afterwards are gated out.
+        m.push(&vec![0.0; rate * 20]);
+        let b = m.finish().unwrap();
+        // (Only the three 400 ms blocks straddling the end count, slightly.)
+        assert!((b.integrated - a.integrated).abs() < 0.1, "{b:?}");
+        assert!(IntegratedLoudness::new(48_000).finish().is_none());
+    }
+
     use super::*;
 
     #[test]
@@ -670,5 +692,111 @@ mod tests {
             b.glide(0.2);
         }
         assert!(!b.active);
+    }
+}
+
+// ------------------------------------------------------------------ Offline loudness
+
+/// Programme loudness of a whole file (ITU-R BS.1770-4 / EBU R128).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct LoudnessReport {
+    /// Gated integrated loudness, LUFS.
+    pub integrated: f32,
+    /// Highest inter-sample peak, dBTP (4x interpolated).
+    pub true_peak_db: f32,
+}
+
+/// Accumulates a BS.1770 integrated measurement: K-weighting, 400 ms blocks with 75 % overlap,
+/// absolute gate −70 LUFS and relative gate −10 LU.
+pub struct IntegratedLoudness {
+    /// Exact BS.1770 K-weighting (pre-filter + RLB), as in libebur128, per channel state.
+    k: [[f64; 5]; 2],
+    z: [[f64; 4]; 2],
+    hop: usize,
+    hop_n: usize,
+    hop_acc: f64,
+    hops: Vec<f64>,
+    peak: f32,
+    hist: [[f32; 4]; 2],
+}
+
+impl IntegratedLoudness {
+    pub fn new(rate: u32) -> Self {
+        let sr = rate as f64;
+        // Stage 1: high shelf (the "pre-filter"); stage 2: RLB high-pass. Coefficients are
+        // re-derived for any sample rate, matching the reference values at 48 kHz.
+        let (f0, g, q) = (1681.974450955533, 3.999843853973347, 0.7071752369554196);
+        let k = (std::f64::consts::PI * f0 / sr).tan();
+        let vh = 10f64.powf(g / 20.0);
+        let vb = vh.powf(0.4996667741545416);
+        let a0 = 1.0 + k / q + k * k;
+        let pre = [(vh + vb * k / q + k * k) / a0, 2.0 * (k * k - vh) / a0, (vh - vb * k / q + k * k) / a0, 2.0 * (k * k - 1.0) / a0, (1.0 - k / q + k * k) / a0];
+        let (f0, q) = (38.13547087602444, 0.5003270373238773);
+        let k = (std::f64::consts::PI * f0 / sr).tan();
+        let a0 = 1.0 + k / q + k * k;
+        let rlb = [1.0, -2.0, 1.0, 2.0 * (k * k - 1.0) / a0, (1.0 - k / q + k * k) / a0];
+        Self {
+            k: [pre, rlb],
+            z: [[0.0; 4]; 2],
+            hop: (rate as usize / 10).max(1),
+            hop_n: 0,
+            hop_acc: 0.0,
+            hops: Vec::new(),
+            peak: 0.0,
+            hist: [[0.0; 4]; 2],
+        }
+    }
+
+    #[inline]
+    fn weight(&mut self, ch: usize, x: f64) -> f64 {
+        // Two transposed direct-form II biquads in series.
+        let [b0, b1, b2, a1, a2] = self.k[0];
+        let z = &mut self.z[ch];
+        let y1 = b0 * x + z[0];
+        z[0] = b1 * x - a1 * y1 + z[1];
+        z[1] = b2 * x - a2 * y1;
+        let [b0, b1, b2, a1, a2] = self.k[1];
+        let y2 = b0 * y1 + z[2];
+        z[2] = b1 * y1 - a1 * y2 + z[3];
+        z[3] = b2 * y1 - a2 * y2;
+        y2
+    }
+
+    /// Feed interleaved stereo.
+    pub fn push(&mut self, frames: &[f32]) {
+        for f in frames.chunks_exact(2) {
+            for ch in 0..2 {
+                let h = &mut self.hist[ch];
+                h.copy_within(1..4, 0);
+                h[3] = f[ch];
+                let mut p = h[2].abs();
+                for t in [0.25f32, 0.5, 0.75] {
+                    p = p.max(hermite(h[0], h[1], h[2], h[3], t).abs());
+                }
+                self.peak = self.peak.max(p);
+            }
+            let kl = self.weight(0, f[0] as f64);
+            let kr = self.weight(1, f[1] as f64);
+            self.hop_acc += kl * kl + kr * kr;
+            self.hop_n += 1;
+            if self.hop_n == self.hop {
+                self.hops.push(self.hop_acc / self.hop as f64);
+                self.hop_acc = 0.0;
+                self.hop_n = 0;
+            }
+        }
+    }
+
+    pub fn finish(&self) -> Option<LoudnessReport> {
+        let lufs = |e: f64| -0.691 + 10.0 * e.max(1e-20).log10();
+        let blocks: Vec<f64> = self.hops.windows(4).map(|w| w.iter().sum::<f64>() / 4.0).collect();
+        let abs: Vec<f64> = blocks.iter().copied().filter(|&e| lufs(e) >= -70.0).collect();
+        if abs.is_empty() {
+            return None;
+        }
+        let rel = lufs(abs.iter().sum::<f64>() / abs.len() as f64) - 10.0;
+        let gated: Vec<f64> = abs.into_iter().filter(|&e| lufs(e) >= rel).collect();
+        let integrated = lufs(gated.iter().sum::<f64>() / gated.len().max(1) as f64) as f32;
+        Some(LoudnessReport { integrated, true_peak_db: 20.0 * self.peak.max(1e-9).log10() })
     }
 }

@@ -37,7 +37,8 @@ pub use renderer::PathKind;
 pub use output::list_devices;
 pub use params::{Params, PeqBand, PeqKind, EQ_FREQS, FX, MAX_SPEED, MIN_SPEED, PEQ_BANDS};
 pub use renderer::Renderer;
-pub use source::{is_supported, probe_info, waveform_overview, TrackInfo, SUPPORTED_EXTENSIONS};
+pub use dsp::LoudnessReport;
+pub use source::{is_supported, measure_loudness, probe_info, waveform_overview, TrackInfo, SUPPORTED_EXTENSIONS};
 
 use decoder::{Chunk, DecCmd};
 use renderer::Ctl;

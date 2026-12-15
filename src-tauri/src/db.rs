@@ -144,6 +144,17 @@ pub const MIGRATIONS: &[&str] = &[
     r#"
     ALTER TABLE playlists ADD COLUMN rules TEXT;
     "#,
+    // v5: measured loudness (BS.1770 integrated LUFS and true peak) for static normalisation.
+    // Tied to the file's content hash, so an edited file is measured again.
+    r#"
+    CREATE TABLE track_loudness (
+        track_id     INTEGER PRIMARY KEY REFERENCES tracks(id) ON DELETE CASCADE,
+        hash         TEXT,
+        lufs         REAL,
+        peak         REAL,
+        measured_at  INTEGER NOT NULL
+    );
+    "#,
 ];
 
 pub fn now() -> i64 {
@@ -1243,6 +1254,29 @@ mod tests {
     }
 
     #[test]
+    fn loudness_is_tied_to_the_file_and_album_mode_averages_energy() {
+        let c = open_memory().unwrap();
+        let (a, _) = upsert_local(&c, &track("/a.flac", "One", "X", "Album", "Pop", 200.0)).unwrap();
+        let (b, _) = upsert_local(&c, &track("/b.flac", "Two", "X", "Album", "Pop", 200.0)).unwrap();
+        assert_eq!(loudness_pending(&c, 10).unwrap().len(), 2);
+        assert_eq!(track_loudness(&c, a).unwrap(), None);
+        loudness_store(&c, a, Some("h-/a.flac"), Some(-8.0), Some(-0.5)).unwrap();
+        assert_eq!(track_loudness(&c, a).unwrap(), Some(-8.0));
+        // Half the album measured: album mode falls back to the track.
+        assert_eq!(album_loudness(&c, a).unwrap(), Some(-8.0));
+        loudness_store(&c, b, Some("h-/b.flac"), Some(-18.0), None).unwrap();
+        // Energy mean of -8 and -18 LUFS over equal durations ≈ -10.6 LUFS.
+        let al = album_loudness(&c, b).unwrap().unwrap();
+        assert!((al + 10.6).abs() < 0.05, "{al}");
+        assert_eq!(loudness_progress(&c).unwrap(), (2, 2));
+        assert!(loudness_pending(&c, 10).unwrap().is_empty());
+        // The file changed: its old measurement no longer counts.
+        c.execute("UPDATE tracks SET hash = 'new' WHERE id = ?", [a]).unwrap();
+        assert_eq!(track_loudness(&c, a).unwrap(), None);
+        assert_eq!(loudness_pending(&c, 10).unwrap().len(), 1);
+    }
+
+    #[test]
     fn migrations_are_idempotent() {
         let c = open_memory().unwrap();
         migrate(&c).unwrap();
@@ -1524,4 +1558,75 @@ mod membership_tests {
         assert_eq!(playlist_membership(&c, &[1]).unwrap(), vec![]);
         assert_eq!(entry_ids(&c, p).unwrap().len(), 2);
     }
+}
+
+// ============================================================ loudness
+
+/// Measured loudness of a track (LUFS), if its current file has been analysed.
+pub fn track_loudness(c: &Connection, id: i64) -> AppResult<Option<f32>> {
+    Ok(c
+        .query_row(
+            "SELECT l.lufs FROM track_loudness l JOIN tracks t ON t.id = l.track_id
+             WHERE l.track_id = ? AND l.hash IS t.hash",
+            [id],
+            |r| r.get::<_, Option<f64>>(0),
+        )
+        .optional()?
+        .flatten()
+        .map(|v| v as f32))
+}
+
+/// Album loudness: the duration-weighted energy mean of its measured tracks (ReplayGain-style
+/// "album mode" keeps the intended level differences between songs). Falls back to the track.
+pub fn album_loudness(c: &Connection, id: i64) -> AppResult<Option<f32>> {
+    let album: Option<i64> = c.query_row("SELECT album_id FROM tracks WHERE id = ?", [id], |r| r.get(0)).optional()?.flatten();
+    let Some(album) = album else { return track_loudness(c, id) };
+    let mut st = c.prepare(
+        "SELECT t.duration, l.lufs FROM tracks t
+         LEFT JOIN track_loudness l ON l.track_id = t.id AND l.hash IS t.hash WHERE t.album_id = ?",
+    )?;
+    let rows: Vec<(f64, Option<f64>)> = st.query_map([album], |r| Ok((r.get(0)?, r.get(1)?)))?.collect::<Result<_, _>>()?;
+    let measured: Vec<(f64, f64)> = rows.iter().filter_map(|(d, l)| l.map(|l| (d.max(1.0), l))).collect();
+    // Only trust the album figure once most of the album is measured.
+    if rows.len() > 1 && measured.len() * 4 >= rows.len() * 3 {
+        let secs: f64 = measured.iter().map(|(d, _)| d).sum();
+        let energy: f64 = measured.iter().map(|(d, l)| d * 10f64.powf(l / 10.0)).sum();
+        if secs > 0.0 && energy > 0.0 {
+            return Ok(Some((10.0 * (energy / secs).log10()) as f32));
+        }
+    }
+    track_loudness(c, id)
+}
+
+/// Local tracks whose current file has no measurement yet, most-played first.
+pub fn loudness_pending(c: &Connection, limit: usize) -> AppResult<Vec<(i64, String, Option<String>)>> {
+    let mut st = c.prepare(
+        "SELECT t.id, t.path, t.hash FROM tracks t LEFT JOIN track_loudness l ON l.track_id = t.id
+         WHERE t.source = 'local' AND t.path IS NOT NULL AND (l.track_id IS NULL OR l.hash IS NOT t.hash)
+         ORDER BY t.play_count DESC, t.last_played DESC, t.id LIMIT ?",
+    )?;
+    let rows = st.query_map([limit as i64], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?;
+    Ok(rows.collect::<Result<_, _>>()?)
+}
+
+/// Store a measurement (lufs = None marks a silent or unreadable file as done).
+pub fn loudness_store(c: &Connection, id: i64, hash: Option<&str>, lufs: Option<f32>, peak: Option<f32>) -> AppResult<()> {
+    c.execute(
+        "INSERT INTO track_loudness(track_id, hash, lufs, peak, measured_at) VALUES (?,?,?,?,?)
+         ON CONFLICT(track_id) DO UPDATE SET hash = excluded.hash, lufs = excluded.lufs, peak = excluded.peak,
+         measured_at = excluded.measured_at",
+        params![id, hash, lufs.map(|v| v as f64), peak.map(|v| v as f64), now()],
+    )?;
+    Ok(())
+}
+
+/// (measured, local tracks) for the settings progress line.
+pub fn loudness_progress(c: &Connection) -> AppResult<(i64, i64)> {
+    Ok(c.query_row(
+        "SELECT COUNT(l.track_id), COUNT(*) FROM tracks t
+         LEFT JOIN track_loudness l ON l.track_id = t.id AND l.hash IS t.hash
+         WHERE t.source = 'local' AND t.path IS NOT NULL",
+        [],
+        |r| Ok((r.get(0)?, r.get(1)?)),
+    )?)
 }

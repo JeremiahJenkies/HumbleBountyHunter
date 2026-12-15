@@ -13,6 +13,7 @@ mod discord;
 mod smart;
 mod remote;
 mod backup;
+mod loudness;
 mod tray;
 
 use std::path::PathBuf;
@@ -218,6 +219,7 @@ pub fn run() {
             tray::build(&handle)?;
             shortcuts::apply_saved(&handle);
             commands::import_starter_collection(&handle);
+            loudness::spawn(handle.clone());
 
             // Status ticker: 20 Hz while playing, idle otherwise.
             let tick = handle.clone();

@@ -536,6 +536,7 @@ pub async fn player_load(s: S<'_>, track_id: i64, start_secs: Option<f64>, autop
         start_secs: start_secs.unwrap_or(0.0),
         locked: info.locked,
         autoplay: autoplay.unwrap_or(true),
+        loudness: crate::loudness::for_track(&s, track_id),
     });
     Ok(info)
 }
@@ -589,7 +590,8 @@ pub fn player_set_next(s: S, track_id: Option<i64>) -> AppResult<bool> {
         None => None,
     };
     let queued = next.is_some();
-    s.engine.set_next(next);
+    let loudness = track_id.and_then(|id| crate::loudness::for_track(&s, id));
+    s.engine.set_next_with(next, loudness);
     Ok(queued)
 }
 
@@ -807,12 +809,20 @@ pub struct AudioDiagnostics {
     bypass: bool,
     target_lufs: f32,
     ceiling_dbtp: f32,
+    /// "bitExact" | "resampled" | "stretched": what the signal path is doing now.
+    path: &'static str,
+    /// Measured loudness of the playing track (static normalisation), if analysed.
+    track_lufs: Option<f32>,
+    /// Tracks measured / local tracks.
+    loudness_done: i64,
+    loudness_total: i64,
 }
 
 /// Live audio quality and performance figures for the diagnostics panel.
 #[tauri::command]
 pub fn audio_diagnostics(s: S) -> AudioDiagnostics {
     let d = s.engine.diagnostics();
+    let progress = db::loudness_progress(&s.db.lock()).unwrap_or((0, 0));
     AudioDiagnostics {
         device: s.engine.current_device(),
         out_rate: d.out_rate,
@@ -830,6 +840,14 @@ pub fn audio_diagnostics(s: S) -> AudioDiagnostics {
         bypass: d.bypass,
         target_lufs: sonora_engine::dsp::TARGET_LUFS,
         ceiling_dbtp: sonora_engine::dsp::CEILING_DBTP,
+        path: match d.path {
+            sonora_engine::PathKind::BitExact => "bitExact",
+            sonora_engine::PathKind::Resampled => "resampled",
+            sonora_engine::PathKind::Stretched => "stretched",
+        },
+        track_lufs: crate::loudness::for_track(&s, s.current_track.load(Relaxed)),
+        loudness_done: progress.0,
+        loudness_total: progress.1,
     }
 }
 

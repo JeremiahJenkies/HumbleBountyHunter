@@ -336,3 +336,19 @@ pub fn waveform_overview(path: &Path, points: usize) -> Result<Vec<f32>, EngineE
     let max = out.iter().cloned().fold(1e-6, f32::max);
     Ok(out.into_iter().map(|v| (v / max).min(1.0)).collect())
 }
+
+/// Measure a file's integrated loudness and true peak (decodes the whole file).
+/// Returns `None` for silent files.
+pub fn measure_loudness(path: &Path) -> Result<Option<crate::dsp::LoudnessReport>, EngineError> {
+    let mut src = Source::open(path)?;
+    let mut meter = crate::dsp::IntegratedLoudness::new(src.rate);
+    let mut buf = Vec::with_capacity(16384);
+    loop {
+        buf.clear();
+        match src.read(&mut buf)? {
+            Read::Eof => break,
+            Read::Data => meter.push(&buf),
+        }
+    }
+    Ok(meter.finish())
+}

@@ -994,3 +994,23 @@ fn starting_at_original_speed_has_no_vocoder_latency() {
     let first = out.iter().position(|v| v.abs() > 1e-4).unwrap_or(usize::MAX);
     assert!(first < 480, "first sound after {first} frames");
 }
+
+#[test]
+fn measured_loudness_gives_one_fixed_gain_from_the_first_note() {
+    let file = sine_file(440.0, 48_000, 6.0);
+    let report = sonora_engine::measure_loudness(&file).unwrap().unwrap();
+    // 0.5-amplitude stereo sine: -0.691 + 10·log10(2 × 0.125) ≈ -6.71 LUFS (K-weighting ≈ 0 dB at 440 Hz).
+    assert!((report.integrated + 6.71).abs() < 0.1, "{report:?}");
+    let mut p = OfflinePlayer::new(OUT_RATE);
+    p.params.set_volume(1.0);
+    p.params.set_normalize(true);
+    p.load(LoadRequest { path: file, track: 1, start_secs: 0.0, locked: false, autoplay: true, loudness: Some(report.integrated) });
+    let out = render_secs(&mut p, 4.0);
+    let want = 0.5 / 2f32.sqrt() * 10f32.powf((-14.0 - report.integrated) / 20.0);
+    // Same level right after the fade-in as seconds later: no gain riding.
+    for (a, b) in [(0.1f32, 0.5f32), (1.0, 2.0), (3.0, 3.9)] {
+        let w = &out[(a * OUT_RATE as f32) as usize..(b * OUT_RATE as f32) as usize];
+        let db = 20.0 * (rms(w) / want).log10();
+        assert!(db.abs() < 0.1, "{a}-{b}s off by {db:.2} dB");
+    }
+}
