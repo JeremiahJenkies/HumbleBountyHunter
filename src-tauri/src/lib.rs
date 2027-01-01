@@ -9,6 +9,9 @@ mod soundcloud;
 pub mod providers;
 mod watcher;
 mod stats;
+mod convert;
+mod downloads;
+mod spotify;
 mod discord;
 mod smart;
 mod remote;
@@ -40,6 +43,8 @@ pub struct AppState {
     pub engine: Engine,
     pub sc: soundcloud::SoundCloud,
     pub jamendo: providers::jamendo::Jamendo,
+    pub spotify: spotify::Spotify,
+    pub jobs: downloads::Jobs,
     /// Folder watcher control (None when watching is off).
     pub watch_tx: Mutex<Option<std::sync::mpsc::Sender<watcher::WatchCmd>>>,
     pub discord: Mutex<std::sync::mpsc::Sender<discord::Msg>>,
@@ -209,6 +214,8 @@ pub fn run() {
             );
 
             let jamendo_id = db::setting_get(&conn, "jamendoClientId").ok().flatten().and_then(|v| v.as_str().map(String::from));
+            let spotify_id = db::setting_get(&conn, "spotifyClientId").ok().flatten().and_then(|v| v.as_str().map(String::from));
+            downloads::clean_up(&data_dir);
             // Streamed audio is only buffered while it plays; clear anything left from last run.
             let _ = std::fs::remove_dir_all(cache_dir.join("stream-buffer"));
             let state = AppState {
@@ -217,6 +224,8 @@ pub fn run() {
                 art_dir: cache_dir.join("artwork"),
                 sc: soundcloud::SoundCloud::new(cache_dir.clone()),
                 jamendo: providers::jamendo::Jamendo::new(jamendo_id),
+                spotify: spotify::Spotify::new(spotify_id),
+                jobs: Default::default(),
                 watch_tx: Mutex::new(None),
                 discord: Mutex::new(discord::spawn()),
                 remote: Mutex::new(None),
@@ -408,6 +417,22 @@ pub fn run() {
             commands::player_tape_stop,
             commands::providers_list,
             commands::jamendo_set_client_id,
+            commands::spotify_status,
+            commands::spotify_set_client_id,
+            commands::spotify_connect,
+            commands::spotify_disconnect,
+            commands::spotify_token,
+            commands::spotify_request,
+            commands::music_folder,
+            commands::jobs_list,
+            commands::jobs_cancel,
+            commands::jobs_clear,
+            commands::convert_start,
+            commands::archive_search,
+            commands::archive_item,
+            commands::archive_download,
+            commands::link_download,
+            commands::jamendo_download,
             commands::search_all,
             commands::search_suggest,
             commands::discover_sections,

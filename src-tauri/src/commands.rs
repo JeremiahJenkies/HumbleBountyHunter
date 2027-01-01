@@ -1704,3 +1704,136 @@ pub async fn app_resources(app: AppHandle) -> crate::resources::Resources {
         interface_loaded: loaded,
     })
 }
+
+// ================================================================= Spotify, downloads, converter
+
+#[tauri::command]
+pub fn spotify_status(s: S) -> Value {
+    s.spotify.status()
+}
+
+#[tauri::command]
+pub async fn spotify_set_client_id(s: S<'_>, client_id: Option<String>) -> AppResult<Value> {
+    s.spotify.set_client_id(client_id).await?;
+    let st = s.spotify.status();
+    db::setting_set(&s.db.lock(), "spotifyClientId", &json!(st["clientId"].as_str().unwrap_or("")))?;
+    Ok(st)
+}
+
+#[tauri::command]
+pub async fn spotify_connect(app: AppHandle, s: S<'_>) -> AppResult<Value> {
+    use tauri_plugin_opener::OpenerExt;
+    s.spotify.connect(|url| app.opener().open_url(url, None::<&str>).map_err(|e| AppError::msg(e.to_string()))).await
+}
+
+#[tauri::command]
+pub async fn spotify_disconnect(s: S<'_>) -> AppResult<()> {
+    s.spotify.disconnect().await
+}
+
+/// Short-lived token for Spotify's own player in the interface.
+#[tauri::command]
+pub async fn spotify_token(s: S<'_>) -> AppResult<String> {
+    s.spotify.token().await
+}
+
+#[tauri::command]
+pub async fn spotify_request(s: S<'_>, method: String, path: String, body: Option<Value>) -> AppResult<Value> {
+    s.spotify.request(&method, &path, body).await
+}
+
+/// Index a finished download at once (its folder joins the library the first time).
+pub fn add_to_library(app: &AppHandle, folder: &Path, file: PathBuf) -> AppResult<()> {
+    let s = app.state::<AppState>();
+    let watched: Vec<(i64, PathBuf)> = {
+        let c = s.db.lock();
+        // The folder may already be inside one the listener added.
+        let mut all: Vec<(i64, PathBuf)> = db::folders(&c)?.into_iter().map(|f| (f.id, PathBuf::from(f.path))).collect();
+        if !all.iter().any(|(_, p)| folder.starts_with(p)) {
+            all.push((db::add_folder(&c, &folder.to_string_lossy())?, folder.to_path_buf()));
+        }
+        all.retain(|(_, p)| file.starts_with(p));
+        all
+    };
+    refresh_watch(&s);
+    let ch = crate::watcher::apply(&s.db_path, &s.art_dir, &watched, &[file])?;
+    let _ = app.emit("library-changed", ch);
+    Ok(())
+}
+
+#[tauri::command]
+pub fn music_folder(s: S) -> String {
+    crate::downloads::music_folder(&s).to_string_lossy().into_owned()
+}
+
+#[tauri::command]
+pub fn jobs_list(s: S) -> Vec<crate::downloads::Job> {
+    s.jobs.list()
+}
+
+#[tauri::command]
+pub fn jobs_cancel(app: AppHandle, s: S, id: Option<u64>) {
+    s.jobs.cancel(&app, id);
+}
+
+#[tauri::command]
+pub fn jobs_clear(s: S) {
+    s.jobs.clear_finished();
+}
+
+/// Queue files, folders and library songs for conversion. Returns how many songs were queued.
+#[tauri::command]
+pub fn convert_start(app: AppHandle, s: S, paths: Vec<String>, format: crate::convert::Format) -> AppResult<usize> {
+    let root = crate::downloads::music_folder(&s);
+    let mut n = 0;
+    for p in paths {
+        let files: Vec<PathBuf> = walkdir::WalkDir::new(&p).sort_by_file_name().into_iter().flatten().map(|e| e.into_path()).filter(|f| f.is_file() && sonora_engine::is_supported(f)).collect();
+        for f in files {
+            // Organising a file that is already in the organised folder would only duplicate it.
+            if format == crate::convert::Format::Original && f.starts_with(&root) {
+                continue;
+            }
+            let title = f.file_stem().map(|x| x.to_string_lossy().into_owned()).unwrap_or_default();
+            s.jobs.add(&app, title, crate::downloads::Work::Convert { path: f }, Default::default(), format);
+            n += 1;
+        }
+    }
+    Ok(n)
+}
+
+#[tauri::command]
+pub async fn archive_search(q: String, page: u32) -> AppResult<Value> {
+    crate::downloads::archive_search(&q, page).await
+}
+
+#[tauri::command]
+pub async fn archive_item(id: String) -> AppResult<Vec<crate::downloads::ArchiveTrack>> {
+    crate::downloads::archive_item(&id).await
+}
+
+/// Download songs of an Internet Archive item. The item is looked up again here, so only files that
+/// really belong to an openly licensed item can be fetched.
+#[tauri::command]
+pub async fn archive_download(app: AppHandle, s: S<'_>, id: String, urls: Vec<String>, format: crate::convert::Format) -> AppResult<usize> {
+    let tracks = crate::downloads::archive_item(&id).await?;
+    let mut n = 0;
+    for t in tracks.into_iter().filter(|t| urls.contains(&t.url)) {
+        let title = t.meta.title.clone().unwrap_or_else(|| id.clone());
+        s.jobs.add(&app, title, crate::downloads::Work::Url { url: t.url, ext: t.ext }, t.meta.into(), format);
+        n += 1;
+    }
+    Ok(n)
+}
+
+#[tauri::command]
+pub fn link_download(app: AppHandle, s: S, url: String, format: crate::convert::Format) -> AppResult<()> {
+    let u = crate::downloads::check_link(&url)?;
+    let title = u.path_segments().and_then(|mut p| p.next_back().map(String::from)).filter(|x| !x.is_empty()).unwrap_or_else(|| u.host_str().unwrap_or("Link").to_string());
+    s.jobs.add(&app, title, crate::downloads::Work::Link { url: u.to_string() }, Default::default(), format);
+    Ok(())
+}
+
+#[tauri::command]
+pub fn jamendo_download(app: AppHandle, s: S, ext_id: String, title: String, format: crate::convert::Format) {
+    s.jobs.add(&app, title, crate::downloads::Work::Jamendo { id: ext_id }, Default::default(), format);
+}

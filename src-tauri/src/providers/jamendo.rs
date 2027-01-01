@@ -101,6 +101,26 @@ impl Jamendo {
         self.get("tracks", &[("limit", "1".into())]).await.map(|_| ())
     }
 
+    /// The download address and details of a track, if its artist allows downloads.
+    pub async fn download_info(&self, id: &str) -> AppResult<(String, crate::convert::Meta)> {
+        let r = self.get("tracks", &[("id", id.to_string()), ("include", "licenses".into()), ("audiodlformat", "mp32".into())]).await?;
+        let v = r.first().ok_or_else(|| AppError::msg("Jamendo doesn't have this track any more."))?;
+        let url = s(&v["audiodownload"]).filter(|_| v["audiodownload_allowed"].as_bool() == Some(true)).ok_or_else(|| AppError::msg("The artist doesn't allow downloads of this track."))?;
+        let t = map_track(v).ok_or_else(|| AppError::msg("Jamendo sent incomplete track details."))?;
+        Ok((
+            url,
+            crate::convert::Meta {
+                title: Some(t.title),
+                artist: t.artist.clone(),
+                album: t.album,
+                album_artist: t.artist,
+                track_no: v["position"].as_u64().map(|n| n as u32),
+                year: t.release_date.and_then(|d| d.get(..4).and_then(|y| y.parse().ok())),
+                comment: Some(format!("{}. {}", t.licence.label, t.source_url.unwrap_or_default())),
+            },
+        ))
+    }
+
     pub async fn download_to(&self, url: &str, path: &std::path::Path) -> AppResult<()> {
         use tokio::io::AsyncWriteExt;
         let mut resp = self.http.get(url).send().await.map_err(|e| AppError::msg(format!("Jamendo stream failed: {e}")))?;

@@ -3,7 +3,7 @@ import { create } from "zustand";
 import { FX_DEFAULTS, onPlayContext, usePackUi, type PlayContext } from "../lib/packs";
 import { api, type SavedSession, emit, on, type AudioParams, type EngineEvent, type UnifiedTrack, type LoadInfo, type ScTrack, type Status, type Track } from "../lib/api";
 import { clampSpeed, shuffleOrder, stepSpeed } from "../lib/format";
-import { toast } from "./ui";
+import { toast, useUi } from "./ui";
 
 export type Repeat = "off" | "all" | "one";
 
@@ -285,6 +285,7 @@ export const usePlayer = create<PlayerState>((set, get) => ({
     // while the interface was unloaded, take that queue back and carry on without a break.
     try {
       const handed = await api.uiAttach().catch(() => null);
+      if (handed) useUi.setState({ reopened: true });
       const all = handed ? {} : await api.settings();
       const sess = handed ?? (all["session"] as SavedSession | undefined);
       if (sess && sess.queue?.length) {

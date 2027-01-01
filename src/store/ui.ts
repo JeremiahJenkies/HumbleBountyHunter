@@ -1,12 +1,15 @@
 // Navigation, toasts, dialogs and app-wide settings.
 import { create } from "zustand";
 import { api } from "../lib/api";
+import { applyTheme, BUILTIN_THEMES, DEFAULT_LOADER, rememberLoader, type HbhTheme, type LoaderSpec, type LoaderType } from "../lib/theme";
 
 export type Route =
   | { name: "home" }
   | { name: "discover" }
   | { name: "library"; tab?: "tracks" | "artists" | "albums" | "genres"; artistId?: number; albumId?: number; genre?: string }
   | { name: "soundcloud" }
+  | { name: "spotify" }
+  | { name: "getmusic" }
   | { name: "playlists" }
   | { name: "playlist"; id: number }
   | { name: "favourites" }
@@ -80,6 +83,17 @@ export interface Settings {
   // Performance
   liteMode: boolean;
   visualiserFps: number;
+  /** How the listener chose to listen on first start ("" = not asked yet). */
+  appMode: "" | "files" | "spotify";
+  /** Imported themes, newest first. */
+  customThemes: HbhTheme[];
+  /** Active theme: a built-in name, "my:<name>", or null. */
+  themeName: string | null;
+  /** Loading animation: "theme" or a loader type. */
+  loader: string;
+  /** Where downloads and conversions go ("" = Music\\HumbleBountyHunter). */
+  musicFolder: string;
+  downloadFormat: "original" | "flac" | "mp3" | "wav";
 }
 
 const DEFAULTS: Settings = {
@@ -124,7 +138,16 @@ const DEFAULTS: Settings = {
   fontScale: 1,
   liteMode: false,
   visualiserFps: 60,
+  appMode: "",
+  customThemes: [],
+  themeName: null,
+  loader: "theme",
+  musicFolder: "",
+  downloadFormat: "original",
 };
+
+/** Choosing one of these by hand turns a theme off, so the choice is always visible. */
+const THEMED: (keyof Settings)[] = ["theme", "accent", "customAccent", "customAccent2", "background", "glassBlur", "panelOpacity", "corners"];
 
 interface UiState {
   route: Route;
@@ -132,6 +155,12 @@ interface UiState {
   toasts: Toast[];
   settings: Settings;
   gaming: boolean;
+  /** The library and last session are loaded: the loading screen can go. */
+  ready: boolean;
+  /** The loading screen has finished, so the app may be drawn. */
+  revealed: boolean;
+  /** The window was opened again from the tray (no need to linger on the loading screen). */
+  reopened: boolean;
   queueOpen: boolean;
   search: string;
   libraryVersion: number;
@@ -152,6 +181,9 @@ export const useUi = create<UiState>((set, get) => ({
   toasts: [],
   settings: DEFAULTS,
   gaming: false,
+  ready: false,
+  revealed: false,
+  reopened: false,
   queueOpen: false,
   search: "",
   libraryVersion: 0,
@@ -167,6 +199,7 @@ export const useUi = create<UiState>((set, get) => ({
     set({ route: h[h.length - 1], history: h.slice(0, -1) });
   },
   setSetting(k, v) {
+    if (THEMED.includes(k) && get().settings.themeName) get().setSetting("themeName", null);
     set((s) => ({ settings: { ...s.settings, [k]: v } }));
     applyAppearance(get().settings);
     api.setSetting(k, v).catch(() => {});
@@ -193,6 +226,16 @@ export const useUi = create<UiState>((set, get) => ({
   },
 }));
 
+export function activeTheme(s: Settings): HbhTheme | null {
+  if (!s.themeName) return null;
+  return (s.themeName.startsWith("my:") ? s.customThemes.find((t) => `my:${t.name}` === s.themeName) : BUILTIN_THEMES.find((t) => t.name === s.themeName)) ?? null;
+}
+export function activeLoader(s: Settings): LoaderSpec {
+  const own = activeTheme(s)?.loader;
+  if (s.loader === "theme") return own ?? DEFAULT_LOADER;
+  return own?.type === s.loader ? own : { ...DEFAULT_LOADER, type: s.loader as LoaderType, transparent: s.loader !== "code-rain" };
+}
+
 export function applyAppearance(s: Settings) {
   const r = document.documentElement;
   r.dataset.accent = s.accent;
@@ -213,6 +256,8 @@ export function applyAppearance(s: Settings) {
   r.style.setProperty("--glass-blur", `${s.liteMode ? 0 : s.glassBlur}px`);
   r.style.setProperty("--panel-alpha", String(s.panelOpacity));
   r.dataset.corners = s.corners;
+  applyTheme(activeTheme(s), s.liteMode);
+  rememberLoader(activeLoader(s));
   // Whole-interface scale (text, spacing and controls together).
   (document.body.style as CSSStyleDeclaration & { zoom: string }).zoom = String(s.fontScale);
 }

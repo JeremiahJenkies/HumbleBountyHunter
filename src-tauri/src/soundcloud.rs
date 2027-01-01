@@ -76,7 +76,7 @@ pub fn pkce_pair() -> (String, String) {
     (verifier, challenge)
 }
 
-fn random_state() -> String {
+pub(crate) fn random_state() -> String {
     let b: [u8; 16] = rand::thread_rng().gen();
     base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(b)
 }
@@ -87,11 +87,11 @@ fn entry(name: &str) -> AppResult<keyring::Entry> {
     Ok(keyring::Entry::new(KEYRING_SERVICE, name)?)
 }
 
-fn secret_get(name: &str) -> Option<String> {
+pub(crate) fn secret_get(name: &str) -> Option<String> {
     entry(name).ok()?.get_password().ok()
 }
 
-fn secret_set(name: &str, value: Option<&str>) -> AppResult<()> {
+pub(crate) fn secret_set(name: &str, value: Option<&str>) -> AppResult<()> {
     let e = entry(name)?;
     match value {
         Some(v) => e.set_password(v)?,
@@ -274,7 +274,7 @@ impl SoundCloud {
         open_url(url.to_string())?;
 
         let expected_state = state.clone();
-        let code = tokio::task::spawn_blocking(move || wait_for_code(listener, &expected_state))
+        let code = tokio::task::spawn_blocking(move || wait_for_code(listener, &expected_state, "SoundCloud"))
             .await
             .map_err(|e| AppError::msg(e.to_string()))??;
         let t = self
@@ -462,14 +462,23 @@ impl SoundCloud {
 }
 
 /// Accept one HTTP request on the loopback listener and extract the authorization code.
-fn wait_for_code(listener: TcpListener, expected_state: &str) -> AppResult<String> {
-    listener.set_nonblocking(false)?;
+pub(crate) fn wait_for_code(listener: TcpListener, expected_state: &str, service: &str) -> AppResult<String> {
+    // Poll, so giving up in the browser doesn't keep the port and a thread for ever.
+    listener.set_nonblocking(true)?;
     let deadline = std::time::Instant::now() + Duration::from_secs(300);
     loop {
         if std::time::Instant::now() > deadline {
-            return Err(AppError::msg("Timed out waiting for SoundCloud sign-in."));
+            return Err(AppError::msg(format!("Timed out waiting for the {service} sign-in.")));
         }
-        let (mut stream, _) = listener.accept()?;
+        let mut stream = match listener.accept() {
+            Ok((s, _)) => s,
+            Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
+                std::thread::sleep(Duration::from_millis(200));
+                continue;
+            }
+            Err(e) => return Err(e.into()),
+        };
+        stream.set_nonblocking(false)?;
         stream.set_read_timeout(Some(Duration::from_secs(10)))?;
         let mut first = String::new();
         BufReader::new(&stream).read_line(&mut first)?;
@@ -481,7 +490,7 @@ fn wait_for_code(listener: TcpListener, expected_state: &str) -> AppResult<Strin
         }
         let get = |k: &str| u.query_pairs().find(|(a, _)| a == k).map(|(_, v)| v.into_owned());
         let (ok, msg) = match (get("code"), get("state"), get("error")) {
-            (_, _, Some(err)) => (Err(AppError::msg(format!("SoundCloud sign-in was cancelled ({err})."))), "Sign-in cancelled."),
+            (_, _, Some(err)) => (Err(AppError::msg(format!("{service} sign-in was cancelled ({err})."))), "Sign-in cancelled."),
             (Some(code), Some(st), _) if st == expected_state => (Ok(code), "Connected to HumbleBountyHunter. You can close this tab."),
             _ => (Err(AppError::msg("Sign-in response did not match (state mismatch).")), "Sign-in failed."),
         };
@@ -531,14 +540,14 @@ mod tests {
     fn loopback_redirect_extracts_code_and_checks_state() {
         let l = TcpListener::bind("127.0.0.1:0").unwrap();
         let port = l.local_addr().unwrap().port();
-        let h = std::thread::spawn(move || wait_for_code(l, "abc"));
+        let h = std::thread::spawn(move || wait_for_code(l, "abc", "SoundCloud"));
         let mut s = std::net::TcpStream::connect(("127.0.0.1", port)).unwrap();
         s.write_all(b"GET /callback?code=XYZ&state=abc HTTP/1.1\r\nHost: x\r\n\r\n").unwrap();
         assert_eq!(h.join().unwrap().unwrap(), "XYZ");
 
         let l = TcpListener::bind("127.0.0.1:0").unwrap();
         let port = l.local_addr().unwrap().port();
-        let h = std::thread::spawn(move || wait_for_code(l, "abc"));
+        let h = std::thread::spawn(move || wait_for_code(l, "abc", "SoundCloud"));
         let mut s = std::net::TcpStream::connect(("127.0.0.1", port)).unwrap();
         s.write_all(b"GET /callback?code=XYZ&state=evil HTTP/1.1\r\n\r\n").unwrap();
         assert!(h.join().unwrap().is_err());
