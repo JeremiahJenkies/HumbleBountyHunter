@@ -26,15 +26,14 @@ pub struct Jamendo {
     cache: Mutex<HashMap<String, (Instant, Value)>>,
 }
 
-/// Search sort orders the UI offers, mapped to Jamendo's `order` values.
-pub fn order_param(sort: &str) -> &'static str {
-    match sort {
-        "popular_week" => "popularity_week",
-        "popular_month" => "popularity_month",
-        "popular" => "popularity_total",
-        "newest" => "releasedate_desc",
-        "listens" => "listens_week",
-        _ => "relevance",
+/// Jamendo's `order` value for a UI sort. `None` = leave it to the API (best match).
+/// Each endpoint names its date field differently.
+pub fn order_param(kind: &str, sort: &str) -> Option<&'static str> {
+    match (sort, kind) {
+        ("popular", _) => Some("popularity_total"),
+        ("newest", "artists") => Some("joindate_desc"),
+        ("newest", _) => Some("releasedate_desc"),
+        _ => None,
     }
 }
 
@@ -239,6 +238,14 @@ mod tests {
         assert!(b.artist.is_none() && b.album.is_none() && b.artwork.is_none() && b.duration.is_none() && b.genre.is_none());
         assert_eq!(b.availability, "unavailable");
         assert!(!b.licence.modification_allowed(), "ND tracks must play unmodified");
+    }
+
+    #[test]
+    fn sort_orders_match_each_endpoint() {
+        assert_eq!(order_param("tracks", "popular"), Some("popularity_total"));
+        assert_eq!(order_param("albums", "newest"), Some("releasedate_desc"));
+        assert_eq!(order_param("artists", "newest"), Some("joindate_desc"));
+        assert_eq!(order_param("tracks", "relevance"), None);
     }
 
     #[test]

@@ -299,6 +299,7 @@ export const usePlayer = create<PlayerState>((set, get) => ({
 
   async playTracks(ids, start = 0, startSecs = 0, ctx) {
     if (!ids.length) return;
+    flushListen(); // credit the previous song with the sound it was played with
     onPlayContext(ctx ?? null);
     const shuffle = get().shuffle;
     const order = shuffle ? shuffleOrder(ids.length, start) : ids.map((_, i) => i);

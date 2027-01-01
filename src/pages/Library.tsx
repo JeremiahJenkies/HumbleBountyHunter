@@ -3,7 +3,8 @@ import { ArrowDownUp, Clock, FolderPlus, Heart, ListMusic, Loader2, Pin, Play, P
 import { open } from "@tauri-apps/plugin-dialog";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { api, on, type Album, type Artist, type Genre, type HistoryEntry, type Playlist, type PlaylistEntry, type ScanProgress, type TrackQuery } from "../lib/api";
-import { fmtAgo, fmtLong, fmtSpeed, fmtTime } from "../lib/format";
+import { EQ_PRESETS, fmtAgo, fmtLong, fmtSpeed, fmtTime, SPEED_PRESETS } from "../lib/format";
+import { activeEq } from "../lib/packs";
 import { allPacks } from "./ViralAudio";
 import { usePlayer } from "../store/player";
 import { toast, useUi } from "../store/ui";
@@ -242,9 +243,9 @@ export function PlaylistPage({ id }: { id: number }) {
               <option value="added:desc">Recently added</option><option value="plays:desc">Most played</option>
             </select>}
             <button className="btn" onClick={async () => { await api.updatePlaylist(id, { pinned: !meta.pinned }); useUi.getState().bumpLibrary(); }}><Pin className="h-4 w-4" /> {meta.pinned ? "Unpin" : "Pin"}</button>
-            <PlaylistSound playlistId={id} />
             <button className="btn hover:!bg-rose-500/20" onClick={async () => { await api.deletePlaylist(id); useUi.getState().bumpLibrary(); useUi.getState().go({ name: "playlists" }); toast(`Deleted “${meta.name}”`); }}><Trash2 className="h-4 w-4" /> Delete</button>
           </div>
+          <PlaylistSound playlistId={id} />
         </div>
       </div>
       {entries.length ? (
@@ -323,7 +324,7 @@ export function RecentPage() {
   );
 }
 
-/** Link an Audio Pack to this playlist: it applies whenever the playlist plays. */
+/** Link an Audio Pack, speed and equalizer to this playlist: they apply whenever it plays. */
 function PlaylistSound({ playlistId }: { playlistId: number }) {
   const { settings, setSetting } = useUi();
   const linked = settings.playlistPacks[String(playlistId)] ?? "";
@@ -333,10 +334,33 @@ function PlaylistSound({ playlistId }: { playlistId: number }) {
     else delete next[String(playlistId)];
     setSetting("playlistPacks", next);
   };
-  return (
+  const tweak = settings.playlistTweaks[String(playlistId)] ?? {};
+  const setTweak = (t: typeof tweak) => {
+    const { [String(playlistId)]: _, ...rest } = settings.playlistTweaks;
+    setSetting("playlistTweaks", t.eq != null || t.speed != null ? { ...rest, [String(playlistId)]: t } : rest);
+  };
+  const pickEq = (v: string) => {
+    if (v === "saved") return;
+    if (v !== "current") return setTweak({ ...tweak, eq: v || undefined });
+    const eq = activeEq(usePlayer.getState().params);
+    if (eq) setTweak({ ...tweak, eq });
+    else toast("Turn on the graphic equalizer and shape it first, then save it here.", "info", 4000);
+  };
+  const cls = "input h-9 w-auto rounded-xl text-[12.5px]";
+  return (<div className="mt-2 flex flex-wrap gap-2">
     <select className="input h-9 w-auto rounded-xl text-[12.5px]" value={linked} onChange={(e) => set(e.target.value)} aria-label="Playlist sound" title="Audio Pack used whenever this playlist plays">
       <option value="">Sound: your current settings</option>
       {allPacks().map((p) => <option key={p.id} value={p.id}>Sound: {p.name}</option>)}
     </select>
-  );
+    <select className={cls} value={tweak.speed ?? ""} onChange={(e) => setTweak({ ...tweak, speed: e.target.value ? Number(e.target.value) : undefined })} aria-label="Playlist speed" title="Speed used whenever this playlist plays">
+      <option value="">Speed: {linked ? "from the pack" : "current"}</option>
+      {SPEED_PRESETS.map((s) => <option key={s} value={s}>Speed: {fmtSpeed(s)}</option>)}
+    </select>
+    <select className={cls} value={Array.isArray(tweak.eq) ? "saved" : tweak.eq ?? ""} onChange={(e) => pickEq(e.target.value)} aria-label="Playlist equalizer" title="Equalizer used whenever this playlist plays">
+      <option value="">EQ: current</option>
+      {Object.keys(EQ_PRESETS).map((n) => <option key={n} value={n}>EQ: {n}</option>)}
+      {Array.isArray(tweak.eq) && <option value="saved">EQ: saved for this playlist</option>}
+      <option value="current">Save my equalizer as it is now</option>
+    </select>
+  </div>);
 }

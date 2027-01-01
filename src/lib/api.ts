@@ -87,6 +87,7 @@ export interface TrackFileInfo { codec: string; codecLong: string; sampleRate: n
 export interface AppResources { appMb: number; interfaceMb: number; interfaceProcesses: number; cpuPercent: number; interfaceLoaded: boolean }
 /** The queue as saved between runs (and handed over during tray-only playback). */
 export interface SavedSession { queue: number[]; order: number[]; pos: number; shuffle: boolean; repeat: "off" | "all" | "one"; position: number }
+export type SearchSort = "relevance" | "popular" | "newest";
 export type SignalPath = "bitExact" | "resampled" | "stretched";
 /** Lyrics from a .lrc file beside the song or its tags. Synced lines carry a start time (s). */
 export interface Lyrics { synced: boolean; lines: { t: number | null; text: string }[]; source: "lrc" | "embedded" }
@@ -223,8 +224,8 @@ export const api = {
   tapeStop: () => invoke<void>("player_tape_stop"),
   providers: () => invoke<ProviderInfo[]>("providers_list"),
   jamendoSetClientId: (clientId: string | null) => invoke<boolean>("jamendo_set_client_id", { clientId }),
-  searchAll: (q: string, opts: { kind?: "tracks" | "artists" | "albums"; providers?: string[]; genre?: string | null; page?: number } = {}) =>
-    invoke<SearchResult>("search_all", { q, kind: opts.kind ?? "tracks", providers: opts.providers ?? null, genre: opts.genre ?? null, page: opts.page ?? 0 }),
+  searchAll: (q: string, opts: { kind?: "tracks" | "artists" | "albums"; providers?: string[]; genre?: string | null; sort?: SearchSort; page?: number } = {}) =>
+    invoke<SearchResult>("search_all", { sort: opts.sort ?? "relevance", q, kind: opts.kind ?? "tracks", providers: opts.providers ?? null, genre: opts.genre ?? null, page: opts.page ?? 0 }),
   searchSuggest: (q: string) => invoke<string[]>("search_suggest", { q }),
   discover: () => invoke<{ jamendoReady: boolean; sections: DiscoverSection[] }>("discover_sections"),
   providersRemember: (tracks: UnifiedTrack[]) => invoke<number[]>("providers_remember", { tracks }),

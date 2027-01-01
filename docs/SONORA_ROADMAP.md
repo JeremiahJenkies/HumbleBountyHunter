@@ -15,6 +15,16 @@ IDs refer to `SONORA_MASTER_SPEC.md`.
 | 8 | Cross-device (local) | X1 LAN companion PWA (ALT-3), X2 LAN file sharing; **decision point**: hosted backend for accounts/sync/public profiles/Top listener (ALT-4) | 6, 7 | **DONE** (LAN); owner chose local-only, no server |
 | 9 | Polish & release | Windows test matrix, device-switching tests, installer + auto-update, UI refinements, 0.5.0 release | all | **DONE** (2026-12-15); manual matrix rows need real PCs |
 
+## 0.5.1: gaps against the original request
+
+- Playlists link to a speed and an equalizer as well as an Audio Pack (`playlistTweaks`,
+  `onPlayContext` in `packs.ts`); the previous sound survives restarts and tray-only mode.
+- Custom packs carry the 10-band graphic EQ (`AudioPack.eq`, `packChange`). Parametric EQ is not
+  saved in packs. The phone remote lists built-in packs only.
+- Jamendo sort orders (popular, newest) in universal search, mapped per endpoint.
+- Still not done: "Top listener" rankings and synced accounts (need a server; owner chose
+  local-only), SoundCloud artist profiles (needs app approval), live Jamendo and Discord tests.
+
 ## Phase 9 delivered (0.5.0)
 
 - Device switching: changing output device, or a reconnect after a driver reset or unplug,

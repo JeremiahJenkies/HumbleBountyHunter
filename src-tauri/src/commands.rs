@@ -1297,6 +1297,7 @@ pub async fn search_all(
     kind: Option<String>,
     providers: Option<Vec<String>>,
     genre: Option<String>,
+    sort: Option<String>,
     page: Option<i64>,
 ) -> AppResult<SearchResult> {
     const PAGE: i64 = 30;
@@ -1325,9 +1326,12 @@ pub async fn search_all(
         }
         if let Some(g) = &genre {
             p.push(("tags", g.to_lowercase()));
-            if q.is_empty() {
-                p.push(("order", "popularity_month".into()));
-            }
+        }
+        match jamendo::order_param(&kind, sort.as_deref().unwrap_or("relevance")) {
+            Some(o) => p.push(("order", o.into())),
+            // Browsing a genre without a search has no "best match".
+            None if q.is_empty() => p.push(("order", "popularity_month".into())),
+            None => {}
         }
         Some(match kind.as_str() {
             "artists" => s.jamendo.get("artists", &p).await.map(|r| (vec![], r.iter().filter_map(|v| jamendo::map_entity("artist", v)).collect())),

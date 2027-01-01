@@ -3,6 +3,7 @@ import { lazy, Suspense, useEffect } from "react";
 import { api, thumbSrc, on } from "./lib/api";
 import { CommandPalette } from "./components/CommandPalette";
 import { BUILTIN_PACKS, usePackUi } from "./lib/packs";
+import { EQ_PRESETS, fmtSpeed } from "./lib/format";
 import { usePlayer } from "./store/player";
 import { useUpdates } from "./store/updates";
 import { useUi } from "./store/ui";
@@ -63,8 +64,13 @@ function useKeyboard() {
       getParams: () => usePlayer.getState().params,
       setParams: (p) => usePlayer.getState().setParams(p),
       linkFor: (id) => {
-        const packId = useUi.getState().settings.playlistPacks[String(id)];
-        return packId ? allPacks().find((p) => p.id === packId) ?? null : null;
+        const { playlistPacks, playlistTweaks } = useUi.getState().settings;
+        const pack = allPacks().find((p) => p.id === playlistPacks[String(id)]) ?? null;
+        const tweak = playlistTweaks[String(id)] ?? {};
+        const eq = typeof tweak.eq === "string" ? EQ_PRESETS[tweak.eq] : tweak.eq;
+        if (!pack && !eq && tweak.speed == null) return null;
+        const label = [pack?.name, tweak.speed != null && fmtSpeed(tweak.speed), eq && (typeof tweak.eq === "string" ? `${tweak.eq} EQ` : "saved EQ")].filter(Boolean).join(" · ");
+        return { pack, eq, speed: tweak.speed, label };
       },
       notify: (m) => toast(m, "info", 2500),
     });

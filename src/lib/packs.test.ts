@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { BUILTIN_PACKS, FX_DEFAULTS, matchPack, PACK_BASE, PACK_CATEGORIES, packParams, snapshotPack } from "./packs";
+import { activeEq, BUILTIN_PACKS, FX_DEFAULTS, matchPack, onPlayContext, packChange, registerPackHooks, usePackUi, PACK_BASE, PACK_CATEGORIES, packParams, snapshotPack } from "./packs";
+import type { AudioPack, PlaylistLink } from "./packs";
 import type { AudioParams } from "./api";
 
 const REQUIRED = [
@@ -44,5 +45,53 @@ describe("audio packs", () => {
     expect(matchPack(edited, BUILTIN_PACKS)).toBeNull();
     expect(snapshotPack(edited).bassDb).toBe(2);
     expect(snapshotPack(full({}))).toEqual({});
+  });
+});
+
+const BASS = [6, 5, 4, 2, 0, 0, 0, 0, 0, 0];
+const MINE = [0, 0, 1, 2, 3, 0, 0, 0, 0, 0];
+const own = () => full({ eq: MINE, eqEnabled: true, eqParametric: false });
+
+describe("packs with an equalizer", () => {
+  const pack: AudioPack = { id: "c1", name: "Mine", category: "My packs", desc: "", params: { speed: 0.8 }, eq: BASS, custom: true };
+  const plain = BUILTIN_PACKS.find((p) => p.id === "nightcore")!;
+  it("applies the EQ with the pack and gives the listener's own back afterwards", () => {
+    let p = { ...own(), ...packChange(pack, 1, own()) };
+    expect(p.eq).toEqual(BASS);
+    expect(matchPack(p, [pack])).toBe("c1");
+    p = { ...p, ...packChange(pack, 0.5, p) };
+    expect(p.eq[0]).toBe(3);
+    p = { ...p, ...packChange(plain, 1, p) };
+    expect(p.eq).toEqual(MINE);
+  });
+  it("keeps EQ edits made while the pack was on", () => {
+    let p = { ...own(), ...packChange(pack, 1, own()) };
+    p = { ...p, eq: [1, ...BASS.slice(1)] };
+    p = { ...p, ...packChange(plain, 1, p) };
+    expect(p.eq[0]).toBe(1);
+  });
+  it("only saves an EQ that is on and not flat", () => {
+    expect(activeEq(own())).toEqual(MINE);
+    expect(activeEq(full({ eq: MINE, eqEnabled: false }))).toBeNull();
+    expect(activeEq(full({ eq: Array(10).fill(0), eqEnabled: true }))).toBeNull();
+  });
+});
+
+describe("playlist sounds", () => {
+  it("links speed, EQ and packs, and restores the previous sound and pack on leaving", () => {
+    let p = { ...own(), speed: 1.1 };
+    const slowed = BUILTIN_PACKS.find((x) => x.id === "slowed-reverb")!;
+    const links: Record<number, PlaylistLink> = { 1: { speed: 0.9, eq: BASS, label: "a" }, 2: { pack: slowed, label: "b" } };
+    registerPackHooks({ getParams: () => p, setParams: (x) => { p = { ...p, ...x }; }, linkFor: (id) => links[id] ?? null, notify: () => {} });
+    usePackUi.setState({ packId: "nightcore", intensity: 1 });
+    onPlayContext({ playlistId: 1 });
+    expect([p.speed, p.eq]).toEqual([0.9, BASS]);
+    onPlayContext({ playlistId: 2 });
+    expect(p.speed).toBeCloseTo(0.8);
+    expect(p.eq).toEqual(MINE);
+    expect(usePackUi.getState().packId).toBe("slowed-reverb");
+    onPlayContext(null);
+    expect([p.speed, p.eq, p.reverbMix]).toEqual([1.1, MINE, 0]);
+    expect(usePackUi.getState().packId).toBe("nightcore");
   });
 });

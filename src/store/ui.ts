@@ -56,6 +56,8 @@ export interface Settings {
   favouritePacks: string[];
   /** Playlist id -> pack id: the pack applies while that playlist plays. */
   playlistPacks: Record<string, string>;
+  /** Playlist id -> equalizer (preset name or saved bands) and speed used while it plays. */
+  playlistTweaks: Record<string, { eq?: string | number[]; speed?: number }>;
   /** Recent universal searches, newest first. */
   searchHistory: string[];
   /** Watch library folders and add/remove music automatically. */
@@ -105,6 +107,7 @@ const DEFAULTS: Settings = {
   customPacks: [],
   favouritePacks: [],
   playlistPacks: {},
+  playlistTweaks: {},
   searchHistory: [],
   watchFolders: true,
   tiktokImport: null,
