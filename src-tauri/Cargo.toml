@@ -18,7 +18,7 @@ tauri-build = { version = "2", features = [] }
 
 [dependencies]
 sonora-engine = { path = "engine" }
-tauri = { version = "2", features = ["tray-icon", "image-png", "protocol-asset"] }
+tauri = { version = "2", features = ["tray-icon", "image-png", "protocol-asset", "unstable"] }
 tauri-plugin-dialog = "2"
 tauri-plugin-global-shortcut = "2"
 tauri-plugin-opener = "2"
@@ -53,6 +53,11 @@ getrandom = "0.2"
 sysinfo = { version = "0.33", default-features = false, features = ["system"] }
 souvlaki = { version = "0.8", default-features = false, features = ["use_zbus"] }
 image = { version = "0.25", default-features = false, features = ["jpeg", "png", "webp", "gif", "bmp"] }
+
+[target."cfg(windows)".dependencies]
+# Same versions wry uses: asks WebView2 to keep its memory low while the window is minimised.
+webview2-com = "0.39"
+windows-core = "0.62"
 
 [profile.release]
 codegen-units = 1

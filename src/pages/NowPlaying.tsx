@@ -6,7 +6,7 @@ import { LyricsView, useLyrics } from "../components/Lyrics";
 import { SleepButton } from "../components/SleepButton";
 import { EQ_LABELS, EQ_PRESETS, fmtTime, PRESET_BASE } from "../lib/format";
 import { BUILTIN_PACKS, matchPack, usePackUi, type AudioPack } from "../lib/packs";
-import { applyPack } from "./ViralAudio";
+import { applyPack } from "../lib/applyPack";
 import { DEFAULT_PEQ, usePlayer } from "../store/player";
 import { BAND_COLORS, EqGraph, fmtHz, usesGain } from "../components/EqGraph";
 import type { PeqBand, PeqKind } from "../lib/api";

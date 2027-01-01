@@ -56,7 +56,7 @@
 html, body, #root { height: 100%; }
 body {
   margin: 0;
-  background: var(--bg);
+  background: transparent; /* the window is see-through until the app or loader paints */
   color: #e7e8f2;
   font-family: "Inter Variable", Inter, "Segoe UI", system-ui, sans-serif;
   font-size: 14px;

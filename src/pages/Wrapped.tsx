@@ -8,7 +8,7 @@ import { period, toUnix, tzOffsetMin, type PeriodKind } from "../lib/periods";
 import { usePlayer } from "../store/player";
 import { useUi } from "../store/ui";
 import { Artwork, Empty, PageHeader } from "../components/ui";
-import { applyPack } from "./ViralAudio";
+import { applyPack } from "../lib/applyPack";
 
 const OPTIONS: { kind: PeriodKind; offset: number; label: string }[] = [
   { kind: "week", offset: 1, label: "Last week" },

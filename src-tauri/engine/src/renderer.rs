@@ -1048,6 +1048,9 @@ impl Renderer {
         }
         self.fx.begin_block(&self.params, !tone);
         let fx_on = self.fx.active;
+        if !fx_on {
+            self.fx.idle(frames);
+        }
         self.viz_scratch.clear();
 
         for i in 0..frames {

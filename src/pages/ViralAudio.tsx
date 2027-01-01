@@ -3,23 +3,11 @@
 import { AudioLines, Check, Disc3, Heart, Link2, Pause, RotateCcw, Save, Search, Sparkles, Trash2 } from "lucide-react";
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { api, type AudioParams, type Playlist } from "../lib/api";
-import { activeEq, BUILTIN_PACKS, usePackUi, matchPack, PACK_CATEGORIES, packChange, snapshotPack, type AudioPack } from "../lib/packs";
+import { activeEq, BUILTIN_PACKS, usePackUi, matchPack, PACK_CATEGORIES, snapshotPack, type AudioPack } from "../lib/packs";
+import { applyPack } from "../lib/applyPack";
 import { usePlayer } from "../store/player";
 import { toast, useUi } from "../store/ui";
 import { PageHeader, Slider, Toggle } from "../components/ui";
-
-/** Which pack was last chosen and at what intensity (kept while the app runs). */
-export { usePackUi };
-
-export function allPacks(): AudioPack[] {
-  return [...useUi.getState().settings.customPacks, ...BUILTIN_PACKS];
-}
-
-export function applyPack(pack: AudioPack, intensity = 1) {
-  usePackUi.setState({ packId: pack.id, intensity });
-  const { params, setParams } = usePlayer.getState();
-  setParams({ ...packChange(pack, intensity, params), bypass: false });
-}
 
 /** Short labels for what a pack changes. */
 function packTags({ params: p, eq }: AudioPack): string[] {

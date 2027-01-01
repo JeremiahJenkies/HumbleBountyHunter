@@ -260,6 +260,12 @@ impl Fx {
         None
     }
 
+    /// Time passed without this stage running.
+    pub(crate) fn idle(&mut self, frames: usize) {
+        self.unused = self.unused.saturating_add(frames);
+        self.recorded = 0;
+    }
+
     /// Hand the tapes back once no effect has used them for 20 seconds.
     pub(crate) fn take_unused_tapes(&mut self) -> Option<Box<Tapes>> {
         if self.unused as f32 > 20.0 * self.rate {
@@ -328,6 +334,8 @@ impl Fx {
         if wanted || sounding {
             self.unused = 0;
         }
+        // Reverse and glitch first need something recorded.
+        self.active |= wanted && has;
         self.t = t;
     }
 

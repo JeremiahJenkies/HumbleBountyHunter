@@ -20,9 +20,10 @@
         "minWidth": 980,
         "minHeight": 640,
         "decorations": false,
-        "transparent": false,
-        "center": true,
-        "backgroundColor": "#0b0c12"
+        "transparent": true,
+        "shadow": false,
+        "additionalBrowserArgs": "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection,SpareRendererForSitePerProcess --autoplay-policy=no-user-gesture-required --renderer-process-limit=1 --js-flags=--optimize-for-size,--expose-gc",
+        "center": true
       }
     ],
     "security": {

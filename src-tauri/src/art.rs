@@ -106,7 +106,7 @@ pub fn parse_request(uri: &str) -> Option<(PathBuf, u32)> {
 }
 
 /// Only a few thumbnails are generated at once, so a screen of new covers can't flood the CPU.
-static LIMIT: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(3);
+static LIMIT: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(2);
 
 pub fn protocol(ctx: UriSchemeContext<'_, Wry>, req: Request<Vec<u8>>, responder: UriSchemeResponder) {
     let cache = ctx.app_handle().path().app_cache_dir().unwrap_or_else(|_| std::env::temp_dir());
@@ -217,8 +217,8 @@ pub fn palette(cache_dir: &Path, src: &Path) -> Option<Palette> {
     let img = thumbnail(cache_dir, src, 192).ok().and_then(|b| image::load_from_memory(&b).ok()).or_else(|| open(src).ok())?;
     let p = palette_of(&img);
     let mut c = CACHE.lock();
-    if c.len() > 256 {
-        c.drain(..64);
+    if c.len() > 64 {
+        c.drain(..32);
     }
     c.push((src.to_path_buf(), p));
     Some(p)

@@ -12,11 +12,13 @@ import { PlayerBar } from "./components/PlayerBar";
 import { Dialogs, MiniPlayer, QueuePanel } from "./components/Overlays";
 import { Toasts } from "./components/ui";
 import { HomePage } from "./pages/Home";
-import { ProfilePage } from "./pages/Profile";
 import { FavouritesPage, LibraryPage, PlaylistPage, PlaylistsPage, RecentPage } from "./pages/Library";
-import { EqualizerPage, NowPlayingPage } from "./pages/NowPlaying";
-import { allPacks, ViralAudioPage } from "./pages/ViralAudio";
+import { allPacks } from "./lib/applyPack";
 // Less-visited pages load on first use, keeping startup light.
+const ProfilePage = lazy(() => import("./pages/Profile").then((m) => ({ default: m.ProfilePage })));
+const EqualizerPage = lazy(() => import("./pages/NowPlaying").then((m) => ({ default: m.EqualizerPage })));
+const NowPlayingPage = lazy(() => import("./pages/NowPlaying").then((m) => ({ default: m.NowPlayingPage })));
+const ViralAudioPage = lazy(() => import("./pages/ViralAudio").then((m) => ({ default: m.ViralAudioPage })));
 const DiscoverPage = lazy(() => import("./pages/Discover").then((m) => ({ default: m.DiscoverPage })));
 const SearchPage = lazy(() => import("./pages/Search").then((m) => ({ default: m.SearchPage })));
 const TikTokPage = lazy(() => import("./pages/TikTok").then((m) => ({ default: m.TikTokPage })));
@@ -128,6 +130,12 @@ function Page() {
 
 function MainApp() {
   const route = useUi((s) => s.route);
+  // A page that was just left is garbage: collect it once things settle, instead of letting the
+  // heap grow with every visit (exposed by the WebView's start-up flags).
+  useEffect(() => {
+    const id = window.setTimeout(() => (window as { gc?: () => void }).gc?.(), 2500);
+    return () => window.clearTimeout(id);
+  }, [route]);
   const fullHeight = ["library", "playlist", "favourites", "settings", "recent", "equalizer", "soundcloud", "viral", "search", "discover", "tiktok", "wrapped", "profile"].includes(route.name);
   useKeyboard();
   useEffect(() => {

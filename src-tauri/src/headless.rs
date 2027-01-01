@@ -1,6 +1,6 @@
 //! Tray-only playback. With "Unload the interface in the tray" on, closing the window to the tray
-//! unloads the interface (the WebView drops to a blank page and its renderer exits, freeing most of
-//! the app's memory) while the queue keeps playing from here: next songs, gapless hand-overs,
+//! closes the interface's window and with it every WebView2 process, freeing most of the app's
+//! memory, while the queue keeps playing from here: next songs, gapless hand-overs,
 //! repeat, play history, the tray menu, media keys, global shortcuts and the mini player all keep
 //! working. Reopening the window reloads the interface, which takes the queue back
 //! (`player_ui_attach`) without interrupting the song.
@@ -12,7 +12,7 @@ use std::time::{Duration, Instant};
 
 use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
-use tauri::{AppHandle, Emitter, Manager, Url};
+use tauri::{AppHandle, Emitter, LogicalPosition, LogicalSize, Manager, WebviewWindowBuilder};
 
 use crate::{db, AppState};
 use sonora_engine::{LoadRequest, PlayState};
@@ -94,7 +94,8 @@ pub struct Headless {
     tx: Sender<Cmd>,
     rx: Mutex<Option<Receiver<Cmd>>>,
     ack: AtomicBool,
-    app_url: Mutex<Option<Url>>,
+    /// Size, position and maximised state of the closed window.
+    geometry: Mutex<Option<(LogicalSize<f64>, LogicalPosition<f64>, bool)>>,
     /// Listening time on the current song, for play history.
     listened: Mutex<(i64, f64, f64)>,
 }
@@ -102,7 +103,7 @@ pub struct Headless {
 impl Default for Headless {
     fn default() -> Self {
         let (tx, rx) = channel();
-        Self { active: AtomicBool::new(false), state: Mutex::new(None), tx, rx: Mutex::new(Some(rx)), ack: AtomicBool::new(false), app_url: Mutex::new(None), listened: Mutex::new((0, 0.0, 0.0)) }
+        Self { active: AtomicBool::new(false), state: Mutex::new(None), tx, rx: Mutex::new(Some(rx)), ack: AtomicBool::new(false), geometry: Mutex::new(None), listened: Mutex::new((0, 0.0, 0.0)) }
     }
 }
 
@@ -242,15 +243,16 @@ pub fn unload(app: &AppHandle) {
         h.active.store(true, Relaxed);
         arm_next(&app);
         if let Some(w) = app.get_webview_window("main") {
-            if let Ok(u) = w.url() {
-                if u.scheme() != "about" {
-                    *h.app_url.lock() = Some(u);
+            let scale = w.scale_factor().unwrap_or(1.0);
+            if let (Ok(size), Ok(pos)) = (w.inner_size(), w.outer_position()) {
+                if size.width > 0 {
+                    *h.geometry.lock() = Some((size.to_logical(scale), pos.to_logical(scale), w.is_maximized().unwrap_or(false)));
                 }
             }
-            if let Ok(blank) = Url::parse("about:blank") {
-                let _ = w.navigate(blank);
-            }
+            let _ = w.destroy();
         }
+        let _ = s.db.lock().execute_batch("PRAGMA shrink_memory");
+        crate::resources::release();
         log::info!("interface unloaded; playing from the tray");
     });
 }
@@ -262,13 +264,42 @@ pub fn ack(app: &AppHandle) {
     }
 }
 
-/// Reload the interface if it was unloaded (called when the window is shown again).
-pub fn restore(app: &AppHandle) {
-    let Some(h) = app.try_state::<Headless>() else { return };
-    let url = h.app_url.lock().take();
-    if let (Some(w), Some(u)) = (app.get_webview_window("main"), url) {
-        let _ = w.navigate(u);
+/// Open the interface again if it was closed (called when the window is shown). Returns true when
+/// a new window is on its way. Built on its own thread: creating a WebView from an event handler
+/// or a synchronous command deadlocks on Windows.
+pub fn restore(app: &AppHandle) -> bool {
+    static BUILDING: AtomicBool = AtomicBool::new(false);
+    if app.get_webview_window("main").is_some() {
+        return false;
     }
+    if BUILDING.swap(true, Relaxed) {
+        return true;
+    }
+    let app = app.clone();
+    std::thread::spawn(move || {
+        let built = app
+            .config()
+            .app
+            .windows
+            .iter()
+            .find(|w| w.label == "main")
+            .ok_or_else(|| "no main window in the configuration".to_string())
+            .and_then(|c| {
+                let mut b = WebviewWindowBuilder::from_config(&app, c).map_err(|e| e.to_string())?;
+                if let Some((size, pos, max)) = *app.state::<Headless>().geometry.lock() {
+                    b = b.center().inner_size(size.width, size.height).position(pos.x, pos.y).maximized(max);
+                }
+                b.build().map_err(|e| e.to_string())
+            });
+        BUILDING.store(false, Relaxed);
+        match built {
+            Ok(w) => {
+                let _ = w.set_focus();
+            }
+            Err(e) => log::error!("could not reopen the window: {e}"),
+        }
+    });
+    true
 }
 
 /// The reloaded interface takes the queue back. `None` when nothing was unloaded.

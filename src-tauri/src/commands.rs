@@ -1075,6 +1075,8 @@ pub fn open_mini(app: &AppHandle, on_top: bool) -> AppResult<()> {
         .always_on_top(on_top)
         .skip_taskbar(false)
         .shadow(true)
+        // Every window must use the same WebView2 options, or the second one fails to open.
+        .additional_browser_args(app.config().app.windows.first().and_then(|w| w.additional_browser_args.as_deref()).unwrap_or_default())
         .build()
         .map_err(|e| AppError::msg(e.to_string()))?;
     Ok(())
@@ -1102,6 +1104,12 @@ pub fn mini_set_on_top(app: AppHandle, on_top: bool) {
 #[tauri::command]
 pub fn window_show_main(app: AppHandle) {
     crate::show_main(&app);
+}
+
+/// The interface itself is (or stops) playing, so the tray must not close it.
+#[tauri::command]
+pub fn ui_playing(s: S, on: bool) {
+    s.ui_playing.store(on, Relaxed);
 }
 
 #[tauri::command]

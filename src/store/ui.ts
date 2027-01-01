@@ -91,7 +91,7 @@ const DEFAULTS: Settings = {
   visualiserMode: "bars",
   visualiserEnabled: true,
   closeToTray: true,
-  trayUnload: false,
+  trayUnload: true,
   autoUpdate: true,
   startMinimized: false,
   gamingHideWindow: true,

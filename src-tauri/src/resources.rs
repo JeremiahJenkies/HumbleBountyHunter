@@ -23,6 +23,11 @@ pub struct Resources {
 
 static SYS: Mutex<Option<System>> = Mutex::new(None);
 
+/// Forget the process list (a megabyte or so) when nobody is looking at it.
+pub fn release() {
+    *SYS.lock() = None;
+}
+
 /// Processes started (directly or indirectly) by `root`.
 pub fn descendants(parents: &HashMap<u32, u32>, root: u32) -> HashSet<u32> {
     let mut children: HashMap<u32, Vec<u32>> = HashMap::new();

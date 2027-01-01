@@ -631,6 +631,7 @@ mod tape_tests {
         }
         assert!(p.renderer.has_tapes(), "delivered by the decoder thread");
         p.params.set_by_name("delayMix", 0.0);
+        p.renderer.blocking = true; // wait for the decoder: only sounding audio counts
         for _ in 0..(26 * 100) { p.render(&mut out); }
         assert!(!p.renderer.has_tapes(), "returned after 20 unused seconds");
         let _ = std::fs::remove_file(&wav);

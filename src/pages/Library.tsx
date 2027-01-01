@@ -5,7 +5,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { api, on, type Album, type Artist, type Genre, type HistoryEntry, type Playlist, type PlaylistEntry, type ScanProgress, type TrackQuery } from "../lib/api";
 import { EQ_PRESETS, fmtAgo, fmtLong, fmtSpeed, fmtTime, SPEED_PRESETS } from "../lib/format";
 import { activeEq } from "../lib/packs";
-import { allPacks } from "./ViralAudio";
+import { allPacks } from "../lib/applyPack";
 import { usePlayer } from "../store/player";
 import { toast, useUi } from "../store/ui";
 import { TrackList, usePagedTracks } from "../components/TrackList";

@@ -171,7 +171,7 @@ pub fn open(path: &Path) -> AppResult<Connection> {
          PRAGMA synchronous = NORMAL;
          PRAGMA foreign_keys = ON;
          PRAGMA temp_store = MEMORY;
-         PRAGMA cache_size = -16000;
+         PRAGMA cache_size = -2000;
          PRAGMA busy_timeout = 5000;",
     )?;
     migrate(&conn)?;

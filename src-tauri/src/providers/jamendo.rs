@@ -79,7 +79,7 @@ impl Jamendo {
         let v: Value = resp.json().await.map_err(|e| AppError::msg(format!("Jamendo sent an unreadable reply ({status}): {e}")))?;
         let out = results(&v)?;
         let mut c = self.cache.lock();
-        if c.len() > 200 {
+        if c.len() >= 24 {
             c.clear();
         }
         c.insert(key, (Instant::now(), v));

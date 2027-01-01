@@ -60,6 +60,15 @@ for (const arg of process.argv.slice(2)) {
     await page.evaluate(() => window.__TAURI_INTERNALS__.invoke("plugin:window|close", { label: "main" })).catch(() => {});
     await wait(15000);
     r.tray = await sample(child.pid);
+    // Open it again from the tray: a second launch shows the running app.
+    const t0 = Date.now();
+    spawn(exe, [], { stdio: "ignore" });
+    for (let i = 0; i < 20 && !r.reopened; i++) {
+      await wait(500);
+      const b2 = await chromium.connectOverCDP(`http://127.0.0.1:${port}`).catch(() => null);
+      const pg = b2?.contexts()[0]?.pages().find((x) => !x.url().startsWith("about"));
+      if (pg && (await pg.locator("nav").count().catch(() => 0))) r.reopened = `${Date.now() - t0} ms, ${(await pg.evaluate(() => window.__TAURI_INTERNALS__.invoke("player_status"))).state}`;
+    }
     r.errors = errors.slice(0, 5);
   } catch (e) { r.error = String(e).slice(0, 300); }
   try { execFileSync("taskkill", ["/PID", String(child.pid), "/T", "/F"], { stdio: "ignore" }); } catch { /* already gone */ }
@@ -68,6 +77,6 @@ for (const arg of process.argv.slice(2)) {
   console.log(JSON.stringify(r, null, 1));
 }
 const f = (x) => (x ? `${x.total.toFixed(0)} (${x.app.toFixed(0)})` : "–");
-const md = ["| Version | Idle | Playing | After visiting 6 pages | Tray, playing |", "|---|---|---|---|---|", ...rows.map((r) => `| ${r.label} | ${f(r.idle)} | ${f(r.playing)} | ${f(r.browsed)} | ${f(r.tray)} |`), "", "MB of private memory for all processes together (app process alone in brackets)."].join("\n");
+const md = ["| Version | Idle | Playing | After visiting 6 pages | Tray, playing | Reopened from tray |", "|---|---|---|---|---|---|", ...rows.map((r) => `| ${r.label} | ${f(r.idle)} | ${f(r.playing)} | ${f(r.browsed)} | ${f(r.tray)} | ${r.reopened ?? "no"} |`), "", "MB of private memory for all processes together (app process alone in brackets)."].join("\n");
 console.log(md);
 if (process.env.GITHUB_STEP_SUMMARY) appendFileSync(process.env.GITHUB_STEP_SUMMARY, md + "\n");
