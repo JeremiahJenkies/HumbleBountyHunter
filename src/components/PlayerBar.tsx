@@ -1,11 +1,11 @@
 // Bottom transport bar with progress, volume, speed and queue.
 import { AudioLines, Heart, ListOrdered, Loader2, Maximize2, Pause, Play, Repeat, Repeat1, Shuffle, SkipBack, SkipForward, Volume1, Volume2, VolumeX } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { lazy, Suspense, useEffect, useRef, useState } from "react";
 import { fmtSpeed, fmtTime } from "../lib/format";
 import { livePosition, usePlayer } from "../store/player";
 import { useUi } from "../store/ui";
 import { Artwork, Badge, Slider, Toggle } from "./ui";
-import { SoundPresets } from "../pages/NowPlaying";
+const SoundPresets = lazy(() => import("../pages/NowPlaying").then((m) => ({ default: m.SoundPresets })));
 
 export function useLivePosition(fps = 30): number {
   const [p, setP] = useState(() => livePosition());
@@ -223,7 +223,7 @@ function SpeedPill() {
               <p className="mt-2 text-[11px] text-white/40">{preserve ? "Key stays the same at any speed." : "Off: pitch rises and falls with speed, like a record."}</p>
               <div className="mt-3 border-t border-white/[0.07] pt-3">
                 <div className="label mb-2">Presets</div>
-                <SoundPresets compact />
+                <Suspense fallback={null}><SoundPresets compact /></Suspense>
               </div>
             </>
           )}

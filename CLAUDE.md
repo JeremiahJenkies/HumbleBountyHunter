@@ -51,11 +51,24 @@ phase is current before starting work.
   no caching/redistribution unless the licence and API terms allow it.
 - SoundCloud: respect API approval, streaming and storage restrictions.
 
+- Spotify: official Web API and Web Playback SDK only. Never process, record, download or mix its
+  audio with other sources; always credit it with a link back.
+- Downloads only from sources that permit them (`downloads.rs`); keep refusing streaming sites.
+
 ## Design
 
 Premium glassmorphism: deep navy/charcoal backgrounds, purple–cyan–teal gradients, translucent
 panels, subtle borders, smooth subtle motion. Match existing pages (`.glass`, `.chip`, `.btn`,
 `section-title`, `grad-text`).
+
+To make a theme or loading animation, follow `docs/THEMES.md`. Inject theme CSS only through
+`setSheet` (the security policy blocks `<style>` tags).
+
+## Memory
+
+Keep the tray at about 15 MB and the engine under 4 MB while playing. No always-on buffers for
+optional features, no unbounded caches, no polling while hidden. Measure with the benchmarks above
+before and after (`docs/SONORA_ROADMAP.md`, 0.6.0).
 
 ## Checks before reporting
 

@@ -26,15 +26,14 @@ pub struct Jamendo {
     cache: Mutex<HashMap<String, (Instant, Value)>>,
 }
 
-/// Search sort orders the UI offers, mapped to Jamendo's `order` values.
-pub fn order_param(sort: &str) -> &'static str {
-    match sort {
-        "popular_week" => "popularity_week",
-        "popular_month" => "popularity_month",
-        "popular" => "popularity_total",
-        "newest" => "releasedate_desc",
-        "listens" => "listens_week",
-        _ => "relevance",
+/// Jamendo's `order` value for a UI sort. `None` = leave it to the API (best match).
+/// Each endpoint names its date field differently.
+pub fn order_param(kind: &str, sort: &str) -> Option<&'static str> {
+    match (sort, kind) {
+        ("popular", _) => Some("popularity_total"),
+        ("newest", "artists") => Some("joindate_desc"),
+        ("newest", _) => Some("releasedate_desc"),
+        _ => None,
     }
 }
 
@@ -80,7 +79,7 @@ impl Jamendo {
         let v: Value = resp.json().await.map_err(|e| AppError::msg(format!("Jamendo sent an unreadable reply ({status}): {e}")))?;
         let out = results(&v)?;
         let mut c = self.cache.lock();
-        if c.len() > 200 {
+        if c.len() >= 24 {
             c.clear();
         }
         c.insert(key, (Instant::now(), v));
@@ -100,6 +99,26 @@ impl Jamendo {
     /// Check a client id by making one small request with it.
     pub async fn verify(&self) -> AppResult<()> {
         self.get("tracks", &[("limit", "1".into())]).await.map(|_| ())
+    }
+
+    /// The download address and details of a track, if its artist allows downloads.
+    pub async fn download_info(&self, id: &str) -> AppResult<(String, crate::convert::Meta)> {
+        let r = self.get("tracks", &[("id", id.to_string()), ("include", "licenses".into()), ("audiodlformat", "mp32".into())]).await?;
+        let v = r.first().ok_or_else(|| AppError::msg("Jamendo doesn't have this track any more."))?;
+        let url = s(&v["audiodownload"]).filter(|_| v["audiodownload_allowed"].as_bool() == Some(true)).ok_or_else(|| AppError::msg("The artist doesn't allow downloads of this track."))?;
+        let t = map_track(v).ok_or_else(|| AppError::msg("Jamendo sent incomplete track details."))?;
+        Ok((
+            url,
+            crate::convert::Meta {
+                title: Some(t.title),
+                artist: t.artist.clone(),
+                album: t.album,
+                album_artist: t.artist,
+                track_no: v["position"].as_u64().map(|n| n as u32),
+                year: t.release_date.and_then(|d| d.get(..4).and_then(|y| y.parse().ok())),
+                comment: Some(format!("{}. {}", t.licence.label, t.source_url.unwrap_or_default())),
+            },
+        ))
     }
 
     pub async fn download_to(&self, url: &str, path: &std::path::Path) -> AppResult<()> {
@@ -239,6 +258,14 @@ mod tests {
         assert!(b.artist.is_none() && b.album.is_none() && b.artwork.is_none() && b.duration.is_none() && b.genre.is_none());
         assert_eq!(b.availability, "unavailable");
         assert!(!b.licence.modification_allowed(), "ND tracks must play unmodified");
+    }
+
+    #[test]
+    fn sort_orders_match_each_endpoint() {
+        assert_eq!(order_param("tracks", "popular"), Some("popularity_total"));
+        assert_eq!(order_param("albums", "newest"), Some("releasedate_desc"));
+        assert_eq!(order_param("artists", "newest"), Some("joindate_desc"));
+        assert_eq!(order_param("tracks", "relevance"), None);
     }
 
     #[test]

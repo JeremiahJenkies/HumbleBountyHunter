@@ -1,11 +1,12 @@
 // Tracks from any provider: shelves (Discover) and rows (Search). Every external track shows
 // its provider, licence and a credit + link to its page, as the providers' terms require.
 import { openUrl } from "@tauri-apps/plugin-opener";
-import { ExternalLink, ListPlus, Lock, Play } from "lucide-react";
+import { invoke } from "@tauri-apps/api/core";
+import { Download, ExternalLink, ListPlus, Lock, Play } from "lucide-react";
 import { api, type UnifiedTrack } from "../lib/api";
 import { fmtTime } from "../lib/format";
 import { usePlayer } from "../store/player";
-import { toast } from "../store/ui";
+import { toast, useUi } from "../store/ui";
 import { Artwork, Badge, ScrollRow } from "./ui";
 
 export function ProviderBadge({ t }: { t: Pick<UnifiedTrack, "providerId" | "providerName"> }) {
@@ -77,7 +78,7 @@ export function UnifiedRows({ tracks }: { tracks: UnifiedTrack[] }) {
         const on = current && t.libraryId === current.id;
         return (
           <div key={t.id} onDoubleClick={() => canPlay(t) && play(tracks, i)}
-            className={`group grid grid-cols-[44px_minmax(0,1.6fr)_minmax(0,1fr)_auto_56px_72px] items-center gap-3 rounded-xl px-2 py-2 transition hover:bg-white/[0.04] ${canPlay(t) ? "" : "opacity-45"} ${on ? "bg-accent/10" : ""}`}>
+            className={`group grid grid-cols-[44px_minmax(0,1.6fr)_minmax(0,1fr)_auto_56px_104px] items-center gap-3 rounded-xl px-2 py-2 transition hover:bg-white/[0.04] ${canPlay(t) ? "" : "opacity-45"} ${on ? "bg-accent/10" : ""}`}>
             <Artwork src={t.artwork} title={t.title} size={44} rounded="rounded-lg" />
             <div className="min-w-0">
               <div className={`truncate text-[13.5px] font-medium ${on ? "text-accent2" : ""}`}>{t.title}</div>
@@ -95,6 +96,7 @@ export function UnifiedRows({ tracks }: { tracks: UnifiedTrack[] }) {
             <div className="flex justify-end gap-0.5 opacity-0 transition group-hover:opacity-100">
               {canPlay(t) && <button className="icon-btn h-8 w-8" aria-label={`Play ${t.title}`} onClick={() => play(tracks, i)}><Play className="h-3.5 w-3.5" fill="currentColor" /></button>}
               {canPlay(t) && <button className="icon-btn h-8 w-8" aria-label={`Queue ${t.title}`} onClick={() => enqueue(t)}><ListPlus className="h-3.5 w-3.5" /></button>}
+              {t.providerId === "jamendo" && t.licence.downloadAllowed && <button className="icon-btn h-8 w-8" aria-label={`Download ${t.title}`} title="The artist allows downloads: save it to your music folder" onClick={() => invoke("jamendo_download", { extId: t.extId, title: t.title, format: useUi.getState().settings.downloadFormat }).then(() => toast(`Getting “${t.title}”. See Get Music for progress.`, "success")).catch((e) => toast(String(e), "error"))}><Download className="h-3.5 w-3.5" /></button>}
               {t.sourceUrl && <button className="icon-btn h-8 w-8" aria-label={`Open ${t.title} on ${t.providerName}`} title={t.attribution ?? undefined} onClick={() => openUrl(t.sourceUrl!)}><ExternalLink className="h-3.5 w-3.5" /></button>}
             </div>
           </div>

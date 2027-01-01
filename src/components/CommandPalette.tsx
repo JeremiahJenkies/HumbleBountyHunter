@@ -21,6 +21,8 @@ const PAGES: [string, Route, string?][] = [
   ["Favourites", { name: "favourites" }, "liked hearts"],
   ["Recently Played", { name: "recent" }, "history"],
   ["Viral Audio", { name: "viral" }, "audio packs presets tiktok slowed reverb"],
+  ["Get Music", { name: "getmusic" }, "download convert organise flac mp3 free"],
+  ["Spotify", { name: "spotify" }, "premium connect"],
   ["Equalizer", { name: "equalizer" }, "eq bass treble"],
   ["Wrapped", { name: "wrapped" }, "stats minutes"],
   ["TikTok Favourites", { name: "tiktok" }],

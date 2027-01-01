@@ -1,7 +1,7 @@
 // Window title bar and navigation sidebar.
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import {
-  Clock, Cloud, Compass, Download, Gamepad2, Heart, Home, Library, ListMusic, Minus, PictureInPicture2, Search, Settings, SlidersHorizontal, Sparkles, Music2, Gift, Square, X,
+  Clock, Cloud, Compass, Download, Gamepad2, Heart, Home, Library, ListMusic, Minus, PictureInPicture2, Radio, Search, Settings, SlidersHorizontal, Sparkles, Music2, Gift, Square, X,
 } from "lucide-react";
 import { useEffect, useId, useRef, useState } from "react";
 import { api, isTauri, type Playlist } from "../lib/api";
@@ -142,6 +142,8 @@ const NAV: { route: Route; label: string; icon: typeof Home }[] = [
   { route: { name: "home" }, label: "Home", icon: Home },
   { route: { name: "discover" }, label: "Discover", icon: Compass },
   { route: { name: "library" }, label: "Local Library", icon: Library },
+  { route: { name: "spotify" }, label: "Spotify", icon: Radio },
+  { route: { name: "getmusic" }, label: "Get Music", icon: Download },
   { route: { name: "soundcloud" }, label: "SoundCloud", icon: Cloud },
   { route: { name: "playlists" }, label: "Playlists", icon: ListMusic },
   { route: { name: "favourites" }, label: "Favourites", icon: Heart },
@@ -157,6 +159,7 @@ export function Sidebar() {
   const { route, go, libraryVersion } = useUi();
   const [playlists, setPlaylists] = useState<Playlist[]>([]);
   const current = usePlayer((s) => s.current);
+  const appMode = useUi((s) => s.settings.appMode);
 
   useEffect(() => {
     api.playlists().then(setPlaylists).catch(() => {});
@@ -175,7 +178,7 @@ export function Sidebar() {
 
   return (
     <nav className="flex w-[232px] shrink-0 flex-col gap-0.5 overflow-hidden px-3 pb-3" aria-label="Main">
-      {NAV.map(({ route: r, label, icon: Icon }) => (
+      {NAV.filter((n) => n.route.name !== "spotify" || appMode === "spotify").map(({ route: r, label, icon: Icon }) => (
         <button
           key={label}
           onClick={() => go(r)}

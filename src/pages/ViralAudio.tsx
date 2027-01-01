@@ -3,27 +3,16 @@
 import { AudioLines, Check, Disc3, Heart, Link2, Pause, RotateCcw, Save, Search, Sparkles, Trash2 } from "lucide-react";
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { api, type AudioParams, type Playlist } from "../lib/api";
-import { BUILTIN_PACKS, usePackUi, matchPack, PACK_CATEGORIES, packParams, snapshotPack, type AudioPack } from "../lib/packs";
+import { activeEq, BUILTIN_PACKS, usePackUi, matchPack, PACK_CATEGORIES, snapshotPack, type AudioPack } from "../lib/packs";
+import { applyPack } from "../lib/applyPack";
 import { usePlayer } from "../store/player";
 import { toast, useUi } from "../store/ui";
 import { PageHeader, Slider, Toggle } from "../components/ui";
 
-/** Which pack was last chosen and at what intensity (kept while the app runs). */
-export { usePackUi };
-
-export function allPacks(): AudioPack[] {
-  return [...useUi.getState().settings.customPacks, ...BUILTIN_PACKS];
-}
-
-export function applyPack(pack: AudioPack, intensity = 1) {
-  usePackUi.setState({ packId: pack.id, intensity });
-  usePlayer.getState().setParams({ ...packParams(pack, intensity), bypass: false });
-}
-
 /** Short labels for what a pack changes. */
-function packTags(p: AudioPack["params"]): string[] {
+function packTags({ params: p, eq }: AudioPack): string[] {
   const n = (k: keyof AudioParams) => (typeof p[k] === "number" ? (p[k] as number) : null);
-  const t: string[] = [];
+  const t: string[] = eq ? ["EQ"] : [];
   const speed = n("speed");
   if (speed != null && speed !== 1) t.push(`${speed.toFixed(2)}x`);
   const st = n("semitones");
@@ -86,11 +75,12 @@ export function ViralAudioPage() {
 
   const saveCustom = (name: string) => {
     const id = `custom-${Date.now().toString(36)}`;
-    const pack: AudioPack = { id, name, category: "My packs", desc: current ? `Based on ${current.name}` : "Custom sound", params: snapshotPack(params), custom: true, basedOn: current?.id };
+    const eq = activeEq(params);
+    const pack: AudioPack = { id, name, category: "My packs", ...(eq ? { eq } : {}), desc: current ? `Based on ${current.name}` : "Custom sound", params: snapshotPack(params), custom: true, basedOn: current?.id };
     setSetting("customPacks", [pack, ...settings.customPacks]);
     usePackUi.setState({ packId: id, intensity: 1 });
     setSaving(null);
-    toast(`Saved “${name}”`, "info", 2000);
+    toast(`Saved “${name}”${eq ? " with your equalizer" : ""}`, "info", 2000);
   };
   const deleteCustom = (id: string) => {
     setSetting("customPacks", settings.customPacks.filter((p) => p.id !== id));
@@ -182,7 +172,7 @@ export function ViralAudioPage() {
                   </div>
                   <div className="mt-0.5 text-[12px] leading-snug text-white/45">{p.desc}</div>
                   <div className="mt-3 flex flex-wrap gap-1">
-                    {packTags(p.params).map((t) => <span key={t} className="rounded-full bg-white/[0.06] px-2 py-0.5 text-[10.5px] text-white/60">{t}</span>)}
+                    {packTags(p).map((t) => <span key={t} className="rounded-full bg-white/[0.06] px-2 py-0.5 text-[10.5px] text-white/60">{t}</span>)}
                   </div>
                   {Object.values(settings.playlistPacks).includes(p.id) && <Link2 className="absolute bottom-3 right-3 h-3.5 w-3.5 text-accent2" aria-label="Linked to a playlist" />}
                 </div>

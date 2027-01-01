@@ -11,6 +11,8 @@ export interface AudioPack {
   category: string;
   desc: string;
   params: Partial<Record<keyof AudioParams, number | boolean>>;
+  /** 10-band graphic EQ that belongs to this sound. Without it the listener's own EQ is kept. */
+  eq?: number[];
   /** Set on user-made packs. */
   custom?: boolean;
   /** Built-in pack a custom pack was made from. */
@@ -75,6 +77,7 @@ export function snapshotPack(params: AudioParams): AudioPack["params"] {
 /** Which pack (if any) the current sound matches at full intensity. */
 export function matchPack(params: AudioParams, packs: AudioPack[]): string | null {
   for (const pack of packs) {
+    if (pack.eq && !sameEq(params, pack.eq)) continue;
     const want = packParams(pack, 1) as Record<string, unknown>;
     const ok = PACK_KEYS.every((k) => {
       const a = (params as unknown as Record<string, unknown>)[k];
@@ -86,37 +89,101 @@ export function matchPack(params: AudioParams, packs: AudioPack[]): string | nul
   return null;
 }
 
+// ---------------------------------------------------------------- equaliser in packs
+
+const EQ_KEYS = ["eq", "eqEnabled", "eqParametric"] as const;
+type EqState = Pick<AudioParams, (typeof EQ_KEYS)[number]>;
+const eqOf = (p: AudioParams): EqState => ({ eq: p.eq, eqEnabled: p.eqEnabled, eqParametric: p.eqParametric });
+const sameBands = (a: number[], b: number[]) => a.length === b.length && a.every((x, i) => Math.abs(x - b[i]) < 0.05);
+const sameEq = (p: AudioParams, bands: number[]) => p.eqEnabled && !p.eqParametric && sameBands(p.eq, bands);
+const graphicEq = (bands: number[]): EqState => ({ eq: bands, eqEnabled: true, eqParametric: false });
+
+/** The graphic EQ in use, or null when it is off, flat or parametric (used when saving sounds). */
+export function activeEq(p: AudioParams): number[] | null {
+  return p.eqEnabled && !p.eqParametric && p.eq.some((v) => Math.abs(v) >= 0.05) ? [...p.eq] : null;
+}
+
+/** Small state kept across restarts and tray-only mode, so the listener's own sound always comes back. */
+function kept<T>(key: string) {
+  let mem: T | null = null;
+  try { mem = JSON.parse(localStorage.getItem(key) ?? "null"); } catch { /* not available: memory only */ }
+  return {
+    get: () => mem,
+    set(v: T | null) {
+      mem = v;
+      try { if (v) localStorage.setItem(key, JSON.stringify(v)); else localStorage.removeItem(key); } catch { /* memory only */ }
+    },
+  };
+}
+
+/** The listener's own EQ while a pack's EQ is in use. */
+const ownEq = kept<{ own: EqState; applied: number[] }>("hbh.ownEq");
+
+/** Put the listener's own EQ back, unless they have changed the pack's EQ since. */
+function restoreEq(cur: AudioParams): Partial<AudioParams> {
+  const o = ownEq.get();
+  ownEq.set(null);
+  return o && sameEq(cur, o.applied) ? o.own : {};
+}
+
+/** Everything to set when `pack` replaces the current sound `cur`, including its EQ if it has one. */
+export function packChange(pack: AudioPack, intensity: number, cur: AudioParams): Partial<AudioParams> {
+  const change = { ...packParams(pack, intensity), ...restoreEq(cur) };
+  if (!pack.eq) return change;
+  const applied = pack.eq.map((v) => Math.max(-12, Math.min(12, v * intensity)));
+  ownEq.set({ own: eqOf({ ...cur, ...change }), applied });
+  return { ...change, ...graphicEq(applied) };
+}
+
 // ---------------------------------------------------------------- playlist-linked sounds
 
 export interface PlayContext { playlistId?: number }
+/** What a playlist can be linked to. Speed and EQ override the pack's. */
+export interface PlaylistLink { pack?: AudioPack | null; eq?: number[] | null; speed?: number | null; label: string }
 
 type Hooks = {
   getParams: () => AudioParams;
   setParams: (p: Partial<AudioParams>) => void;
-  linkFor: (playlistId: number) => AudioPack | null;
+  linkFor: (playlistId: number) => PlaylistLink | null;
   notify: (msg: string) => void;
 };
+type PackChoice = { packId: string | null; intensity: number };
 let hooks: Hooks | null = null;
-let linked: { playlistId: number; saved: Partial<AudioParams> } | null = null;
+const linked = kept<{ playlistId: number; saved: Partial<AudioParams>; pack: PackChoice }>("hbh.playlistSound");
 
 export function registerPackHooks(h: Hooks) {
   hooks = h;
 }
 
-/** Apply a playlist's linked pack when it starts; restore the previous sound when leaving it. */
+/** Apply a playlist's linked sound when it starts; restore the previous sound when leaving it. */
 export function onPlayContext(ctx: PlayContext | null) {
   if (!hooks) return;
-  const pack = ctx?.playlistId != null ? hooks.linkFor(ctx.playlistId) : null;
-  if (pack && ctx?.playlistId != null) {
-    if (linked?.playlistId === ctx.playlistId) return;
-    const cur = hooks.getParams();
-    const saved = linked?.saved ?? Object.fromEntries(PACK_KEYS.map((k) => [k, cur[k]]));
-    linked = { playlistId: ctx.playlistId, saved };
-    hooks.setParams(packParams(pack));
-    usePackUi.setState({ packId: pack.id, intensity: 1 });
-    hooks.notify(`Playlist sound: ${pack.name}`);
-  } else if (linked) {
-    hooks.setParams(linked.saved);
-    linked = null;
+  const was = linked.get();
+  const link = ctx?.playlistId != null ? hooks.linkFor(ctx.playlistId) : null;
+  if (link && was?.playlistId === ctx!.playlistId) return;
+  if (!link && !was) return;
+
+  // Start from the sound the listener had before any linked playlist.
+  const now = hooks.getParams();
+  const undo: Partial<AudioParams> = was ? { ...restoreEq(now), ...was.saved } : {};
+  const base = { ...now, ...undo };
+  const choice = was?.pack ?? { ...usePackUi.getState() };
+  if (!link) {
+    linked.set(null);
+    hooks.setParams(undo);
+    usePackUi.setState(choice);
+    return;
   }
+  const change: Partial<AudioParams> = {
+    ...undo,
+    ...(link.pack ? packParams(link.pack) : {}),
+    ...(link.speed != null ? { speed: link.speed } : {}),
+  };
+  const eq = link.eq ?? link.pack?.eq;
+  if (eq) Object.assign(change, graphicEq(eq));
+  const saved = Object.fromEntries([...PACK_KEYS, ...(eq ? EQ_KEYS : [])].map((k) => [k, base[k]]));
+  linked.set({ playlistId: ctx!.playlistId!, saved, pack: choice });
+  hooks.setParams(change);
+  usePackUi.setState(link.pack ? { packId: link.pack.id, intensity: 1 } : choice);
+  hooks.notify(`Playlist sound: ${link.label}`);
 }

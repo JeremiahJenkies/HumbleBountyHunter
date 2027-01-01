@@ -229,6 +229,8 @@ export function usePagedTracks(fetchPage: (offset: number, limit: number) => Pro
         setRows((m) => {
           const n = new Map(m);
           p.rows.forEach((r, i) => n.set(off + i, r));
+          // Keep only the pages around what's on screen; the rest load again when scrolled to.
+          if (n.size > 1200) for (const k of n.keys()) if (Math.abs(k - off) > 600) { n.delete(k); inflight.current.delete(Math.floor(k / 200) * 200); }
           return n;
         });
       });

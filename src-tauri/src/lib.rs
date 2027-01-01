@@ -9,6 +9,9 @@ mod soundcloud;
 pub mod providers;
 mod watcher;
 mod stats;
+mod convert;
+mod downloads;
+mod spotify;
 mod discord;
 mod smart;
 mod remote;
@@ -40,6 +43,8 @@ pub struct AppState {
     pub engine: Engine,
     pub sc: soundcloud::SoundCloud,
     pub jamendo: providers::jamendo::Jamendo,
+    pub spotify: spotify::Spotify,
+    pub jobs: downloads::Jobs,
     /// Folder watcher control (None when watching is off).
     pub watch_tx: Mutex<Option<std::sync::mpsc::Sender<watcher::WatchCmd>>>,
     pub discord: Mutex<std::sync::mpsc::Sender<discord::Msg>>,
@@ -50,6 +55,8 @@ pub struct AppState {
     pub main_visible: AtomicBool,
     pub viz_wanted: AtomicBool,
     pub quitting: AtomicBool,
+    /// The interface itself is playing (Spotify in the app): don't close it in the tray.
+    pub ui_playing: AtomicBool,
     pub shortcut_map: Mutex<std::collections::HashMap<u32, String>>,
 }
 
@@ -110,6 +117,7 @@ pub fn show_main(app: &tauri::AppHandle) {
         let _ = w.unminimize();
         let _ = w.show();
         let _ = w.set_focus();
+        set_low_memory(&w, false);
     }
     if let Some(s) = app.try_state::<AppState>() {
         s.main_visible.store(true, Relaxed);
@@ -117,15 +125,30 @@ pub fn show_main(app: &tauri::AppHandle) {
     }
 }
 
+/// Ask WebView2 to drop caches and keep its memory low while nobody can see the window.
+pub fn set_low_memory(w: &tauri::WebviewWindow, low: bool) {
+    #[cfg(windows)]
+    let _ = w.with_webview(move |wv| unsafe {
+        use webview2_com::Microsoft::Web::WebView2::Win32::{ICoreWebView2_19, COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_LOW, COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_NORMAL};
+        use windows_core::Interface;
+        if let Ok(c) = wv.controller().CoreWebView2().and_then(|c| c.cast::<ICoreWebView2_19>()) {
+            let _ = c.SetMemoryUsageTargetLevel(if low { COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_LOW } else { COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_NORMAL });
+        }
+    });
+    #[cfg(not(windows))]
+    let _ = (w, low);
+}
+
 pub fn hide_main(app: &tauri::AppHandle) {
     if let Some(w) = app.get_webview_window("main") {
         let _ = w.hide();
+        set_low_memory(&w, true);
     }
     if let Some(s) = app.try_state::<AppState>() {
         s.main_visible.store(false, Relaxed);
         s.refresh_visualiser();
         // Tray-only playback: unload the interface to free its memory; music keeps playing.
-        if s.setting_bool("trayUnload", false) {
+        if s.setting_bool("trayUnload", true) && !s.ui_playing.load(Relaxed) {
             headless::unload(app);
         }
     }
@@ -191,6 +214,8 @@ pub fn run() {
             );
 
             let jamendo_id = db::setting_get(&conn, "jamendoClientId").ok().flatten().and_then(|v| v.as_str().map(String::from));
+            let spotify_id = db::setting_get(&conn, "spotifyClientId").ok().flatten().and_then(|v| v.as_str().map(String::from));
+            downloads::clean_up(&data_dir);
             // Streamed audio is only buffered while it plays; clear anything left from last run.
             let _ = std::fs::remove_dir_all(cache_dir.join("stream-buffer"));
             let state = AppState {
@@ -199,6 +224,8 @@ pub fn run() {
                 art_dir: cache_dir.join("artwork"),
                 sc: soundcloud::SoundCloud::new(cache_dir.clone()),
                 jamendo: providers::jamendo::Jamendo::new(jamendo_id),
+                spotify: spotify::Spotify::new(spotify_id),
+                jobs: Default::default(),
                 watch_tx: Mutex::new(None),
                 discord: Mutex::new(discord::spawn()),
                 remote: Mutex::new(None),
@@ -211,6 +238,7 @@ pub fn run() {
                 main_visible: AtomicBool::new(true),
                 viz_wanted: AtomicBool::new(true),
                 quitting: AtomicBool::new(false),
+                ui_playing: AtomicBool::new(false),
                 shortcut_map: Mutex::new(Default::default()),
             };
             commands::restore_audio_settings(&state);
@@ -245,12 +273,16 @@ pub fn run() {
                 let _ = st.discord.lock().send(discord::Msg::Configure { enabled: st.setting_bool("discordEnabled", false), app_id: id });
             }
 
+            // A plain hidden window for the Windows media overlay, so the interface can close.
+            #[cfg(windows)]
+            tauri::window::WindowBuilder::new(app, "media").title("HumbleBountyHunter").inner_size(1.0, 1.0).visible(false).skip_taskbar(true).build()?;
             tray::build(&handle)?;
             shortcuts::apply_saved(&handle);
             commands::import_starter_collection(&handle);
             loudness::spawn(handle.clone());
 
-            // Status ticker: 20 Hz while playing, idle otherwise.
+            // Status ticker: 4 Hz while someone is watching (the interface interpolates in between),
+            // once a second in the background.
             let tick = handle.clone();
             std::thread::Builder::new()
                 .name("sonora-status".into())
@@ -280,12 +312,13 @@ pub fn run() {
                             last_media_push = std::time::Instant::now();
                             media.send(media::Msg::State { playing, stopped: st.state == PlayState::Stopped, position: st.position });
                         }
-                        if playing || code != last_state {
+                        let watching = s.main_visible.load(Relaxed) || tick.get_webview_window("mini").is_some();
+                        if (playing && watching) || code != last_state {
                             let _ = tick.emit("player-status", commands::StatusPayload::from_status(&st, &s));
                             last_state = code;
                         }
                         drop(s);
-                        std::thread::sleep(Duration::from_millis(if playing { 50 } else { 200 }));
+                        std::thread::sleep(Duration::from_millis(if watching { 250 } else { 1000 }));
                     }
                 })?;
 
@@ -318,7 +351,11 @@ pub fn run() {
                     // Minimised windows report a 0x0 size on Windows.
                     let s = app.state::<AppState>();
                     let visible = size.width > 0 && size.height > 0 && window.is_visible().unwrap_or(true);
-                    s.main_visible.store(visible, Relaxed);
+                    if s.main_visible.swap(visible, Relaxed) != visible {
+                        if let Some(w) = app.get_webview_window("main") {
+                            set_low_memory(&w, !visible);
+                        }
+                    }
                     s.refresh_visualiser();
                 }
                 _ => {}
@@ -380,6 +417,22 @@ pub fn run() {
             commands::player_tape_stop,
             commands::providers_list,
             commands::jamendo_set_client_id,
+            commands::spotify_status,
+            commands::spotify_set_client_id,
+            commands::spotify_connect,
+            commands::spotify_disconnect,
+            commands::spotify_token,
+            commands::spotify_request,
+            commands::music_folder,
+            commands::jobs_list,
+            commands::jobs_cancel,
+            commands::jobs_clear,
+            commands::convert_start,
+            commands::archive_search,
+            commands::archive_item,
+            commands::archive_download,
+            commands::link_download,
+            commands::jamendo_download,
             commands::search_all,
             commands::search_suggest,
             commands::discover_sections,
@@ -402,6 +455,7 @@ pub fn run() {
             commands::player_ui_attach,
             commands::ui_unload_ready,
             commands::app_resources,
+            commands::ui_playing,
             commands::sc_status,
             commands::sc_set_credentials,
             commands::sc_connect,
@@ -423,8 +477,16 @@ pub fn run() {
             shortcuts::shortcuts_get,
             shortcuts::shortcuts_apply,
         ])
-        .run(tauri::generate_context!())
-        .expect("error while running HumbleBountyHunter");
+        .build(tauri::generate_context!())
+        .expect("error while running HumbleBountyHunter")
+        .run(|app, event| {
+            // Closing the interface in the tray leaves no visible window; keep playing.
+            if let tauri::RunEvent::ExitRequested { api, code: None, .. } = event {
+                if !app.state::<AppState>().quitting.load(Relaxed) {
+                    api.prevent_exit();
+                }
+            }
+        });
 }
 
 /// Minimal stderr logger (warnings and errors) without pulling in a logging framework.

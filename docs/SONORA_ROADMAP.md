@@ -15,6 +15,34 @@ IDs refer to `SONORA_MASTER_SPEC.md`.
 | 8 | Cross-device (local) | X1 LAN companion PWA (ALT-3), X2 LAN file sharing; **decision point**: hosted backend for accounts/sync/public profiles/Top listener (ALT-4) | 6, 7 | **DONE** (LAN); owner chose local-only, no server |
 | 9 | Polish & release | Windows test matrix, device-switching tests, installer + auto-update, UI refinements, 0.5.0 release | all | **DONE** (2026-12-15); manual matrix rows need real PCs |
 
+## 0.6.0: memory, two modes, downloads, themes
+
+- **Memory.** `scripts/bench/windows.mjs` (workflow "Memory benchmark") measures the real app on
+  Windows; `cargo run --release --example memory` measures the engine's heap. Tray-only mode now
+  destroys the WebView (`headless.rs`); media keys live on a small hidden window of their own.
+  Echo/reverse/glitch buffers are lent to the audio thread by the decoder thread only while used
+  (`fx::Tapes`). Embedded covers are hidden from the decoder (`lean.rs`).
+- **Modes.** `appMode` is asked once (`Welcome.tsx`). Spotify (`spotify.rs`, `store/spotify.ts`)
+  uses the listener's own client ID with PKCE, and Spotify's Web Playback SDK or a Connect device.
+  Spotify audio never reaches the engine and is never mixed with other sources (Spotify policy).
+- **Get Music.** `downloads.rs`: Internet Archive items with an open licence, Jamendo tracks whose
+  artist allows downloads, direct links. Streaming sites are refused. `convert.rs`: streaming
+  FLAC / MP3 / WAV conversion into Artist/Album/NN - Title. MP3 uses LAME (LGPL, via
+  `mp3lame-encoder`).
+- **Themes.** `lib/theme.ts` (format, checks), `Loader.tsx`, `docs/THEMES.md` (also the in-app
+  instructions for an AI), `examples/themes/`.
+- Not tested: Spotify with a real account.
+
+## 0.5.1: gaps against the original request
+
+- Playlists link to a speed and an equalizer as well as an Audio Pack (`playlistTweaks`,
+  `onPlayContext` in `packs.ts`); the previous sound survives restarts and tray-only mode.
+- Custom packs carry the 10-band graphic EQ (`AudioPack.eq`, `packChange`). Parametric EQ is not
+  saved in packs. The phone remote lists built-in packs only.
+- Jamendo sort orders (popular, newest) in universal search, mapped per endpoint.
+- Still not done: "Top listener" rankings and synced accounts (need a server; owner chose
+  local-only), SoundCloud artist profiles (needs app approval), live Jamendo and Discord tests.
+
 ## Phase 9 delivered (0.5.0)
 
 - Device switching: changing output device, or a reconnect after a driver reset or unplug,

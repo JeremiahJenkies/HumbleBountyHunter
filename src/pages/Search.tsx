@@ -3,7 +3,7 @@
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { AlertTriangle, ExternalLink, Loader2, Search as SearchIcon } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
-import { api, type ProviderInfo, type SearchResult, type UnifiedTrack } from "../lib/api";
+import { api, type ProviderInfo, type SearchResult, type SearchSort, type UnifiedTrack } from "../lib/api";
 import { useUi } from "../store/ui";
 import { Artwork, Empty, PageHeader } from "../components/ui";
 import { UnifiedRows } from "../components/UnifiedTracks";
@@ -17,6 +17,7 @@ export function SearchPage({ initial }: { initial?: string }) {
   const q = (search || initial || "").trim();
   const [kind, setKind] = useState<"tracks" | "artists" | "albums">("tracks");
   const [genre, setGenre] = useState<string | null>(null);
+  const [sort, setSort] = useState<SearchSort>("relevance");
   const [providers, setProviders] = useState<ProviderInfo[]>([]);
   const [enabled, setEnabled] = useState<string[] | null>(null);
   const [res, setRes] = useState<SearchResult | null>(null);
@@ -34,19 +35,19 @@ export function SearchPage({ initial }: { initial?: string }) {
     const my = ++seq.current;
     setLoading(true);
     const id = window.setTimeout(() => {
-      api.searchAll(q, { kind, providers: active, genre: genre ? tagOf(genre) : null, page: 0 })
+      api.searchAll(q, { kind, providers: active, genre: genre ? tagOf(genre) : null, sort, page: 0 })
         .then((r) => { if (my === seq.current) { setRes(r); setPage(0); } })
         .catch((e) => { if (my === seq.current) setRes({ tracks: [], artists: [], albums: [], errors: { search: String(e) }, more: [] }); })
         .finally(() => { if (my === seq.current) setLoading(false); });
     }, 280);
     return () => window.clearTimeout(id);
-  }, [q, kind, genre, active.join(",")]);
+  }, [q, kind, genre, sort, active.join(",")]);
 
   const loadMore = async () => {
     if (!res) return;
     setLoading(true);
     try {
-      const r = await api.searchAll(q, { kind, providers: res.more, genre: genre ? tagOf(genre) : null, page: page + 1 });
+      const r = await api.searchAll(q, { kind, providers: res.more, genre: genre ? tagOf(genre) : null, sort, page: page + 1 });
       const seen = new Set(res.tracks.map((t) => t.id));
       setRes({ ...r, tracks: [...res.tracks, ...r.tracks.filter((t: UnifiedTrack) => !seen.has(t.id))], artists: [...res.artists, ...r.artists], albums: [...res.albums, ...r.albums] });
       setPage(page + 1);
@@ -68,6 +69,13 @@ export function SearchPage({ initial }: { initial?: string }) {
           <button key={p.id} className={`chip ${active.includes(p.id) ? "chip-on" : ""} ${p.connected ? "" : "opacity-45"}`} disabled={!p.connected}
             title={p.connected ? `Search ${p.name}` : `${p.name} needs ${p.needs}`} onClick={() => toggleProvider(p.id)}>{p.name}</button>
         ))}
+        {active.includes("jamendo") && (
+          <select className="input h-8 w-auto rounded-full text-[12.5px]" value={sort} onChange={(e) => setSort(e.target.value as SearchSort)} aria-label="Sort Jamendo results" title="Order of Jamendo results. Your own library is always listed first.">
+            <option value="relevance">Jamendo: best match</option>
+            <option value="popular">Jamendo: most popular</option>
+            <option value="newest">Jamendo: newest</option>
+          </select>
+        )}
         {loading && <Loader2 className="ml-2 h-4 w-4 animate-spin text-white/40" />}
       </div>
       <div className="mb-6 flex flex-wrap gap-1.5">

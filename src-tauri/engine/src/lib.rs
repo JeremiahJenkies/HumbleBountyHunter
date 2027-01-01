@@ -15,6 +15,7 @@
 mod analysis;
 mod decoder;
 pub mod dsp;
+mod lean;
 mod fx;
 mod output;
 pub mod params;
@@ -146,6 +147,8 @@ pub struct Shared {
     pub(crate) track: AtomicU64,
     pub(crate) buffering: AtomicBool,
     pub(crate) out_rate: AtomicU32,
+    /// Sample rate to make effect buffers for (0 = none wanted). Set by the audio thread.
+    pub(crate) want_tapes: AtomicU32,
 }
 
 impl Shared {
@@ -339,7 +342,9 @@ fn build_core(out_rate: u32) -> Core {
     let (recycle_tx, recycle_rx) = bounded(decoder::QUEUE_CHUNKS * 2);
     let (events_tx, events_rx) = bounded(256);
     let viz = Arc::new(VizRing::default());
-    let dec_handle = decoder::spawn(dec_rx, chunk_tx, recycle_rx, events_tx.clone());
+    let (tape_tx, tape_rx) = bounded(1);
+    let (tape_back_tx, tape_back_rx) = bounded(1);
+    let dec_handle = decoder::spawn(dec_rx, chunk_tx, recycle_rx, events_tx.clone(), shared.clone(), decoder::TapeExchange { give: tape_tx, back: tape_back_rx });
     let renderer = Renderer::new(
         out_rate,
         params.clone(),
@@ -349,6 +354,7 @@ fn build_core(out_rate: u32) -> Core {
         recycle_tx,
         events_tx.clone(),
         viz.clone(),
+        (tape_rx, tape_back_tx),
     );
     Core {
         controller: Controller { params, shared, ctl_tx, dec_tx, gen: Arc::new(AtomicU64::new(0)) },
@@ -425,7 +431,7 @@ impl Engine {
                 .name("sonora-device".into())
                 .spawn(move || {
                     while running.load(Relaxed) {
-                        if lost_rx.recv_timeout(Duration::from_millis(500)).is_ok() {
+                        if lost_rx.recv_timeout(Duration::from_secs(5)).is_ok() {
                             thread::sleep(Duration::from_millis(400));
                             while lost_rx.try_recv().is_ok() {}
                             *output.lock() = None;
@@ -585,5 +591,49 @@ impl std::ops::Deref for OfflinePlayer {
     type Target = Controller;
     fn deref(&self) -> &Controller {
         &self.controller
+    }
+}
+
+#[cfg(test)]
+mod tape_tests {
+    use super::*;
+
+    /// The live engine gets its echo/reverse/glitch buffers from the decoder thread, without
+    /// allocating on the audio thread, and gives them back once they are no longer used.
+    #[test]
+    fn effect_buffers_arrive_on_demand_and_are_returned() {
+        // A minute of silence as a WAV file, so the decoder is still busy.
+        let wav = std::env::temp_dir().join(format!("hbh-tapes-{}.wav", std::process::id()));
+        let n: u32 = 60 * 48_000 * 2;
+        let mut b = b"RIFF".to_vec();
+        b.extend((36 + n).to_le_bytes());
+        b.extend(b"WAVEfmt \x10\0\0\0\x01\0\x01\0");
+        b.extend(48_000u32.to_le_bytes());
+        b.extend(96_000u32.to_le_bytes());
+        b.extend(b"\x02\0\x10\0data");
+        b.extend(n.to_le_bytes());
+        b.resize(b.len() + n as usize, 0);
+        std::fs::write(&wav, b).unwrap();
+        let mut p = OfflinePlayer::new(48_000);
+        p.controller.load(LoadRequest {
+            path: wav.clone(),
+            track: 1, start_secs: 0.0, locked: false, autoplay: true, loudness: None,
+        });
+        let mut out = vec![0f32; 960];
+        for _ in 0..20 { p.render(&mut out); }
+        p.renderer.blocking = false;
+        assert!(!p.renderer.has_tapes(), "nothing is allocated until an effect needs it");
+        p.params.set_by_name("delayMix", 0.5);
+        for _ in 0..300 {
+            p.render(&mut out);
+            if p.renderer.has_tapes() { break; }
+            thread::sleep(Duration::from_millis(5));
+        }
+        assert!(p.renderer.has_tapes(), "delivered by the decoder thread");
+        p.params.set_by_name("delayMix", 0.0);
+        p.renderer.blocking = true; // wait for the decoder: only sounding audio counts
+        for _ in 0..(26 * 100) { p.render(&mut out); }
+        assert!(!p.renderer.has_tapes(), "returned after 20 unused seconds");
+        let _ = std::fs::remove_file(&wav);
     }
 }

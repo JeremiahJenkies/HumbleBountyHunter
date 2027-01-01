@@ -1,6 +1,7 @@
 //! System media controls: the keyboard's media keys, headset and Bluetooth buttons, and the
 //! Windows media overlay (title, artist and cover, with play/pause/next/previous and a seek bar).
-//! On Windows this is the System Media Transport Controls (SMTC), tied to the main window.
+//! On Windows this is the System Media Transport Controls (SMTC), tied to a small hidden
+//! window of its own, so it keeps working while the interface is closed.
 
 use std::sync::mpsc::{channel, Receiver, Sender};
 use std::time::Duration;
@@ -36,7 +37,7 @@ pub fn start(app: &AppHandle) -> Media {
     #[cfg(windows)]
     let hwnd: Option<isize> = {
         use tauri::Manager;
-        app.get_webview_window("main").and_then(|w| w.hwnd().ok()).map(|h| h.0 as isize)
+        app.get_window("media").and_then(|w| w.hwnd().ok()).map(|h| h.0 as isize)
     };
     #[cfg(not(windows))]
     let hwnd: Option<isize> = None;

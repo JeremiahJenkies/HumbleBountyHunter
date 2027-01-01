@@ -1,0 +1,21 @@
+{
+  "hbhTheme": 1,
+  "name": "Heartbeat",
+  "author": "Example",
+  "colors": { "background": "#0a0410", "accent": "#e11d48", "accent2": "#fb7185" },
+  "glass": { "blur": 20, "opacity": 0.9 },
+  "corners": "round",
+  "css": ".btn-primary { box-shadow: 0 0 28px -6px rgb(var(--accent) / 0.9); }",
+  "loader": {
+    "type": "custom",
+    "transparent": true,
+    "text": "LOADING",
+    "color": "#fb7185",
+    "minMs": 1500,
+    "layers": [
+      { "class": "beat-ring", "count": 5 },
+      { "class": "beat-core", "text": "♥" }
+    ],
+    "css": ".beat-core { font-size: 84px; color: #e11d48; animation: beat 0.9s ease-in-out infinite; } .beat-ring { width: 130px; height: 130px; border: 2px solid #fb7185; border-radius: 50%; opacity: 0; animation: beat-out 2.25s ease-out infinite; animation-delay: calc(var(--i) * 0.45s); } .leaving .beat-core { animation: beat-exit 0.5s ease-in forwards; } @keyframes beat { 0%, 100% { transform: scale(1); } 30% { transform: scale(1.18); } } @keyframes beat-out { from { transform: scale(0.5); opacity: 0.8; } to { transform: scale(3); opacity: 0; } } @keyframes beat-exit { to { transform: scale(9); opacity: 0; } }"
+  }
+}

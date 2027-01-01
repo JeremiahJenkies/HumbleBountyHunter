@@ -5,14 +5,22 @@ import { Check, GripVertical, Heart, Maximize2, Minus, Search, Pause, Pin, PinOf
 import { useEffect, useState } from "react";
 import { api, emit, on, type AudioParams, type HistoryEntry, type Playlist, type Status, type Track } from "../lib/api";
 import { fmtSpeed, fmtTime } from "../lib/format";
-import { usePlayer } from "../store/player";
+import { ensureTracks, usePlayer } from "../store/player";
 import { toast, useUi } from "../store/ui";
 import { Artwork, Modal, Slider, Toggle } from "./ui";
 import { SmartPlaylistDialog } from "./SmartPlaylist";
 
 export function QueuePanel() {
   const open = useUi((s) => s.queueOpen);
-  const { queue, order, pos, tracks, jumpTo, removeAt, moveInQueue, clearQueue } = usePlayer();
+  return <AnimatePresence>{open && <OpenQueue key="queue" />}</AnimatePresence>;
+}
+
+/** Only exists while the queue is open, so a closed queue costs nothing. */
+function OpenQueue() {
+  const open = true;
+  const queue = usePlayer((s) => s.queue), order = usePlayer((s) => s.order), pos = usePlayer((s) => s.pos), tracks = usePlayer((s) => s.tracks);
+  const { jumpTo, removeAt, moveInQueue, clearQueue } = usePlayer.getState();
+  useEffect(() => { ensureTracks(order.slice(pos + 1, pos + 300).map((i) => queue[i])); }, [queue, order, pos]);
   const [dragFrom, setDragFrom] = useState<number | null>(null);
   const [tab, setTab] = useState<"next" | "history">("next");
   const [history, setHistory] = useState<HistoryEntry[]>([]);
@@ -29,8 +37,6 @@ export function QueuePanel() {
   };
   const upcoming = order.slice(pos + 1, pos + 300).map((qi, k) => ({ t: tracks[queue[qi]], oi: pos + 1 + k }));
   return (
-    <AnimatePresence>
-      {open && (
         <motion.aside
           initial={{ x: 380, opacity: 0 }}
           animate={{ x: 0, opacity: 1 }}
@@ -105,8 +111,6 @@ export function QueuePanel() {
           </div>
           )}
         </motion.aside>
-      )}
-    </AnimatePresence>
   );
 }
 

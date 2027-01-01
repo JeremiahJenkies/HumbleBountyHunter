@@ -1,0 +1,54 @@
+name: Memory benchmark (Windows)
+
+# Runs the real app on Windows and measures it. Start by hand, or push a change to the benchmark.
+on:
+  workflow_dispatch:
+  push:
+    branches-ignore: [main]
+    paths: ["scripts/bench/**", ".github/workflows/memory.yml"]
+
+permissions:
+  contents: read
+
+jobs:
+  measure:
+    runs-on: windows-latest
+    timeout-minutes: 75
+    steps:
+      - uses: actions/checkout@v4
+      - run: npm install --no-save --no-package-lock --ignore-scripts playwright-core@1.50.0
+      - name: Virtual sound card
+        uses: LABSN/sound-ci-helpers@v1
+        continue-on-error: true
+      - name: Install the last release
+        shell: pwsh
+        run: |
+          Invoke-WebRequest https://github.com/JeremiahJenkies/HumbleBountyHunter/releases/download/v0.5.0/HumbleBountyHunter_0.5.0_x64-setup.exe -OutFile old.exe
+          Start-Process .\old.exe -ArgumentList '/S' -Wait
+          Get-ChildItem "$env:LOCALAPPDATA\HumbleBountyHunter" | Select-Object Name, Length
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with: { workspaces: src-tauri, key: bench }
+      - name: Build this branch
+        shell: pwsh
+        env:
+          LIBCLANG_PATH: C:\Program Files\LLVM\bin
+        run: |
+          npm ci
+          npx tauri build --no-bundle
+          npm install --no-save --no-package-lock --ignore-scripts playwright-core@1.50.0
+      - name: Measure
+        shell: pwsh
+        run: |
+          $dir = "$env:LOCALAPPDATA\HumbleBountyHunter"
+          $exe = (Get-ChildItem $dir -Filter *.exe | Where-Object Name -notmatch 'unins' | Select-Object -First 1).FullName
+          $new = (Get-ChildItem src-tauri/target/release -Filter *.exe | Select-Object -First 1).FullName
+          & scripts/bench/screen.ps1 -Exe $new
+          node scripts/bench/windows.mjs "0.5.0=$exe" "this branch=$new"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: bench
+          path: bench-*.png

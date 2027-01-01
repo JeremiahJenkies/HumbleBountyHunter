@@ -1,7 +1,7 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
   "productName": "HumbleBountyHunter",
-  "version": "0.5.0",
+  "version": "0.6.0",
   "identifier": "app.sonora.player",
   "build": {
     "beforeDevCommand": "npm run dev",
@@ -20,13 +20,14 @@
         "minWidth": 980,
         "minHeight": 640,
         "decorations": false,
-        "transparent": false,
-        "center": true,
-        "backgroundColor": "#0b0c12"
+        "transparent": true,
+        "shadow": false,
+        "additionalBrowserArgs": "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection,SpareRendererForSitePerProcess --autoplay-policy=no-user-gesture-required --renderer-process-limit=1 --js-flags=--optimize-for-size,--expose-gc",
+        "center": true
       }
     ],
     "security": {
-      "csp": "default-src 'self'; img-src 'self' asset: http://asset.localhost thumb: http://thumb.localhost https://*.sndcdn.com https://i1.sndcdn.com https://usercontent.jamendo.com https://*.jamendo.com data: blob:; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com data:; connect-src 'self' ipc: http://ipc.localhost",
+      "csp": "default-src 'self'; script-src 'self' https://sdk.scdn.co; frame-src https://sdk.scdn.co; img-src 'self' asset: http://asset.localhost thumb: http://thumb.localhost https://*.sndcdn.com https://i1.sndcdn.com https://usercontent.jamendo.com https://*.jamendo.com https://i.scdn.co https://*.scdn.co https://*.spotifycdn.com https://archive.org https://*.archive.org data: blob:; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com data:; connect-src 'self' ipc: http://ipc.localhost https://api.spotify.com https://*.spotify.com wss://*.spotify.com https://*.scdn.co https://*.spotifycdn.com",
       "assetProtocol": {
         "enable": true,
         "scope": [

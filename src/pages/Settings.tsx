@@ -11,6 +11,7 @@ import { noteLines, useUpdates } from "../store/updates";
 import { Logo } from "../components/Chrome";
 import { Artwork, PageHeader, Slider, Toggle } from "../components/ui";
 import { pickFolders } from "./Home";
+import { ThemeGallery } from "../components/Themes";
 
 const SECTIONS = [
   { id: "audio", label: "Audio", icon: Speaker },
@@ -60,7 +61,7 @@ export function SettingsPage() {
         {section === "appearance" && <AppearanceSettings />}
         {section === "gaming" && <GamingSettings />}
         {section === "library" && <><LibrarySettings /><BackupSettings /></>}
-        {section === "sources" && <><SourcesSettings /><DiscordSettings /></>}
+        {section === "sources" && <><ModeSettings /><SourcesSettings /><DiscordSettings /></>}
         {section === "phone" && <PhoneSettings />}
         {section === "soundcloud" && <SoundCloudSettings />}
         {section === "about" && <About />}
@@ -383,6 +384,18 @@ function DiscordSettings() {
   );
 }
 
+/** The choice from the first start. */
+function ModeSettings() {
+  const { settings: s, setSetting } = useUi();
+  return (
+    <Card title="How you listen">
+      <Line label="Main source" desc={s.appMode === "spotify" ? "Your Spotify Premium account. Your own files stay available." : "Your own files, with every sound feature. Choose Spotify to add it to the sidebar."}>
+        <div className="flex gap-1.5">{([["files", "My own music"], ["spotify", "My Spotify"]] as const).map(([id, l]) => <button key={id} className={`chip ${s.appMode === id ? "chip-on" : ""}`} onClick={() => setSetting("appMode", id)}>{l}</button>)}</div>
+      </Line>
+    </Card>
+  );
+}
+
 function AppearanceSettings() {
   const { settings: s, setSetting } = useUi();
   const accents = [
@@ -394,7 +407,8 @@ function AppearanceSettings() {
   const custom = !!s.customAccent;
   return (
     <>
-    <Card title="Theme & colour">
+    <ThemeGallery />
+    <Card title="Theme & colour" desc={s.themeName ? "A theme is on. Changing a colour or glass setting here turns it off." : undefined}>
       <Line label="Theme" desc="Background tone. Midnight uses true black for OLED screens.">
         <div className="flex flex-wrap justify-end gap-1.5">{themes.map(([id, label, c]) => <button key={id} className={`chip gap-1.5 ${s.theme === id ? "chip-on" : ""}`} onClick={() => setSetting("theme", id)}><span className="h-3 w-3 rounded-full border border-white/20" style={{ background: c }} />{label}</button>)}</div>
       </Line>

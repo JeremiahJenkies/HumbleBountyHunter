@@ -1,8 +1,10 @@
 import { AnimatePresence, motion } from "framer-motion";
-import { lazy, Suspense, useEffect } from "react";
-import { api, thumbSrc, on } from "./lib/api";
+import { lazy, Suspense, useEffect, useState } from "react";
+import { getCurrentWindow } from "@tauri-apps/api/window";
+import { api, isTauri, thumbSrc, on } from "./lib/api";
 import { CommandPalette } from "./components/CommandPalette";
 import { BUILTIN_PACKS, usePackUi } from "./lib/packs";
+import { EQ_PRESETS, fmtSpeed } from "./lib/format";
 import { usePlayer } from "./store/player";
 import { useUpdates } from "./store/updates";
 import { useUi } from "./store/ui";
@@ -10,17 +12,26 @@ import { Sidebar, TitleBar } from "./components/Chrome";
 import { PlayerBar } from "./components/PlayerBar";
 import { Dialogs, MiniPlayer, QueuePanel } from "./components/Overlays";
 import { Toasts } from "./components/ui";
+import { Loader } from "./components/Loader";
+import { Welcome } from "./components/Welcome";
+import { savedLoader } from "./lib/theme";
+import { useSpotify } from "./store/spotify";
 import { HomePage } from "./pages/Home";
-import { ProfilePage } from "./pages/Profile";
 import { FavouritesPage, LibraryPage, PlaylistPage, PlaylistsPage, RecentPage } from "./pages/Library";
-import { EqualizerPage, NowPlayingPage } from "./pages/NowPlaying";
-import { allPacks, ViralAudioPage } from "./pages/ViralAudio";
+import { allPacks } from "./lib/applyPack";
 // Less-visited pages load on first use, keeping startup light.
+const ProfilePage = lazy(() => import("./pages/Profile").then((m) => ({ default: m.ProfilePage })));
+const EqualizerPage = lazy(() => import("./pages/NowPlaying").then((m) => ({ default: m.EqualizerPage })));
+const NowPlayingPage = lazy(() => import("./pages/NowPlaying").then((m) => ({ default: m.NowPlayingPage })));
+const ViralAudioPage = lazy(() => import("./pages/ViralAudio").then((m) => ({ default: m.ViralAudioPage })));
 const DiscoverPage = lazy(() => import("./pages/Discover").then((m) => ({ default: m.DiscoverPage })));
 const SearchPage = lazy(() => import("./pages/Search").then((m) => ({ default: m.SearchPage })));
 const TikTokPage = lazy(() => import("./pages/TikTok").then((m) => ({ default: m.TikTokPage })));
 const WrappedPage = lazy(() => import("./pages/Wrapped").then((m) => ({ default: m.WrappedPage })));
 const SettingsPage = lazy(() => import("./pages/Settings").then((m) => ({ default: m.SettingsPage })));
+const SpotifyPage = lazy(() => import("./pages/Spotify").then((m) => ({ default: m.SpotifyPage })));
+const SpotifyBar = lazy(() => import("./pages/Spotify").then((m) => ({ default: m.SpotifyBar })));
+const GetMusicPage = lazy(() => import("./pages/GetMusic").then((m) => ({ default: m.GetMusicPage })));
 const SoundCloudPage = lazy(() => import("./pages/SoundCloud").then((m) => ({ default: m.SoundCloudPage })));
 import { registerPackHooks } from "./lib/packs";
 import { toast } from "./store/ui";
@@ -63,8 +74,13 @@ function useKeyboard() {
       getParams: () => usePlayer.getState().params,
       setParams: (p) => usePlayer.getState().setParams(p),
       linkFor: (id) => {
-        const packId = useUi.getState().settings.playlistPacks[String(id)];
-        return packId ? allPacks().find((p) => p.id === packId) ?? null : null;
+        const { playlistPacks, playlistTweaks } = useUi.getState().settings;
+        const pack = allPacks().find((p) => p.id === playlistPacks[String(id)]) ?? null;
+        const tweak = playlistTweaks[String(id)] ?? {};
+        const eq = typeof tweak.eq === "string" ? EQ_PRESETS[tweak.eq] : tweak.eq;
+        if (!pack && !eq && tweak.speed == null) return null;
+        const label = [pack?.name, tweak.speed != null && fmtSpeed(tweak.speed), eq && (typeof tweak.eq === "string" ? `${tweak.eq} EQ` : "saved EQ")].filter(Boolean).join(" · ");
+        return { pack, eq, speed: tweak.speed, label };
       },
       notify: (m) => toast(m, "info", 2500),
     });
@@ -72,10 +88,23 @@ function useKeyboard() {
   }, []);
   useEffect(() => {
     const k = (e: KeyboardEvent) => {
+      // The way back from a theme that went wrong, whatever has the focus.
+      if (e.ctrlKey && e.shiftKey && e.key === "Backspace") {
+        e.preventDefault();
+        useUi.getState().setSetting("themeName", null);
+        toast("Theme turned off", "info");
+        return;
+      }
       const el = e.target as HTMLElement;
       if (el.closest("input, textarea, select, [contenteditable]") && e.key !== "Escape") return;
       const p = usePlayer.getState();
       if (e.ctrlKey || e.metaKey || e.altKey) return;
+      const sp = useSpotify.getState();
+      if (sp.active) {
+        if (e.key === " ") { e.preventDefault(); sp.toggle(); return; }
+        if (e.shiftKey && e.key === "ArrowRight") { sp.next(); return; }
+        if (e.shiftKey && e.key === "ArrowLeft") { sp.previous(); return; }
+      }
       switch (e.key) {
         case " ": e.preventDefault(); p.toggle(); break;
         case "ArrowRight": e.shiftKey ? p.next() : p.seekBy(5); break;
@@ -105,6 +134,8 @@ function Page() {
     case "discover": return <DiscoverPage />;
     case "library": return <LibraryPage />;
     case "soundcloud": return <SoundCloudPage />;
+    case "spotify": return <SpotifyPage />;
+    case "getmusic": return <GetMusicPage />;
     case "playlists": return <PlaylistsPage />;
     case "playlist": return <PlaylistPage id={route.id} />;
     case "favourites": return <FavouritesPage />;
@@ -122,12 +153,26 @@ function Page() {
 
 function MainApp() {
   const route = useUi((s) => s.route);
-  const fullHeight = ["library", "playlist", "favourites", "settings", "recent", "equalizer", "soundcloud", "viral", "search", "discover", "tiktok", "wrapped", "profile"].includes(route.name);
+  // A page that was just left is garbage: collect it once things settle, instead of letting the
+  // heap grow with every visit (exposed by the WebView's start-up flags).
+  useEffect(() => {
+    const id = window.setTimeout(() => (window as { gc?: () => void }).gc?.(), 2500);
+    return () => window.clearTimeout(id);
+  }, [route]);
+  const fullHeight = ["library", "playlist", "favourites", "settings", "recent", "equalizer", "soundcloud", "viral", "search", "discover", "tiktok", "wrapped", "profile", "spotify", "getmusic"].includes(route.name);
   useKeyboard();
   useEffect(() => {
     (async () => {
-      await useUi.getState().loadSettings();
-      await usePlayer.getState().init();
+      try {
+        await useUi.getState().loadSettings();
+        const ui = useUi.getState();
+        // People who already have music here aren't asked how they want to start.
+        if (!ui.settings.appMode && (await api.folders()).some((f) => !/[\\/]Starter Collection$/.test(f.path))) ui.setSetting("appMode", "files");
+        else if (ui.settings.appMode === "spotify") ui.go({ name: "spotify" });
+        await usePlayer.getState().init();
+      } finally {
+        useUi.setState({ ready: true });
+      }
       if (useUi.getState().settings.autoScan) api.rescan(false).catch(() => {});
       // Quietly look for a signed update once things have settled.
       if (useUi.getState().settings.autoUpdate) window.setTimeout(() => useUpdates.getState().check(true), 8000);
@@ -139,8 +184,14 @@ function MainApp() {
     return () => { u.then((f) => f()); };
   }, []);
 
+  const spotifyOn = useSpotify((s) => s.active);
+  const revealed = useUi((s) => s.revealed);
+  const asked = useUi((s) => !!s.settings.appMode);
+  // Nothing is drawn behind the loading screen: a see-through one really floats on the desktop.
+  if (!revealed) return null;
   return (
     <div className="app-bg relative flex h-full flex-col overflow-hidden">
+      {!asked && <Welcome />}
       <ArtBackground />
       <DiscordBridge />
       <TitleBar />
@@ -162,7 +213,7 @@ function MainApp() {
           <QueuePanel />
         </main>
       </div>
-      <PlayerBar />
+      {spotifyOn ? <Suspense fallback={null}><SpotifyBar /></Suspense> : <PlayerBar />}
       <Dialogs />
       <Toasts />
       <CommandPalette />
@@ -217,6 +268,29 @@ function DiscordBridge() {
   return null;
 }
 
+/** The loading screen, on top of the app until it is ready. Then it's gone for good. */
+function Splash() {
+  const [spec] = useState(savedLoader);
+  const ready = useUi((s) => s.ready);
+  const reopened = useUi((s) => s.reopened);
+  const [stage, setStage] = useState<"on" | "leaving" | "gone">(spec.type === "none" ? "gone" : "on");
+  const [since] = useState(() => performance.now());
+  useEffect(() => {
+    if (!ready) return;
+    if (stage === "gone") { useUi.setState({ revealed: true }); return; }
+    const still = document.documentElement.dataset.animations === "off";
+    const wait = reopened || still ? 0 : Math.max(0, (spec.minMs ?? 1100) - (performance.now() - since));
+    const a = window.setTimeout(() => { setStage("leaving"); useUi.setState({ revealed: true }); }, wait), b = window.setTimeout(() => setStage("gone"), wait + (still ? 0 : 500));
+    return () => { window.clearTimeout(a); window.clearTimeout(b); };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [ready]);
+  // The window has no outline while it is see-through.
+  useEffect(() => { if (stage === "gone" && isTauri) getCurrentWindow().setShadow(true).catch(() => {}); }, [stage]);
+  // Something went badly wrong: show the window anyway instead of loading for ever.
+  useEffect(() => { const id = window.setTimeout(() => useUi.setState({ ready: true }), 15000); return () => window.clearTimeout(id); }, []);
+  return stage === "gone" ? null : <Loader spec={spec} leaving={stage === "leaving"} />;
+}
+
 export default function App() {
-  return window.location.hash === "#mini" ? <MiniPlayer /> : <MainApp />;
+  return window.location.hash === "#mini" ? <MiniPlayer /> : <><MainApp /><Splash /></>;
 }

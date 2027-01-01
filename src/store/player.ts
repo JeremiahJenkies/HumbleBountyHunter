@@ -3,7 +3,7 @@ import { create } from "zustand";
 import { FX_DEFAULTS, onPlayContext, usePackUi, type PlayContext } from "../lib/packs";
 import { api, type SavedSession, emit, on, type AudioParams, type EngineEvent, type UnifiedTrack, type LoadInfo, type ScTrack, type Status, type Track } from "../lib/api";
 import { clampSpeed, shuffleOrder, stepSpeed } from "../lib/format";
-import { toast } from "./ui";
+import { toast, useUi } from "./ui";
 
 export type Repeat = "off" | "all" | "one";
 
@@ -70,7 +70,19 @@ function logAudioEvent(text: string) {
   audioEventLog.length = Math.min(audioEventLog.length, 30);
 }
 
-/** Interpolated playhead so progress bars move smoothly between 20 Hz engine updates. */
+/** Songs kept in memory. Long queues load their details a stretch at a time. */
+const KEEP_TRACKS = 600;
+function pruneTracks() {
+  const s = usePlayer.getState();
+  const ids = Object.keys(s.tracks);
+  if (ids.length <= KEEP_TRACKS * 1.5) return;
+  const keep = new Set<number>();
+  for (let i = Math.max(0, s.pos - 50); i < Math.min(s.order.length, s.pos + KEEP_TRACKS); i++) keep.add(s.queue[s.order[i]]);
+  if (s.current) keep.add(s.current.id);
+  usePlayer.setState({ tracks: Object.fromEntries([...keep].filter((id) => s.tracks[id]).map((id) => [id, s.tracks[id]])) });
+}
+
+/** Interpolated playhead so progress bars move smoothly between the engine's 4 Hz updates. */
 export function livePosition(s = usePlayer.getState()): number {
   const st = s.status;
   if (st.state !== "playing" || st.buffering) return st.position;
@@ -95,7 +107,7 @@ function nextOrderIndex(s: PlayerState): number | null {
   return s.repeat === "all" ? 0 : null;
 }
 
-async function ensureTracks(ids: number[]) {
+export async function ensureTracks(ids: number[]) {
   const st = usePlayer.getState();
   const missing = [...new Set(ids.filter((id) => !st.tracks[id]))];
   if (!missing.length) return;
@@ -121,7 +133,10 @@ async function syncNext() {
   const { useSleep } = await import("./sleep");
   const stop = useSleep.getState().afterTrack;
   const id = ni == null || s.repeat === "one" || stop ? null : s.queue[s.order[ni]];
-  const t = id != null ? s.tracks[id] : undefined;
+  // Keep details ready for the songs coming up (long queues aren't loaded whole).
+  await ensureTracks(s.order.slice(s.pos, s.pos + 60).map((o) => s.queue[o]).concat(id != null ? [id] : []));
+  const t = id != null ? usePlayer.getState().tracks[id] : undefined;
+  pruneTracks();
   await api.setNext(t && t.source === "local" ? t.id : null).catch(() => false);
 }
 
@@ -270,11 +285,13 @@ export const usePlayer = create<PlayerState>((set, get) => ({
     // while the interface was unloaded, take that queue back and carry on without a break.
     try {
       const handed = await api.uiAttach().catch(() => null);
+      if (handed) useUi.setState({ reopened: true });
       const all = handed ? {} : await api.settings();
       const sess = handed ?? (all["session"] as SavedSession | undefined);
       if (sess && sess.queue?.length) {
         set({ queue: sess.queue, order: sess.order?.length === sess.queue.length ? sess.order : sess.queue.map((_, i) => i), pos: Math.min(sess.pos ?? 0, sess.queue.length - 1), shuffle: !!sess.shuffle, repeat: sess.repeat ?? "off" });
-        await ensureTracks(sess.queue.slice(0, 2000));
+        const restored = get();
+        await ensureTracks(restored.order.slice(Math.max(0, restored.pos - 20), restored.pos + 200).map((o) => restored.queue[o]));
         const st = get();
         const id = currentId(st);
         if (id != null && st.tracks[id]) {
@@ -299,11 +316,12 @@ export const usePlayer = create<PlayerState>((set, get) => ({
 
   async playTracks(ids, start = 0, startSecs = 0, ctx) {
     if (!ids.length) return;
+    flushListen(); // credit the previous song with the sound it was played with
     onPlayContext(ctx ?? null);
     const shuffle = get().shuffle;
     const order = shuffle ? shuffleOrder(ids.length, start) : ids.map((_, i) => i);
     set({ queue: ids, order, pos: shuffle ? 0 : start });
-    ensureTracks(ids.slice(0, 2000));
+    ensureTracks(order.slice(0, 200).map((i) => ids[i]));
     await loadAt(shuffle ? 0 : start, true, startSecs);
   },
 
