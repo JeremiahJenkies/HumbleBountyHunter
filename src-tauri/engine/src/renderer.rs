@@ -26,7 +26,7 @@ use signalsmith_stretch::Stretch;
 use crate::decoder::Chunk;
 use crate::dsp::{db_to_lin, volume_curve, Limiter, Loudness, Reverb, Smooth, NORM_MAX_BOOST_DB, NORM_MAX_CUT_DB, TARGET_LUFS};
 use crate::resample::Resampler;
-use crate::fx::Fx;
+use crate::fx::{Fx, Tapes};
 use crate::params::fx_id;
 use crate::tone::ToneChain;
 use crate::params::Params;
@@ -218,6 +218,9 @@ pub struct Renderer {
     viz_scratch: Vec<f32>,
     /// Offline mode: wait for the decoder rather than output underrun silence.
     pub(crate) blocking: bool,
+    /// Effect buffers arrive from, and go back to, the decoder thread.
+    tape_rx: Receiver<Box<Tapes>>,
+    tape_back: Sender<Box<Tapes>>,
 }
 
 impl Renderer {
@@ -230,6 +233,7 @@ impl Renderer {
         recycle_tx: Sender<Vec<f32>>,
         events: Sender<EngineEvent>,
         viz: Arc<VizRing>,
+        (tape_rx, tape_back): (Receiver<Box<Tapes>>, Sender<Box<Tapes>>),
     ) -> Self {
         let out_rate = out_rate.max(8000);
         shared.out_rate.store(out_rate, Relaxed);
@@ -312,6 +316,8 @@ impl Renderer {
             reverb: Reverb::new(out_rate),
             viz_scratch: Vec::with_capacity(BLOCK),
             blocking: false,
+            tape_rx,
+            tape_back,
         };
         r.vol.value = volume_curve(r.params.volume());
         r.alloc_stream();
@@ -336,6 +342,11 @@ impl Renderer {
 
     pub(crate) fn shared(&self) -> Arc<Shared> {
         self.shared.clone()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn has_tapes(&self) -> bool {
+        self.fx.has_tapes()
     }
 
     pub fn out_rate(&self) -> u32 {
@@ -1018,6 +1029,23 @@ impl Renderer {
             }
         }
         self.limiter.begin_block();
+        if self.fx.wants_tapes(&self.params, !tone) {
+            if self.blocking {
+                let _ = self.fx.give_tapes(Tapes::new(self.out_rate));
+            } else if let Ok(t) = self.tape_rx.try_recv() {
+                if let Some(t) = self.fx.give_tapes(t) {
+                    let _ = self.tape_back.try_send(t);
+                }
+                self.shared.want_tapes.store(0, Relaxed);
+            } else {
+                self.shared.want_tapes.store(self.out_rate, Relaxed);
+            }
+        } else if !self.tape_back.is_full() {
+            // (A late second delivery also goes back to be freed.)
+            if let Some(t) = self.fx.take_unused_tapes().or_else(|| self.tape_rx.try_recv().ok()) {
+                let _ = self.tape_back.try_send(t);
+            }
+        }
         self.fx.begin_block(&self.params, !tone);
         let fx_on = self.fx.active;
         self.viz_scratch.clear();

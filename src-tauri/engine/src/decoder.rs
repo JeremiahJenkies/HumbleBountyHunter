@@ -7,8 +7,11 @@ use std::time::Duration;
 
 use crossbeam_channel::{Receiver, RecvTimeoutError, Sender, TrySendError};
 
+use std::sync::{atomic::Ordering::Relaxed, Arc};
+
+use crate::fx::Tapes;
 use crate::source::{Read, Source};
-use crate::EngineEvent;
+use crate::{EngineEvent, PlayState, Shared};
 
 /// Frames per chunk sent to the renderer.
 const CHUNK_FRAMES: usize = 4096;
@@ -27,6 +30,12 @@ pub(crate) struct Chunk {
     pub duration: Option<f64>,
     /// Measured integrated loudness of the track (LUFS), when known in advance.
     pub loudness: Option<f32>,
+}
+
+/// Effect buffers made here for the audio thread, which never allocates or frees them itself.
+pub(crate) struct TapeExchange {
+    pub give: Sender<Box<Tapes>>,
+    pub back: Receiver<Box<Tapes>>,
 }
 
 pub(crate) enum DecCmd {
@@ -49,10 +58,12 @@ pub(crate) fn spawn(
     chunk_tx: Sender<Chunk>,
     recycle_rx: Receiver<Vec<f32>>,
     events: Sender<EngineEvent>,
+    shared: Arc<Shared>,
+    tapes: TapeExchange,
 ) -> thread::JoinHandle<()> {
     thread::Builder::new()
         .name("sonora-decoder".into())
-        .spawn(move || run(cmd_rx, chunk_tx, recycle_rx, events))
+        .spawn(move || run(cmd_rx, chunk_tx, recycle_rx, events, shared, tapes))
         .expect("spawn decoder thread")
 }
 
@@ -61,6 +72,8 @@ fn run(
     chunk_tx: Sender<Chunk>,
     recycle_rx: Receiver<Vec<f32>>,
     events: Sender<EngineEvent>,
+    shared: Arc<Shared>,
+    tapes: TapeExchange,
 ) {
     let mut gen = 0u64;
     let mut active: Option<Active> = None;
@@ -70,32 +83,42 @@ fn run(
     let mut pending: Option<Chunk> = None;
 
     let take_buf = |rx: &Receiver<Vec<f32>>| {
-        let mut v = rx.try_recv().unwrap_or_else(|_| Vec::with_capacity(CHUNK_FRAMES * 2 + 8192));
+        let mut v = rx.try_recv().unwrap_or_else(|_| Vec::with_capacity(CHUNK_FRAMES * 2));
         v.clear();
         v
     };
 
+    // Decoded audio that didn't fit the last chunk. Keeps every chunk at its exact size, so the
+    // queue holds only audio and no slack.
+    let mut carry: Vec<f32> = Vec::new();
+    let mut ended = false;
+
     loop {
+        // Effect buffers the audio thread asked for, or no longer needs.
+        drop(tapes.back.try_recv());
+        let want = shared.want_tapes.swap(0, Relaxed);
+        if want > 0 {
+            let _ = tapes.give.try_send(Tapes::new(want));
+        }
         // 1. Produce a chunk if we have room for one.
         if pending.is_none() {
             if let Some(a) = active.as_mut() {
                 let mut data = take_buf(&recycle_rx);
-                let mut eof = false;
                 let mut failed = None;
-                while data.len() < CHUNK_FRAMES * 2 {
-                    match a.src.read(&mut data) {
+                while !ended && carry.len() < CHUNK_FRAMES * 2 {
+                    match a.src.read(&mut carry) {
                         Ok(Read::Data) => {}
-                        Ok(Read::Eof) => {
-                            eof = true;
-                            break;
-                        }
+                        Ok(Read::Eof) => ended = true,
                         Err(e) => {
                             failed = Some(e);
-                            eof = true;
-                            break;
+                            ended = true;
                         }
                     }
                 }
+                let n = carry.len().min(CHUNK_FRAMES * 2);
+                data.extend_from_slice(&carry[..n]);
+                carry.drain(..n);
+                let eof = ended && carry.is_empty();
                 if let Some(e) = failed {
                     let _ = events.try_send(EngineEvent::Error {
                         track: Some(a.track),
@@ -107,6 +130,7 @@ fn run(
                 let loudness = a.loudness;
                 let duration = a.src.duration_secs();
                 if eof {
+                    ended = false;
                     // Gapless hand-over to the queued next track.
                     let mut handed = false;
                     if let Some((nt, np, nl)) = next.take() {
@@ -143,7 +167,7 @@ fn run(
                 },
                 Err(TrySendError::Full(chunk)) => {
                     pending = Some(chunk);
-                    match cmd_rx.recv_timeout(Duration::from_millis(15)) {
+                    match cmd_rx.recv_timeout(Duration::from_millis(if shared.state.load(Relaxed) == PlayState::Playing as u8 { 50 } else { 250 })) {
                         Ok(c) => Some(c),
                         Err(RecvTimeoutError::Timeout) => continue,
                         Err(RecvTimeoutError::Disconnected) => return,
@@ -157,9 +181,18 @@ fn run(
                 Err(_) => continue,
             }
         } else {
-            match cmd_rx.recv() {
+            // Nothing to decode: free the spare buffers after a moment, then sleep until needed.
+            match cmd_rx.recv_timeout(Duration::from_secs(2)) {
                 Ok(c) => Some(c),
-                Err(_) => return,
+                Err(RecvTimeoutError::Disconnected) => return,
+                Err(RecvTimeoutError::Timeout) => {
+                    while recycle_rx.try_recv().is_ok() {}
+                    carry = Vec::new();
+                    match cmd_rx.recv() {
+                        Ok(c) => Some(c),
+                        Err(_) => return,
+                    }
+                }
             }
         };
 
@@ -168,6 +201,8 @@ fn run(
             DecCmd::Load { gen: g, track, path, start_secs, loudness } => {
                 gen = g;
                 pending = None;
+                carry.clear();
+                ended = false;
                 active = None;
                 match Source::open(&path) {
                     Ok(mut src) => {
@@ -192,6 +227,8 @@ fn run(
             DecCmd::Seek { gen: g, secs } => {
                 gen = g;
                 pending = None;
+                carry.clear();
+                ended = false;
                 if active.is_none() {
                     if let Some((t, p, l)) = last.clone() {
                         if let Ok(src) = Source::open(&p) {
@@ -222,6 +259,8 @@ fn run(
             DecCmd::Stop { gen: g } => {
                 gen = g;
                 pending = None;
+                carry.clear();
+                ended = false;
                 active = None;
             }
             DecCmd::Shutdown => return,

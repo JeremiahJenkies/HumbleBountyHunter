@@ -24,12 +24,14 @@ for (const arg of process.argv.slice(2)) {
   const [exe, flags = ""] = rest.split("|");
   wipe();
   const port = 9300 + rows.length;
-  const child = spawn(exe, [], { env: { ...process.env, WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `--remote-debugging-port=${port} ${flags}` }, stdio: "inherit" });
+  // WebView2 ignores the environment variable in elevated processes, but honours the policy key.
+  for (const hive of ["HKLM", "HKCU"]) execFileSync("reg", ["add", `${hive}\\Software\\Policies\\Microsoft\\Edge\\WebView2\\AdditionalBrowserArguments`, "/v", "*", "/t", "REG_SZ", "/d", `--remote-debugging-port=${port} --remote-allow-origins=* ${flags}`, "/f"], { stdio: "ignore" });
+  const child = spawn(exe, [], { stdio: "inherit" });
   const r = { label };
   try {
-    let b;
-    for (let i = 0; i < 40 && !b; i++) { await wait(1000); b = await chromium.connectOverCDP(`http://127.0.0.1:${port}`).catch(() => null); }
-    if (!b) throw new Error("the interface never started");
+    let b, why;
+    for (let i = 0; i < 40 && !b; i++) { await wait(1000); b = await chromium.connectOverCDP(`http://127.0.0.1:${port}`).catch((e) => { why = e; return null; }); }
+    if (!b) { r.idle = await sample(child.pid); throw new Error(`no debugging connection: ${why}`); }
     const page = b.contexts()[0].pages()[0];
     const errors = []; page.on("pageerror", (e) => errors.push(e.message));
     const call = (c, a = {}) => page.evaluate(([c, a]) => window.__TAURI_INTERNALS__.invoke(c, a), [c, a]);
@@ -40,7 +42,7 @@ for (const arg of process.argv.slice(2)) {
     r.idle = await sample(child.pid);
     const play = async (speed) => {
       const t = await call("library_tracks", { query: { sort: "title", desc: false, limit: 10, offset: 0 } });
-      if (t.rows.length) { await call("player_load", { trackId: t.rows[0].id, startSecs: 0, autoplay: true }); await call("player_set_params", { patch: { speed } }).catch(() => {}); }
+      if (t.rows.length) { await call("player_load", { trackId: t.rows[0].id, startSecs: 0, autoplay: true }); await call("player_set_params", { params: { speed } }).catch(() => {}); }
       return t.rows.length;
     };
     r.tracks = await play(1);

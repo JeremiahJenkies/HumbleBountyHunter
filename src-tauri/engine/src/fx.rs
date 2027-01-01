@@ -51,6 +51,22 @@ impl Line {
     }
 }
 
+/// The long recordings behind echo, reverse and glitch: about 3.5 MB at 48 kHz, so they only exist
+/// while one of those effects is in use. Allocated and freed by the decoder thread.
+pub(crate) struct Tapes {
+    rate: u32,
+    rev: [Line; 2],
+    glitch: [Line; 2],
+    delay: [Line; 2],
+}
+
+impl Tapes {
+    pub(crate) fn new(rate: u32) -> Box<Self> {
+        let pair = |s: f32| [(); 2].map(|_| Line::new((s * rate as f32) as usize + 8));
+        Box::new(Self { rate, rev: pair(4.2), glitch: pair(3.2), delay: pair(1.6) })
+    }
+}
+
 /// tanh saturation with first-order antiderivative anti-aliasing (ADAA): far less aliasing
 /// than plain tanh without oversampling.
 #[derive(Default, Clone, Copy)]
@@ -149,12 +165,15 @@ pub struct Fx {
     crackle: f32,
     hiss_lp: [f32; 2],
     rng: Rng,
-    rev_rec: [Line; 2],
+    /// None until an effect needs it (see [`Tapes`]).
+    tapes: Option<Box<Tapes>>,
+    /// Frames recorded since the tapes arrived: reverse and glitch wait until there is enough.
+    recorded: usize,
+    /// Frames since a tape effect was last audible.
+    unused: usize,
     rev_len: usize,
     rev_pos: usize,
-    glitch_rec: [Line; 2],
     glitch: Glitch,
-    delay: [Line; 2],
     delay_damp: [f32; 2],
     t: Targets,
     fade_n: usize,
@@ -195,12 +214,12 @@ impl Fx {
             crackle: 0.0,
             hiss_lp: [0.0; 2],
             rng: Rng(0x9E37_79B9),
-            rev_rec: [Line::new(secs(4.2)), Line::new(secs(4.2))],
+            tapes: None,
+            recorded: 0,
+            unused: 0,
             rev_len: secs(0.6),
             rev_pos: 0,
-            glitch_rec: [Line::new(secs(3.2)), Line::new(secs(3.2))],
             glitch: Glitch { active: false, start: 0, len: 1, idx: 0, repeats: 0 },
-            delay: [Line::new(secs(1.6)), Line::new(secs(1.6))],
             delay_damp: [0.0; 2],
             t: Targets { width: 1.0, rev_len: secs(0.6), ..Default::default() },
             fade_n: (0.004 * r) as usize,
@@ -210,11 +229,44 @@ impl Fx {
 
     /// Clear tails (seek / new track) so old audio never leaks into new.
     pub fn reset(&mut self) {
-        for l in self.delay.iter_mut().chain(self.mod_line.iter_mut()).chain(self.wow_line.iter_mut()) {
+        for l in self.mod_line.iter_mut().chain(self.wow_line.iter_mut()) {
             l.clear();
+        }
+        if let Some(t) = &mut self.tapes {
+            t.delay.iter_mut().for_each(Line::clear);
         }
         self.glitch.active = false;
         self.delay_damp = [0.0; 2];
+    }
+
+    #[cfg(test)]
+    pub(crate) fn has_tapes(&self) -> bool {
+        self.tapes.is_some()
+    }
+
+    /// Echo, reverse or glitch is switched on but has no tapes yet.
+    pub(crate) fn wants_tapes(&self, p: &Params, neutral: bool) -> bool {
+        self.tapes.is_none() && !neutral && (p.fx(id::REVERSE_MIX) > 0.0 || p.fx(id::GLITCH_RATE) > 0.0 || p.fx(id::DELAY_MIX) > 0.0)
+    }
+
+    /// Returns the tapes when they don't fit (made for another rate, or already present).
+    pub(crate) fn give_tapes(&mut self, t: Box<Tapes>) -> Option<Box<Tapes>> {
+        if self.tapes.is_some() || t.rate as f32 != self.rate {
+            return Some(t);
+        }
+        self.tapes = Some(t);
+        self.recorded = 0;
+        self.unused = 0;
+        None
+    }
+
+    /// Hand the tapes back once no effect has used them for 20 seconds.
+    pub(crate) fn take_unused_tapes(&mut self) -> Option<Box<Tapes>> {
+        if self.unused as f32 > 20.0 * self.rate {
+            self.unused = 0;
+            return self.tapes.take();
+        }
+        None
     }
 
     /// Read the targets for the next block. `neutral` = Original Audio / licence-locked.
@@ -222,7 +274,11 @@ impl Fx {
         let on = |v: f32| if neutral { 0.0 } else { v };
         let kind = p.fx(id::MOD_KIND).round() as u32;
         let drive = on(p.fx(id::SAT_DRIVE));
-        let glitch_rate = on(p.fx(id::GLITCH_RATE));
+        let rev_len = ((p.fx(id::REVERSE_MS) * 0.001 * self.rate) as usize).clamp(256, (2.0 * self.rate) as usize);
+        let glitch_len = (p.fx(id::GLITCH_MS) * 0.001 * self.rate) as usize + 2 * self.fade_n + 2;
+        let has = self.tapes.is_some();
+        let tape = |v: f32, ready: bool| if has && ready { on(v) } else { 0.0 };
+        let glitch_rate = tape(p.fx(id::GLITCH_RATE), self.recorded > glitch_len);
         let t = Targets {
             drive,
             sat_mix: if drive > 0.0 { p.fx(id::SAT_MIX) } else { 0.0 },
@@ -233,12 +289,12 @@ impl Fx {
             mod_step: TWO_PI * p.fx(id::MOD_RATE) / self.rate,
             wow: on(p.fx(id::WOW)),
             noise: on(p.fx(id::VINYL_NOISE)),
-            rev: on(p.fx(id::REVERSE_MIX)),
-            rev_len: ((p.fx(id::REVERSE_MS) * 0.001 * self.rate) as usize).clamp(256, (2.0 * self.rate) as usize),
+            rev: tape(p.fx(id::REVERSE_MIX), self.recorded > 2 * rev_len),
+            rev_len,
             glitch_rate,
             glitch_ms: p.fx(id::GLITCH_MS),
             glitch: if glitch_rate > 0.0 { 1.0 } else { 0.0 },
-            delay: on(p.fx(id::DELAY_MIX)),
+            delay: tape(p.fx(id::DELAY_MIX), true),
             fb: p.fx(id::DELAY_FEEDBACK),
             dtime: p.fx(id::DELAY_MS) * 0.001 * self.rate,
             pingpong: p.fx(id::DELAY_PINGPONG) > 0.5,
@@ -267,6 +323,11 @@ impl Fx {
             || self.delay_mix.value > 1e-4
             || self.delay_damp[0].abs() + self.delay_damp[1].abs() > 1e-5;
         self.active = busy || tails;
+        let wanted = !neutral && (p.fx(id::REVERSE_MIX) > 0.0 || p.fx(id::GLITCH_RATE) > 0.0 || p.fx(id::DELAY_MIX) > 0.0);
+        let sounding = self.rev_mix.value > 1e-4 || self.glitch_mix.value > 1e-4 || self.delay_mix.value > 1e-4 || self.delay_damp[0].abs() + self.delay_damp[1].abs() > 1e-5;
+        if wanted || sounding {
+            self.unused = 0;
+        }
         self.t = t;
     }
 
@@ -275,10 +336,14 @@ impl Fx {
     pub fn tick(&mut self, mut l: f32, mut rr: f32) -> (f32, f32) {
         if !self.active {
             // Keep recording so effects start with real audio, not silence.
-            self.rev_rec[0].push(l);
-            self.rev_rec[1].push(rr);
-            self.glitch_rec[0].push(l);
-            self.glitch_rec[1].push(rr);
+            if let Some(tp) = &mut self.tapes {
+                tp.rev[0].push(l);
+                tp.rev[1].push(rr);
+                tp.glitch[0].push(l);
+                tp.glitch[1].push(rr);
+                self.recorded += 1;
+                self.unused += 1;
+            }
             self.wow_line[0].push(l);
             self.wow_line[1].push(rr);
             self.mod_line[0].push(l);
@@ -346,8 +411,12 @@ impl Fx {
 
             // --- Grain reverse: each recorded slice plays back reversed, windowed
             let rmix = self.rev_mix.next(t.rev);
-            self.rev_rec[0].push(l);
-            self.rev_rec[1].push(rr);
+            if let Some(tp) = &mut self.tapes {
+                tp.rev[0].push(l);
+                tp.rev[1].push(rr);
+                self.recorded += 1;
+                self.unused += 1;
+            }
             self.rev_pos += 1;
             if self.rev_pos >= self.rev_len {
                 self.rev_pos = 0;
@@ -362,16 +431,20 @@ impl Fx {
                     let e = k.min(self.rev_len - 1 - k.min(self.rev_len - 1));
                     if e < fade_n { e as f32 / fade_n as f32 } else { 1.0 }
                 };
-                let wl = self.rev_rec[0].at(back) * win;
-                let wr = self.rev_rec[1].at(back) * win;
-                l += (wl - l) * rmix;
-                rr += (wr - rr) * rmix;
+                if let Some(tp) = &self.tapes {
+                    let wl = tp.rev[0].at(back) * win;
+                    let wr = tp.rev[1].at(back) * win;
+                    l += (wl - l) * rmix;
+                    rr += (wr - rr) * rmix;
+                }
             }
 
             // --- Glitch stutter: repeat a short slice a few times at random moments
             let gmix = self.glitch_mix.next(t.glitch);
-            self.glitch_rec[0].push(l);
-            self.glitch_rec[1].push(rr);
+            if let Some(tp) = &mut self.tapes {
+                tp.glitch[0].push(l);
+                tp.glitch[1].push(rr);
+            }
             if gmix > 1e-5 {
                 let g = &mut self.glitch;
                 if !g.active {
@@ -385,13 +458,13 @@ impl Fx {
                 } else {
                     g.start += 1; // the slice drifts back as new audio is recorded
                 }
-                if self.glitch.active {
+                if let (true, Some(tp)) = (self.glitch.active, &self.tapes) {
                     let g = &mut self.glitch;
                     let back = g.start - g.idx;
                     let e = g.idx.min(g.len - 1 - g.idx);
                     let win = if e < fade_n { e as f32 / fade_n as f32 } else { 1.0 };
-                    let sl = self.glitch_rec[0].at(back) * win;
-                    let sr = self.glitch_rec[1].at(back) * win;
+                    let sl = tp.glitch[0].at(back) * win;
+                    let sr = tp.glitch[1].at(back) * win;
                     l += (sl - l) * gmix;
                     rr += (sr - rr) * gmix;
                     g.idx += 1;
@@ -427,22 +500,24 @@ impl Fx {
             let dmix = self.delay_mix.next(t.delay);
             let fb = self.delay_fb.next(t.fb);
             let dt = self.delay_time.next(t.dtime);
-            let el = self.delay[0].read(dt);
-            let er = self.delay[1].read(dt);
-            // One-pole damping in the loop so repeats darken like a real echo.
-            self.delay_damp[0] += (el - self.delay_damp[0]) * 0.45;
-            self.delay_damp[1] += (er - self.delay_damp[1]) * 0.45;
-            let (fl, fr) = (self.delay_damp[0] * fb, self.delay_damp[1] * fb);
-            let send = if dmix > 1e-5 { 1.0 } else { 0.0 };
-            if t.pingpong {
-                self.delay[0].push((l + rr) * 0.5 * send + fr);
-                self.delay[1].push(fl);
-            } else {
-                self.delay[0].push(l * send + fl);
-                self.delay[1].push(rr * send + fr);
+            if let Some(tp) = &mut self.tapes {
+                let el = tp.delay[0].read(dt);
+                let er = tp.delay[1].read(dt);
+                // One-pole damping in the loop so repeats darken like a real echo.
+                self.delay_damp[0] += (el - self.delay_damp[0]) * 0.45;
+                self.delay_damp[1] += (er - self.delay_damp[1]) * 0.45;
+                let (fl, fr) = (self.delay_damp[0] * fb, self.delay_damp[1] * fb);
+                let send = if dmix > 1e-5 { 1.0 } else { 0.0 };
+                if t.pingpong {
+                    tp.delay[0].push((l + rr) * 0.5 * send + fr);
+                    tp.delay[1].push(fl);
+                } else {
+                    tp.delay[0].push(l * send + fl);
+                    tp.delay[1].push(rr * send + fr);
+                }
+                l += el * dmix;
+                rr += er * dmix;
             }
-            l += el * dmix;
-            rr += er * dmix;
 
             // --- Stereo width (mid/side)
             let w = self.width.next(t.width);

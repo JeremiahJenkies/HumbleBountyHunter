@@ -64,6 +64,7 @@ pub struct Source {
 impl Source {
     pub fn open(path: &Path) -> Result<Self, EngineError> {
         let file = File::open(path).map_err(|e| EngineError::Open(format!("{}: {e}", path.display())))?;
+        let file = crate::lean::Lean::new(file).map_err(|e| EngineError::Open(format!("{}: {e}", path.display())))?;
         let mss = MediaSourceStream::new(Box::new(file), Default::default());
         let mut hint = Hint::new();
         if let Some(ext) = path.extension().and_then(|e| e.to_str()) {

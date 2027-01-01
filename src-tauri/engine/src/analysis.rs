@@ -72,18 +72,20 @@ pub(crate) fn spawn(
     thread::Builder::new()
         .name("sonora-analysis".into())
         .spawn(move || {
-            let mut a = Analyzer::new();
-            let mut samples = vec![0f32; FFT_SIZE];
+            // Tables and buffers exist only while someone is watching.
+            let mut live: Option<(Analyzer, Vec<f32>)> = None;
             while running.load(Relaxed) {
                 let playing = shared.state.load(Relaxed) == crate::PlayState::Playing as u8;
                 if !enabled.load(Relaxed) || !playing {
-                    thread::sleep(Duration::from_millis(120));
+                    live = None;
+                    thread::sleep(Duration::from_millis(250));
                     continue;
                 }
                 let t0 = Instant::now();
-                ring.snapshot(&mut samples);
+                let (a, samples) = live.get_or_insert_with(|| (Analyzer::new(), vec![0f32; FFT_SIZE]));
+                ring.snapshot(samples);
                 let rate = shared.out_rate.load(Relaxed).max(8000) as f32;
-                on_frame(a.analyse(&samples, rate));
+                on_frame(a.analyse(samples, rate));
                 let frame = Duration::from_secs_f32(1.0 / fps.load(Relaxed).clamp(10, 120) as f32);
                 if let Some(rest) = frame.checked_sub(t0.elapsed()) {
                     thread::sleep(rest);
