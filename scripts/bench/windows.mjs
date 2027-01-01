@@ -56,7 +56,9 @@ for (const arg of process.argv.slice(2)) {
     let b, why;
     for (let i = 0; i < 40 && !b; i++) { await wait(1000); b = await chromium.connectOverCDP(`http://127.0.0.1:${port}`).catch((e) => { why = e; return null; }); }
     if (!b) { r.idle = await sample(child.pid); throw new Error(`no debugging connection: ${why}`); }
-    const page = b.contexts()[0].pages()[0];
+    let page;
+    for (let i = 0; i < 60 && !page; i++) { page = b.contexts()[0]?.pages().find((p) => !p.url().startsWith("about")); if (!page) await wait(1000); }
+    if (!page) throw new Error("the interface didn't open in 60 seconds");
     const errors = []; page.on("pageerror", (e) => errors.push(e.message));
     const call = (c, a = {}) => page.evaluate(([c, a]) => window.__TAURI_INTERNALS__.invoke(c, a), [c, a]);
     await wait(5000);

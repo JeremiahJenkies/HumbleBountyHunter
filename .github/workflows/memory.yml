@@ -45,9 +45,8 @@ jobs:
           $dir = "$env:LOCALAPPDATA\HumbleBountyHunter"
           $exe = (Get-ChildItem $dir -Filter *.exe | Where-Object Name -notmatch 'unins' | Select-Object -First 1).FullName
           $new = (Get-ChildItem src-tauri/target/release -Filter *.exe | Select-Object -First 1).FullName
-          Get-Process HumbleBountyHunter, sonora -ErrorAction SilentlyContinue | Stop-Process -Force
-          & scripts/bench/screen.ps1 -Exe $new
           node scripts/bench/windows.mjs "0.5.0=$exe" "this branch=$new"
+          & scripts/bench/screen.ps1 -Exe $new
       - uses: actions/upload-artifact@v4
         if: always()
         with:

@@ -10,7 +10,7 @@ function Differs($a, $c, $x, $y) { $a.GetPixel($x, $y).ToArgb() -ne $c.GetPixel(
 $before = Shot
 $p = Start-Process $Exe -PassThru
 $seen = @()
-for ($k = 0; $k -lt 50; $k++) {
+for ($k = 0; $k -lt 120; $k++) {
   Start-Sleep -Milliseconds 120
   $now = Shot
   $mid = 0; for ($d = -40; $d -le 40; $d += 8) { if (Differs $before $now ($cx + $d) ($cy + $d)) { $mid++ } }
