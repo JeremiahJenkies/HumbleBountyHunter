@@ -52,8 +52,6 @@ for (const arg of process.argv.slice(2)) {
   for (const hive of ["HKLM", "HKCU"]) execFileSync("reg", ["add", `${hive}\\Software\\Policies\\Microsoft\\Edge\\WebView2\\AdditionalBrowserArguments`, "/v", "*", "/t", "REG_SZ", "/d", `--remote-debugging-port=${port} --remote-allow-origins=* ${flags}`, "/f"], { stdio: "ignore" });
   const child = spawn(exe, [], { stdio: "inherit" });
   const r = { label };
-  // A picture of the screen while the loading animation runs.
-  setTimeout(() => { try { execFileSync("powershell", ["-NoProfile", "-File", "scripts/bench/screen.ps1", "-Out", `bench-screen-${label.replace(/\W+/g, "-")}.png`]); } catch { /* no desktop */ } }, 2500);
   try {
     let b, why;
     for (let i = 0; i < 40 && !b; i++) { await wait(1000); b = await chromium.connectOverCDP(`http://127.0.0.1:${port}`).catch((e) => { why = e; return null; }); }

@@ -5,7 +5,7 @@ on:
   workflow_dispatch:
   push:
     branches-ignore: [main]
-    paths: ["scripts/bench/**", ".github/workflows/memory.yml", "src-tauri/src/headless.rs"]
+    paths: ["scripts/bench/**", ".github/workflows/memory.yml"]
 
 permissions:
   contents: read
@@ -45,7 +45,9 @@ jobs:
           $dir = "$env:LOCALAPPDATA\HumbleBountyHunter"
           $exe = (Get-ChildItem $dir -Filter *.exe | Where-Object Name -notmatch 'unins' | Select-Object -First 1).FullName
           $new = (Get-ChildItem src-tauri/target/release -Filter *.exe | Select-Object -First 1).FullName
-          node scripts/bench/windows.mjs "0.5.0=$exe" "this branch=$new" "0.5.0 again=$exe" "this branch again=$new"
+          Get-Process HumbleBountyHunter, sonora -ErrorAction SilentlyContinue | Stop-Process -Force
+          & scripts/bench/screen.ps1 -Exe $new
+          node scripts/bench/windows.mjs "0.5.0=$exe" "this branch=$new"
       - uses: actions/upload-artifact@v4
         if: always()
         with:

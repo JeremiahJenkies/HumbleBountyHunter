@@ -1,6 +1,24 @@
-param([string]$Out)
+# Is the loading screen see-through? Compares the desktop before and while the app starts: at some
+# moment the middle (animation) must differ while points inside the window, away from it, don't.
+param([string]$Exe)
 Add-Type -AssemblyName System.Windows.Forms, System.Drawing
 $b = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
-$i = New-Object System.Drawing.Bitmap $b.Width, $b.Height
-[System.Drawing.Graphics]::FromImage($i).CopyFromScreen($b.Location, [System.Drawing.Point]::Empty, $b.Size)
-$i.Save("$PWD\$Out")
+$cx = [int]($b.Width / 2); $cy = [int]($b.Height / 2)
+$far = @(@(-300,-240),@(300,-240),@(-300,240),@(300,240),@(-340,0),@(340,0))
+function Shot { $i = New-Object System.Drawing.Bitmap $b.Width, $b.Height; $g = [System.Drawing.Graphics]::FromImage($i); $g.CopyFromScreen($b.Location, [System.Drawing.Point]::Empty, $b.Size); $g.Dispose(); $i }
+function Differs($a, $c, $x, $y) { $a.GetPixel($x, $y).ToArgb() -ne $c.GetPixel($x, $y).ToArgb() }
+$before = Shot
+$p = Start-Process $Exe -PassThru
+$seen = @()
+for ($k = 0; $k -lt 50; $k++) {
+  Start-Sleep -Milliseconds 120
+  $now = Shot
+  $mid = 0; for ($d = -40; $d -le 40; $d += 8) { if (Differs $before $now ($cx + $d) ($cy + $d)) { $mid++ } }
+  $out = 0; foreach ($f in $far) { if (Differs $before $now ($cx + $f[0]) ($cy + $f[1])) { $out++ } }
+  $seen += "$mid/$out"
+  $now.Dispose()
+}
+taskkill /PID $p.Id /T /F | Out-Null
+"SCREEN $($b.Width)x$($b.Height) middle/away changed: $($seen -join ' ')"
+$ok = $seen | Where-Object { $m, $o = $_ -split '/'; [int]$m -ge 5 -and [int]$o -eq 0 }
+"SEE-THROUGH LOADER: $(if ($ok) { 'yes, in ' + @($ok).Count + ' pictures' } else { 'NO' })"
