@@ -22,11 +22,10 @@ jobs:
           brew install -q cliclick >/dev/null 2>&1
           win() { osascript -e 'tell application "System Events" to tell process "HumbleBountyHunter" to get {position, size} of window 1' || true; }
           key() { osascript -e "tell application \"System Events\" to $1"; }
-          cliclick c:763,611; sleep 4; show home
-          key 'keystroke "k" using command down'; sleep 2; show cmdk; key 'key code 53'; sleep 1
-          cliclick c:375,357; sleep 2; show library
-          cliclick dc:900,480; sleep 5; show playing
-          ps axo rss,pcpu,comm | grep -iE "humble|WebContent" | grep -v grep
-          cliclick c:380,507; sleep 2; show settings
-          echo BEFORE; win
-          cliclick dd:1180,131 dm:1160,150 dm:1120,180 dm:1080,201 du:1080,201; sleep 1; echo AFTER; win
+          cliclick c:763,611; sleep 7
+          key 'keystroke "k" using command down'; sleep 2; show k-first
+          key 'key code 53'; cliclick c:900,200; sleep 1
+          cliclick kd:cmd t:k ku:cmd; sleep 2; show k-after-click
+          key 'key code 53'; sleep 1
+          cliclick c:375,307; sleep 3; show library
+          cliclick dc:760,480; sleep 6; show playing
