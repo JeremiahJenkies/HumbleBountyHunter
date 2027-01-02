@@ -144,6 +144,171 @@ pub fn analyse(path: &Path) -> Result<Option<Features>, EngineError> {
     Ok(Some(Features { duration, bpm: tempo(&flux, fps), key: key_of(&chroma), energy, brightness, cutoff_hz: cutoff(&avg, tones, rate) }))
 }
 
+/// How a stretch of a song moves: hits and level, about 86 times a second.
+pub(crate) struct Envelope {
+    pub start: f64,
+    pub fps: f64,
+    pub flux: Vec<f32>,
+    /// Level in dB of every frame.
+    pub level: Vec<f32>,
+    pub end: f64,
+}
+
+impl Envelope {
+    const SOUND_DB: f32 = -54.0;
+    pub fn first_sound(&self) -> Option<f64> {
+        self.level.iter().position(|l| *l > Self::SOUND_DB).map(|i| (self.start + i as f64 / self.fps).max(self.start))
+    }
+    pub fn last_sound(&self) -> Option<f64> {
+        self.level.iter().rposition(|l| *l > Self::SOUND_DB).map(|i| (self.start + (i as f64 + 2.0) / self.fps).min(self.end))
+    }
+}
+
+/// Measure `from..to` seconds of a file.
+pub(crate) fn envelope(path: &Path, from: f64, to: f64) -> Result<Envelope, EngineError> {
+    let mut src = Source::open(path)?;
+    let rate = src.rate as f64;
+    let first = (from.max(0.0) * rate) as u64;
+    if first > 0 {
+        src.seek(first)?;
+    }
+    let hop = (rate / FPS as f64).round() as usize;
+    let want = ((to - from).max(0.0) * rate) as usize;
+    let mut sp = Spectrum::new(ONSET_FFT);
+    let (mut mag, mut prev) = (vec![0f32; ONSET_FFT / 2], vec![0f32; ONSET_FFT / 2]);
+    let hi = ((8_000.0 / rate * ONSET_FFT as f64) as usize).min(ONSET_FFT / 2);
+    let (mut flux, mut level) = (vec![], vec![]);
+    // Half a window of silence first, so frame i is centred on i hops.
+    let mut mono = vec![0f32; ONSET_FFT / 2];
+    let (mut buf, mut got, mut more) = (Vec::new(), 0usize, true);
+    while more {
+        buf.clear();
+        more = matches!(src.read(&mut buf)?, Read::Data) && got < want;
+        let n = (buf.len() / 2).min(want.saturating_sub(got));
+        got += n;
+        mono.extend(buf[..n * 2].chunks_exact(2).map(|f| (f[0] + f[1]) * 0.5));
+        if !more {
+            mono.resize(mono.len() + ONSET_FFT / 2, 0.0);
+        }
+        let mut at = 0;
+        while mono.len() - at >= ONSET_FFT {
+            let x = &mono[at..at + ONSET_FFT];
+            sp.run(x, &mut mag);
+            let mut rise = 0f32;
+            for b in 1..hi {
+                let l = (1.0 + 1000.0 * mag[b]).ln();
+                rise += (l - prev[b]).max(0.0);
+                prev[b] = l;
+            }
+            // The very first frame "rises" from nothing: that isn't a hit.
+            flux.push(if flux.is_empty() { 0.0 } else { rise / hi as f32 });
+            let m = &x[ONSET_FFT / 2 - hop / 2..ONSET_FFT / 2 + hop / 2];
+            level.push(10.0 * (m.iter().map(|v| v * v).sum::<f32>() / m.len() as f32 + 1e-12).log10());
+            at += hop;
+        }
+        mono.drain(..at);
+    }
+    let start = first as f64 / rate;
+    Ok(Envelope { start, fps: rate / hop as f64, flux, level, end: start + got as f64 / rate })
+}
+
+/// The part of a song people remember: loud, full, and coming back more than once. Returns
+/// `want` seconds (less for short songs), starting on a beat when the song has one.
+pub fn main_part(path: &Path, want: f64, bpm: Option<f64>) -> Result<(f64, f64), EngineError> {
+    let mut src = Source::open(path)?;
+    let rate = src.rate as f64;
+    let hop = (rate * 0.5) as usize;
+    let mut sp = Spectrum::new(TONE_FFT);
+    let mut mag = vec![0f32; TONE_FFT / 2];
+    let (b0, b1) = ((110.0 / rate * TONE_FFT as f64) as usize, (1760.0 / rate * TONE_FFT as f64) as usize);
+    let (mut chroma, mut level) = (Vec::<[f32; 12]>::new(), Vec::<f32>::new());
+    let (mut mono, mut buf, mut total) = (Vec::<f32>::new(), Vec::new(), 0u64);
+    loop {
+        buf.clear();
+        let more = matches!(src.read(&mut buf)?, Read::Data);
+        total += buf.len() as u64 / 2;
+        mono.extend(buf.chunks_exact(2).map(|f| (f[0] + f[1]) * 0.5));
+        let mut at = 0;
+        while mono.len() - at >= hop.max(TONE_FFT) {
+            sp.run(&mono[at..at + TONE_FFT], &mut mag);
+            let mut c = [0f32; 12];
+            for b in b0.max(2)..b1 {
+                if mag[b] > mag[b - 1] && mag[b] >= mag[b + 1] {
+                    let midi = 69.0 + 12.0 * (b as f64 * rate / TONE_FFT as f64 / 440.0).log2();
+                    c[(midi.round() as i32).rem_euclid(12) as usize] += mag[b];
+                }
+            }
+            chroma.push(c);
+            let x = &mono[at..at + hop];
+            level.push((10.0 * (x.iter().map(|v| v * v).sum::<f32>() / hop as f32 + 1e-9).log10()).max(-60.0));
+            at += hop;
+        }
+        mono.drain(..at);
+        if !more {
+            break;
+        }
+    }
+    let dur = total as f64 / rate;
+    let step = hop as f64 / rate;
+    let (n, w) = (chroma.len(), (want / step).round().max(2.0) as usize);
+    if dur <= want * 1.25 || n <= w + 4 {
+        return Ok((0.0, dur));
+    }
+    // What makes each moment different from the song's average harmony.
+    let unit = |c: &[f32; 12]| {
+        let l = c.iter().map(|v| v * v).sum::<f32>().sqrt().max(1e-9);
+        c.map(|v| v / l)
+    };
+    let mut ch: Vec<[f32; 12]> = chroma.iter().map(unit).collect();
+    let mean: [f32; 12] = std::array::from_fn(|i| ch.iter().map(|c| c[i]).sum::<f32>() / n as f32);
+    ch = ch.iter().map(|c| unit(&std::array::from_fn(|i| c[i] - mean[i]))).collect();
+    let starts = n - w;
+    // How well each stretch matches another one, by sliding the song along itself.
+    let mut again = vec![0f32; starts + 1];
+    for lag in (w * 3 / 4).max(1)..n {
+        let sim: Vec<f32> = (0..n - lag).map(|i| ch[i].iter().zip(&ch[i + lag]).map(|(a, b)| a * b).sum()).collect();
+        let k = w.min(sim.len());
+        if k < w / 2 {
+            break;
+        }
+        let mut sum: f32 = sim[..k].iter().sum();
+        for i in 0..=sim.len() - k {
+            if i > 0 {
+                sum += sim[i + k - 1] - sim[i - 1];
+            }
+            let v = sum / k as f32;
+            for s in [i, i + lag] {
+                if s <= starts && v > again[s] {
+                    again[s] = v;
+                }
+            }
+        }
+    }
+    let avg = |a: usize, b: usize| level[a..b.min(n)].iter().sum::<f32>() / (b.min(n) - a).max(1) as f32;
+    let (top, low) = (level.iter().cloned().fold(f32::MIN, f32::max), avg(0, n));
+    let span = (top - low).max(1.5);
+    let score = |s: usize| {
+        let loud = (avg(s, s + w) - low) / span;
+        // A chorus arrives: the music gets bigger right where it starts.
+        let lift = if s >= 6 { ((avg(s, s + 6) - avg(s - 6, s)) / span).clamp(-1.0, 1.0) } else { 0.0 };
+        let (from, edge) = (s as f64 / n as f64, (s + w) as f64 / n as f64);
+        let odd = if from < 0.08 { 0.35 } else { 0.0 } + if edge > 0.96 { 0.25 } else { 0.0 };
+        loud + 0.9 * lift + 0.7 * again[s] - odd
+    };
+    let best = (0..=starts).max_by(|a, b| score(*a).total_cmp(&score(*b))).unwrap_or(0);
+    let mut from = best as f64 * step;
+    if let Some(bpm) = bpm {
+        from = on_beat(path, from, bpm)?;
+    }
+    Ok((from, (from + want).min(dur)))
+}
+
+/// The beat nearest to `t` (or `t` itself when none stands out).
+pub fn on_beat(path: &Path, t: f64, bpm: f64) -> Result<f64, EngineError> {
+    let e = envelope(path, (t - 8.0).max(0.0), t + 12.0)?;
+    Ok(crate::blend::grid(&e, bpm).map_or(t, |(b, p)| b + ((t - b) / p).round() * p).max(0.0))
+}
+
 /// Tempo from the onset curve: autocorrelation, favouring moderate tempos and lags whose
 /// multiples also line up with beats.
 fn tempo(flux: &[f32], fps: f32) -> Option<f32> {

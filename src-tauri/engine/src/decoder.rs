@@ -9,6 +9,7 @@ use crossbeam_channel::{Receiver, RecvTimeoutError, Sender, TrySendError};
 
 use std::sync::{atomic::Ordering::Relaxed, Arc};
 
+use crate::blend::{Blend, Incoming};
 use crate::fx::Tapes;
 use crate::source::{Read, Source};
 use crate::{EngineEvent, PlayState, Shared};
@@ -40,10 +41,20 @@ pub(crate) struct TapeExchange {
     pub back: Receiver<Box<Tapes>>,
 }
 
+/// The song queued to follow, and how it is blended in (`None` = straight after, without a gap).
+#[derive(Clone)]
+pub(crate) struct Next {
+    pub track: u64,
+    pub path: PathBuf,
+    pub loudness: Option<f32>,
+    pub blend: Option<Blend>,
+}
+
 pub(crate) enum DecCmd {
     Load { gen: u64, track: u64, path: PathBuf, start_secs: f64, loudness: Option<f32> },
-    SetNext(Option<(u64, PathBuf, Option<f32>)>),
-    Seek { gen: u64, secs: f64 },
+    SetNext(Option<Next>),
+    /// `heard` is the track that was playing when the listener asked.
+    Seek { gen: u64, secs: f64, heard: u64 },
     Stop { gen: u64 },
     /// Repeat [from, to) seconds of a track without a gap (None = play on).
     Loop(Option<(u64, f64, f64)>),
@@ -75,11 +86,28 @@ fn soften_join(data: &mut [f32], head: u64, (from, to): (u64, u64), rate: u32, f
     }
 }
 
+fn loop_for(ab: Option<(u64, f64, f64)>, a: &Option<Active>) -> Option<(u64, u64)> {
+    a.as_ref().and_then(|a| loop_frames(ab, a))
+}
+
+/// The blend is over: the new song becomes the ordinary one, from the exact frame it reached.
+fn promote(m: Mix, carry: &mut Vec<f32>) -> (Option<Active>, u64, bool) {
+    let (src, frame, rest, ended) = m.inc.finish();
+    *carry = rest;
+    (Some(Active { src, track: m.next.track, path: m.next.path, loudness: m.next.loudness }), frame, ended)
+}
+
 struct Active {
     src: Source,
     track: u64,
     path: PathBuf,
     loudness: Option<f32>,
+}
+
+/// Two songs overlapping. `next` is kept to undo it if the listener jumps back.
+struct Mix {
+    inc: Incoming,
+    next: Next,
 }
 
 pub(crate) fn spawn(
@@ -108,7 +136,10 @@ fn run(
     let mut active: Option<Active> = None;
     // Remembered so a seek after the end of a track can reopen it.
     let mut last: Option<(u64, PathBuf, Option<f32>)> = None;
-    let mut next: Option<(u64, PathBuf, Option<f32>)> = None;
+    let mut next: Option<Next> = None;
+    let mut mix: Option<Mix> = None;
+    // The song before this one, whose last seconds may still be heard, and what followed it.
+    let mut prev: Option<(u64, PathBuf, Option<f32>, Next)> = None;
     let mut pending: Option<Chunk> = None;
 
     let take_buf = |rx: &Receiver<Vec<f32>>| {
@@ -136,7 +167,58 @@ fn run(
         let mut waiting = false;
         // 1. Produce a chunk if we have room for one.
         if pending.is_none() {
-            if let Some(a) = active.as_mut() {
+            // Time to bring in the next song?
+            if let (None, Some(a), Some(b), None) = (&mix, &active, next.as_ref().and_then(|n| n.blend), loop_for(ab, &active)) {
+                let (from, rate) = ((b.out_at * a.src.rate as f64).round() as u64, a.src.rate);
+                let end = from + (b.secs * rate as f64) as u64;
+                if head >= from && head + rate as u64 / 2 < end {
+                    let n = next.take().expect("next");
+                    // Joined late (queued in the last moment, or after a seek): fade over what is
+                    // left, entering the song just as far in, so the beats still line up.
+                    let late = (head - from) as f64 / rate as f64;
+                    let b = Blend { secs: b.secs - late, in_at: b.in_at + late * b.rate, ..b };
+                    match Incoming::open(&n.path, b, rate) {
+                        Ok(inc) => mix = Some(Mix { inc, next: n }),
+                        Err(e) => {
+                            let _ = events.try_send(EngineEvent::Error { track: Some(n.track), message: e.to_string() });
+                        }
+                    }
+                }
+            }
+            if let (Some(m), Some(a)) = (mix.as_mut(), active.as_mut()) {
+                let (at, total, switch) = (m.inc.done, m.inc.total(), m.inc.switch());
+                let stop = [switch, m.inc.overlap, total].into_iter().find(|s| *s > at).unwrap_or(total);
+                let n = ((stop - at) as usize).min(CHUNK_FRAMES);
+                let mut data = take_buf(&recycle_rx);
+                let after = at >= switch;
+                let secs = m.inc.secs();
+                if let Err(e) = m.inc.produce(n, &mut data) {
+                    let _ = events.try_send(EngineEvent::Error { track: Some(m.next.track), message: e.to_string() });
+                }
+                if at < m.inc.overlap {
+                    while !ended && carry.len() < n * 2 {
+                        ended = !matches!(a.src.read(&mut carry), Ok(Read::Data));
+                    }
+                    let k = carry.len().min(n * 2);
+                    m.inc.mix(&carry[..k], &mut data, at, after);
+                    carry.drain(..k);
+                    head += n as u64;
+                }
+                pending = Some(if after {
+                    // While its tempo settles every chunk says where it is, as it isn't 1:1.
+                    Chunk { gen, track: m.next.track, rate: a.src.rate, data, eof: false, duration: m.inc.duration(), loudness: m.next.loudness, jumped_to: Some(secs) }
+                } else {
+                    Chunk { gen, track: a.track, rate: a.src.rate, data, eof: false, duration: a.src.duration_secs(), loudness: a.loudness, jumped_to: jumped.take() }
+                });
+                if m.inc.done >= total {
+                    let m = mix.take().expect("mix");
+                    let old = active.take().expect("active");
+                    prev = Some((old.track, old.path, old.loudness, m.next.clone()));
+                    (active, head, ended) = promote(m, &mut carry);
+                    last = active.as_ref().map(|a| (a.track, a.path.clone(), a.loudness));
+                    jumped = Some(head as f64 / active.as_ref().map_or(1, |a| a.src.rate) as f64);
+                }
+            } else if let Some(a) = active.as_mut() {
                 let mut data = take_buf(&recycle_rx);
                 let mut failed = None;
                 let looped = loop_frames(ab, a).filter(|(_, to)| head <= *to);
@@ -153,6 +235,12 @@ fn run(
                 let mut n = carry.len().min(CHUNK_FRAMES * 2);
                 if let Some((_, to)) = looped {
                     n = n.min((to - head) as usize * 2);
+                } else if let Some(b) = next.as_ref().and_then(|n| n.blend) {
+                    // Stop exactly where the next song comes in.
+                    let from = (b.out_at * a.src.rate as f64).round() as u64;
+                    if from > head {
+                        n = n.min((from - head) as usize * 2);
+                    }
                 }
                 data.extend_from_slice(&carry[..n]);
                 carry.drain(..n);
@@ -184,17 +272,26 @@ fn run(
                 } else if finished {
                     ended = false;
                     // Gapless hand-over to the queued next track.
-                    let opened = next.take().and_then(|(nt, np, nl)| match Source::open(&np) {
-                        Ok(src) => {
-                            last = Some((nt, np.clone(), nl));
-                            Some(Active { src, track: nt, path: np, loudness: nl })
+                    head = 0;
+                    let opened = next.take().and_then(|n| match Source::open(&n.path) {
+                        Ok(mut src) => {
+                            prev = Some((a.track, a.path.clone(), a.loudness, n.clone()));
+                            last = Some((n.track, n.path.clone(), n.loudness));
+                            // Too late to blend: still skip the part that was planned to be skipped.
+                            if let Some(b) = n.blend.filter(|b| b.in_at > 0.0) {
+                                let f = (b.in_at * src.rate as f64) as u64;
+                                if src.seek(f).is_ok() {
+                                    head = f;
+                                    jumped = Some(b.in_at);
+                                }
+                            }
+                            Some(Active { src, track: n.track, path: n.path, loudness: n.loudness })
                         }
                         Err(e) => {
-                            let _ = events.try_send(EngineEvent::Error { track: Some(nt), message: e.to_string() });
+                            let _ = events.try_send(EngineEvent::Error { track: Some(n.track), message: e.to_string() });
                             None
                         }
                     });
-                    head = 0;
                     if opened.is_none() {
                         pending = Some(Chunk { gen, track, rate, data: Vec::new(), eof: true, duration, loudness, jumped_to: None });
                     }
@@ -255,6 +352,8 @@ fn run(
                 carry.clear();
                 ended = false;
                 active = None;
+                mix = None;
+                prev = None;
                 head = 0;
                 jumped = None;
                 ab = ab.filter(|(t, ..)| *t == track);
@@ -278,10 +377,36 @@ fn run(
                     }
                 }
             }
-            DecCmd::SetNext(n) => next = n,
-            DecCmd::Seek { gen: g, secs } => {
+            DecCmd::SetNext(n) => {
+                // The song already handed over (but not heard yet) mustn't be queued again.
+                let heard = shared.track.load(Relaxed);
+                let coming = mix.as_ref().map(|m| m.next.track).or(active.as_ref().map(|a| a.track)).filter(|t| *t != heard);
+                if n.is_none() || n.as_ref().map(|n| n.track) != coming {
+                    next = n;
+                }
+            }
+            DecCmd::Seek { gen: g, secs, heard } => {
                 gen = g;
                 pending = None;
+                // Decoding runs ahead: seek in the song that is heard, not the one after it.
+                if let Some(m) = mix.take() {
+                    if m.next.track == heard {
+                        let old = active.take().expect("active");
+                        prev = Some((old.track, old.path, old.loudness, m.next.clone()));
+                        (active, ..) = promote(m, &mut carry);
+                        last = active.as_ref().map(|a| (a.track, a.path.clone(), a.loudness));
+                    } else {
+                        next = Some(m.next);
+                    }
+                } else if active.as_ref().map(|a| a.track).or(last.as_ref().map(|l| l.0)) != Some(heard) {
+                    if let Some((t, p, l, n)) = prev.take_if(|p| p.0 == heard) {
+                        if let Ok(src) = Source::open(&p) {
+                            last = Some((t, p.clone(), l));
+                            active = Some(Active { src, track: t, path: p, loudness: l });
+                            next = Some(n);
+                        }
+                    }
+                }
                 carry.clear();
                 ended = false;
                 if active.is_none() {
@@ -319,6 +444,8 @@ fn run(
                 carry.clear();
                 ended = false;
                 active = None;
+                mix = None;
+                prev = None;
             }
             DecCmd::Loop(l) => ab = l,
             DecCmd::Shutdown => return,

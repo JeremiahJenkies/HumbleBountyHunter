@@ -26,6 +26,7 @@ mod names;
 mod recommend;
 mod fixer;
 mod clip;
+mod mixing;
 mod tray;
 
 use std::path::PathBuf;
@@ -405,6 +406,11 @@ pub fn run() {
             commands::song_sounds_clear,
             commands::player_set_loop,
             commands::clip_export,
+            commands::mix_cut,
+            commands::mix_make,
+            commands::song_main_part,
+            commands::library_radio,
+            commands::library_find,
             commands::library_folders,
             commands::library_add_folders,
             commands::library_remove_folder,

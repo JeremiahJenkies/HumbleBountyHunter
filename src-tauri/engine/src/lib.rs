@@ -13,11 +13,13 @@
 //! The UI talks to [`Engine`]; tests drive an [`OfflinePlayer`] with no audio device.
 
 mod analysis;
+pub mod blend;
 mod decoder;
 pub mod features;
 pub mod dsp;
 mod lean;
 mod fx;
+pub mod mixdown;
 mod output;
 pub mod params;
 mod renderer;
@@ -40,6 +42,10 @@ pub use output::list_devices;
 pub use params::{Params, PeqBand, PeqKind, EQ_FREQS, FX, MAX_SPEED, MIN_SPEED, PEQ_BANDS};
 pub use renderer::Renderer;
 pub use dsp::LoudnessReport;
+/// Level change (linear) normalisation gives a track of this measured loudness.
+pub fn normalise_gain(lufs: f32) -> f32 {
+    dsp::db_to_lin(renderer::gain_for(lufs))
+}
 pub use source::{is_supported, measure_loudness, probe_info, waveform_overview, TrackInfo, SUPPORTED_EXTENSIONS};
 
 use decoder::{Chunk, DecCmd};
@@ -236,14 +242,19 @@ impl Controller {
 
     /// [`Controller::set_next`] with the next track's measured loudness (LUFS), if known.
     pub fn set_next_with(&self, next: Option<(u64, PathBuf)>, loudness: Option<f32>) {
-        let _ = self.dec_tx.send(DecCmd::SetNext(next.map(|(t, p)| (t, p, loudness))));
+        self.set_next_blended(next, loudness, None);
+    }
+
+    /// Queue the next track and blend into it as planned by [`blend::plan`].
+    pub fn set_next_blended(&self, next: Option<(u64, PathBuf)>, loudness: Option<f32>, blend: Option<blend::Blend>) {
+        let _ = self.dec_tx.send(DecCmd::SetNext(next.map(|(track, path)| decoder::Next { track, path, loudness, blend })));
     }
 
     pub fn seek(&self, secs: f64) {
         let gen = self.next_gen();
         let secs = secs.max(0.0);
         let _ = self.ctl_tx.send(Ctl::Seek { gen, secs });
-        let _ = self.dec_tx.send(DecCmd::Seek { gen, secs });
+        let _ = self.dec_tx.send(DecCmd::Seek { gen, secs, heard: self.shared.track.load(Relaxed) });
     }
 
     /// Repeat `from..to` seconds of `track` without a gap (A–B loop), or stop repeating. Audio
@@ -581,6 +592,10 @@ impl OfflinePlayer {
 
     pub fn events(&self) -> Vec<EngineEvent> {
         self.events.try_iter().collect()
+    }
+
+    pub(crate) fn output_lag(&self) -> usize {
+        self.renderer.output_lag()
     }
 
     /// Switch to an output running at `rate`, the way the live engine does on a device change.

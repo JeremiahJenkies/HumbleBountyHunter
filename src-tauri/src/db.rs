@@ -188,6 +188,17 @@ pub const MIGRATIONS: &[&str] = &[
     UPDATE tracks_fts SET artist = 'HumbleBountyHunter Originals' WHERE rowid IN
         (SELECT t.id FROM tracks t JOIN artists a ON a.id = t.artist_id WHERE a.name = 'HumbleBountyHunter Originals');
     "#,
+    // v7 (0.8.0): the part of each song people remember, per wanted length.
+    r#"
+    CREATE TABLE main_parts (
+        track_id  INTEGER NOT NULL REFERENCES tracks(id) ON DELETE CASCADE,
+        secs      INTEGER NOT NULL,
+        hash      TEXT,
+        start     REAL NOT NULL,
+        stop      REAL NOT NULL,
+        PRIMARY KEY (track_id, secs)
+    );
+    "#,
 ];
 
 pub fn now() -> i64 {
@@ -1254,6 +1265,24 @@ pub fn record_skip(c: &Connection, id: i64) -> AppResult<()> {
 pub fn song_sound(c: &Connection, id: i64) -> AppResult<Option<serde_json::Value>> {
     let v: Option<String> = c.query_row("SELECT sound FROM song_sound WHERE track_id = ?", [id], |r| r.get(0)).optional()?;
     Ok(v.and_then(|s| serde_json::from_str(&s).ok()))
+}
+
+pub fn track_hash(c: &Connection, id: i64) -> AppResult<Option<String>> {
+    Ok(c.query_row("SELECT hash FROM tracks WHERE id = ?", [id], |r| r.get(0)).optional()?.flatten())
+}
+
+pub fn id_at(c: &Connection, path: &str) -> AppResult<Option<i64>> {
+    Ok(c.query_row("SELECT id FROM tracks WHERE path = ?", [path], |r| r.get(0)).optional()?)
+}
+
+/// A song's remembered main part, unless the file changed since.
+pub fn main_part(c: &Connection, id: i64, hash: Option<&str>, secs: f64) -> AppResult<Option<(f64, f64)>> {
+    Ok(c.query_row("SELECT start, stop FROM main_parts WHERE track_id = ? AND secs = ? AND hash IS ?", params![id, secs.round() as i64, hash], |r| Ok((r.get(0)?, r.get(1)?))).optional()?)
+}
+
+pub fn set_main_part(c: &Connection, id: i64, hash: Option<&str>, secs: f64, (start, stop): (f64, f64)) -> AppResult<()> {
+    c.execute("INSERT OR REPLACE INTO main_parts(track_id, secs, hash, start, stop) VALUES (?,?,?,?,?)", params![id, secs.round() as i64, hash, start, stop])?;
+    Ok(())
 }
 
 pub fn set_song_sound(c: &Connection, id: i64, sound: Option<&serde_json::Value>) -> AppResult<()> {

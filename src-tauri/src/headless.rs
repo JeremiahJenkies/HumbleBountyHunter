@@ -339,6 +339,9 @@ fn load_at(app: &AppHandle, mut i: usize, autoplay: bool, start: f64) {
             }
             s.current_track.store(id, Relaxed);
             song_sound(app, id);
+            // "Main parts only" starts every song where its main part does.
+            let parts = db::setting_get(&s.db.lock(), "mainPartsSecs").ok().flatten().and_then(|v| v.as_f64()).unwrap_or(0.0);
+            let start = if start == 0.0 && parts > 0.0 { crate::mixing::main_part(&s, id, parts).map_or(0.0, |p| p.0) } else { start };
             s.engine.load(LoadRequest { path, track: id as u64, start_secs: start, locked: false, autoplay, loudness: crate::loudness::for_track(&s, id) });
             *h.listened.lock() = (id, 0.0, start);
             announce(app, id);
@@ -372,8 +375,9 @@ fn song_sound(app: &AppHandle, id: i64) {
         }
         db::song_sound(&c, id).ok().flatten().or_else(|| db::setting_get(&c, "baseSound").ok().flatten())
     };
-    if let Some(serde_json::Value::Object(p)) = sound.as_ref().and_then(|v| v.get("params")) {
-        for (k, v) in p {
+    if let Some(serde_json::Value::Object(mut p)) = sound.and_then(|v| v.get("params").cloned()) {
+        crate::mixing::with_target(&s, id, &mut p);
+        for (k, v) in &p {
             crate::commands::apply_param(&s, k, v);
         }
         crate::commands::save_params(&s);
@@ -382,12 +386,10 @@ fn song_sound(app: &AppHandle, id: i64) {
 }
 
 fn arm_next(app: &AppHandle) {
-    let s = app.state::<AppState>();
     let h = app.state::<Headless>();
     let next_id = h.state.lock().as_ref().and_then(|q| if q.repeat == "one" { None } else { q.next_index(true).and_then(|i| q.id_at(i)) });
-    let next = next_id.and_then(|id| local_path(&s, id).map(|p| (id as u64, p)));
-    let loudness = next.as_ref().and_then(|(id, _)| crate::loudness::for_track(&s, *id as i64));
-    s.engine.set_next_with(next, loudness);
+    let current = h.state.lock().as_ref().and_then(|q| q.id_at(q.pos));
+    crate::mixing::arm(app, current, next_id);
 }
 
 /// Tray tooltip and the mini player follow the song.

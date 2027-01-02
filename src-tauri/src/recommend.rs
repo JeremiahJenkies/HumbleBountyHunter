@@ -228,6 +228,42 @@ pub fn for_you(c: &Connection, limit: usize, leave_out: &HashSet<i64>, now: i64)
     picks(c, &songs, ranked)
 }
 
+/// What to play after `seed`, in an order that flows: each song goes well with the one before it
+/// and still belongs with the song the radio started from.
+pub fn radio(c: &Connection, seed: i64, leave_out: &HashSet<i64>, limit: usize, now: i64) -> AppResult<Vec<Pick>> {
+    let songs = load(c)?;
+    let Some(first) = songs.iter().position(|s| s.id == seed) else { return Ok(vec![]) };
+    let skip: HashSet<_> = songs.iter().filter(|s| s.id == seed || leave_out.contains(&s.id)).map(|s| s.name.clone()).collect();
+    let mut left: Vec<(usize, f64)> = songs
+        .iter()
+        .enumerate()
+        .filter(|(_, s)| !skip.contains(&s.name))
+        .map(|(i, s)| {
+            let liked = if s.fav { 0.05 } else { 0.0 } + 0.01 * (s.plays.min(30) as f64 + 1.0).ln();
+            (i, similarity(s, &songs[first]) + liked - 0.35 * s.skips as f64 / (s.plays + s.skips + 1) as f64 + 0.08 * daily(s.id, now))
+        })
+        .collect();
+    // Only the songs that fit best take part, however big the library is.
+    left.sort_by(|a, b| b.1.total_cmp(&a.1));
+    left.truncate(limit * 4);
+    let (mut out, mut at, mut seen) = (vec![], first, HashSet::new());
+    let mut recent: Vec<&str> = vec![&songs[first].name.1];
+    while out.len() < limit {
+        let flow = |i: usize, fit: f64| {
+            let s = &songs[i];
+            let again = !s.name.1.is_empty() && recent.iter().rev().take(3).any(|a| *a == s.name.1);
+            0.55 * fit + 0.45 * similarity(s, &songs[at]) - if again { 0.3 } else { 0.0 }
+        };
+        let Some((k, _)) = left.iter().enumerate().filter(|(_, (i, _))| !seen.contains(&songs[*i].name)).map(|(k, (i, fit))| (k, flow(*i, *fit))).max_by(|a, b| a.1.total_cmp(&b.1)) else { break };
+        let i = left.swap_remove(k).0;
+        seen.insert(songs[i].name.clone());
+        recent.push(&songs[i].name.1);
+        out.push((i, reason(&songs[i], &songs[at])));
+        at = i;
+    }
+    picks(c, &songs, out)
+}
+
 /// Songs like the ones you play at your favourite changed speed, that you haven't tried at it.
 pub fn for_speed(c: &Connection, limit: usize, now: i64) -> AppResult<Option<SpeedPicks>> {
     let songs = load(c)?;
@@ -323,6 +359,27 @@ mod tests {
         assert!((s.speed - 0.85).abs() < 1e-9);
         assert_eq!(s.picks[0].track.id, 3);
         assert!(s.picks.iter().all(|p| ![1, 2].contains(&p.track.id)));
+    }
+
+    #[test]
+    fn radio_flows_and_never_repeats() {
+        let c = lib();
+        let now = 1_000 * DAY;
+        add(&c, 1, "Seed", 1, 140.0, 0, 0.8);
+        for n in 0..12 {
+            add(&c, 10 + n, &format!("Fits {n}"), 1 + n % 4, 138.0 + n as f64 * 0.4, 0, 0.78);
+            add(&c, 40 + n, &format!("Slow {n}"), 1 + n % 4, 88.0, 6, 0.1);
+        }
+        add(&c, 90, "Seed (Official Audio)", 1, 140.0, 0, 0.8);
+        let r = radio(&c, 1, &HashSet::from([10]), 8, now).unwrap();
+        let ids: Vec<i64> = r.iter().map(|p| p.track.id).collect();
+        assert_eq!(ids.len(), 8);
+        assert_eq!(ids.iter().collect::<HashSet<_>>().len(), 8);
+        assert!(ids.iter().all(|i| (11..22).contains(i)), "only what fits, no copies of the seed: {ids:?}");
+        assert!(r.windows(2).all(|w| w[0].track.artist != w[1].track.artist), "artists take turns");
+        // Runs dry quietly in a small library.
+        assert!(radio(&c, 1, &(0..200).collect(), 8, now).unwrap().is_empty());
+        assert!(radio(&c, 999, &HashSet::new(), 8, now).unwrap().is_empty());
     }
 
     #[test]

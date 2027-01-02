@@ -3,7 +3,7 @@ members = [".", "engine"]
 
 [package]
 name = "sonora"
-version = "0.7.0"
+version = "0.8.0"
 description = "HumbleBountyHunter (formerly SONORA) — desktop music player"
 authors = ["HumbleBountyHunter"]
 edition = "2021"
