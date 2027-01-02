@@ -18,7 +18,7 @@ tauri-build = { version = "2", features = [] }
 
 [dependencies]
 sonora-engine = { path = "engine" }
-tauri = { version = "2", features = ["tray-icon", "image-png", "protocol-asset", "unstable"] }
+tauri = { version = "2", features = ["tray-icon", "image-png", "protocol-asset", "unstable", "macos-private-api"] }
 tauri-plugin-dialog = "2"
 tauri-plugin-global-shortcut = "2"
 tauri-plugin-opener = "2"
@@ -63,6 +63,9 @@ mp3lame-encoder = "0.3.0"
 # Same versions wry uses: asks WebView2 to keep its memory low while the window is minimised.
 webview2-com = "0.39"
 windows-core = "0.62"
+
+[target."cfg(target_os = \"macos\")".dependencies]
+objc2 = "0.6"
 
 [profile.release]
 codegen-units = 1

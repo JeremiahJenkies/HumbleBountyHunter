@@ -2,6 +2,8 @@ import { describe, expect, it } from "vitest";
 import { EMPTY_MIX, mixLength, place, toRender, type MixPart, type MixProject } from "./mix";
 import { ramp, speedFor } from "./tempo";
 import { contrastOn, veilFor } from "./veil";
+import { boxBlur } from "./blur";
+import { shortcutLabel } from "./platform";
 
 const part = (key: string, secs: number, bpm: number | null = null, x: Partial<MixPart> = {}): MixPart =>
   ({ key, trackId: key.charCodeAt(0), title: key, artist: null, artwork: null, duration: 200, bpm, from: 10, to: 10 + secs, onTop: false, gain: 0, ...x });
@@ -61,5 +63,28 @@ describe("frost", () => {
   it("stays light when the scene is dark", () => {
     expect(veilFor(scene([20, 10, 50], [40, 30, 90]))).toBe(0.36);
     expect(veilFor(scene([255, 240, 90]))).toBeGreaterThan(0.5);
+  });
+});
+
+describe("Mac", () => {
+  it("writes shortcuts the way each system does", () => {
+    expect(shortcutLabel("Ctrl+Alt+Digit0", true)).toBe("⌃⌥0");
+    expect(shortcutLabel("Ctrl+Alt+Right", true)).toBe("⌃⌥→");
+    expect(shortcutLabel("Ctrl+Alt+KeyM", false)).toBe("Ctrl+Alt+M");
+  });
+  it("blurs without a canvas filter, keeping brightness and colour at soft edges", () => {
+    const w = 41, h = 41, px = new Uint8ClampedArray(w * h * 4);
+    for (let y = 14; y < 27; y++) for (let x = 14; x < 27; x++) px.set([200, 40, 120, 255], (y * w + x) * 4);
+    const sum = () => { let n = 0; for (let i = 3; i < px.length; i += 4) n += px[i]; return n; };
+    const before = sum();
+    boxBlur(px, w, h, 3);
+    expect(Math.abs(sum() / before - 1)).toBeLessThan(0.02);
+    const edge = (20 * w + 11) * 4;
+    expect(px[edge + 3]).toBeGreaterThan(20);
+    expect(px[edge + 3]).toBeLessThan(200);
+    expect(Math.abs(px[edge] - 200)).toBeLessThan(6); // not darkened by the emptiness next to it
+    const mid = (20 * w + 20) * 4, left = (20 * w + 9) * 4, right = (20 * w + 31) * 4;
+    expect(px[mid + 3]).toBeGreaterThan(px[edge + 3]);
+    expect(Math.abs(px[left + 3] - px[right + 3])).toBeLessThanOrEqual(1);
   });
 });

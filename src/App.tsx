@@ -14,6 +14,7 @@ import { PlayerBar } from "./components/PlayerBar";
 import { Dialogs, MiniPlayer, QueuePanel } from "./components/Overlays";
 import { Toasts } from "./components/ui";
 import { Glow } from "./components/Glow";
+import { enableDragging, shortcutLabel } from "./lib/platform";
 import { Scene } from "./components/Scene";
 import { markLoop } from "./components/LoopClip";
 import { Loader } from "./components/Loader";
@@ -44,6 +45,7 @@ import { registerPackHooks } from "./lib/packs";
 import { toast } from "./store/ui";
 
 function useKeyboard() {
+  useEffect(enableDragging, []);
   useEffect(() => {
     // Playlist-linked Audio Packs (applied when that playlist plays, undone when you leave it).
     // Phone remote: queue-aware commands run in this player so the queue stays right.
@@ -97,7 +99,7 @@ function useKeyboard() {
   useEffect(() => {
     const k = (e: KeyboardEvent) => {
       // The way back from a theme that went wrong, whatever has the focus.
-      if (e.ctrlKey && e.shiftKey && e.key === "Backspace") {
+      if ((e.ctrlKey || e.metaKey) && e.shiftKey && e.key === "Backspace") {
         e.preventDefault();
         useUi.getState().setSetting("themeName", null);
         toast("Theme turned off", "info");
@@ -195,9 +197,9 @@ function settleIn() {
   // Shortcuts another program holds can't work here: say so once instead of failing silently.
   api.shortcuts().then((c) => {
     const taken = c.enabled ? Object.keys(c.errors ?? {}) : [];
-    const note = taken.map((a) => c.bindings[a]).sort().join(", ");
+    const note = taken.map((a) => shortcutLabel(c.bindings[a])).sort().join(", ");
     if (note && note !== useUi.getState().settings.shortcutNote) {
-      toast(`${note.replace(/Digit|Key/g, "")} ${taken.length > 1 ? "are" : "is"} used by another app. Pick other keys in Settings → Gaming & shortcuts.`, "info", 9000);
+      toast(`${note} ${taken.length > 1 ? "are" : "is"} used by another app. Pick other keys in Settings → Gaming & shortcuts.`, "info", 9000);
     }
     if (note !== useUi.getState().settings.shortcutNote) setSetting("shortcutNote", note);
   }).catch(() => {});

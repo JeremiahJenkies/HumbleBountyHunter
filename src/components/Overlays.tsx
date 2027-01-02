@@ -10,6 +10,7 @@ import { toast, useUi } from "../store/ui";
 import { Artwork, Modal, Slider, Toggle } from "./ui";
 import { SmartPlaylistDialog } from "./SmartPlaylist";
 import { Glow } from "./Glow";
+import { enableDragging } from "../lib/platform";
 
 export function QueuePanel() {
   const open = useUi((s) => s.queueOpen);
@@ -330,6 +331,7 @@ function EditTrack({ open, id, onClose }: { open: boolean; id: number | null; on
 
 /** Small player in its own window (index.html#mini), for on top of windowed and borderless games. */
 export function MiniPlayer() {
+  useEffect(enableDragging, []);
   const [track, setTrack] = useState<Track | null>(null);
   const [status, setStatus] = useState<Status | null>(null);
   const [params, setParams] = useState<AudioParams | null>(null);

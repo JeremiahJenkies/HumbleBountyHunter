@@ -217,4 +217,6 @@ parts and layers, chorus finder, Spotify library check, mini player for games, m
 library, new glass design with an orb scene. Interface measured at 4x CPU slowdown without a graphics card: Home and
 Now Playing 15 -> 60 frames a second, library scrolling 16 -> 47.
 
+Also for the Mac: one universal app in a .dmg, built, tested and started on a Mac by CI on every pull request.
+
 Next: share packs by code, full-song export, lyrics timing editor, Wrapped share cards.

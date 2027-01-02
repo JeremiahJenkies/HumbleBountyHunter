@@ -1,4 +1,5 @@
 // Theme gallery in Settings → Appearance: pick, import, paste, export and preview themes.
+import { isMac } from "../lib/platform";
 import { ClipboardPaste, Copy, Download, Eye, Trash2, Upload } from "lucide-react";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
@@ -38,7 +39,7 @@ export function ThemeGallery({ children }: { children?: ReactNode }) {
     // Importing a theme again replaces the earlier version of it.
     setSetting("customThemes", [t, ...s.customThemes.filter((x) => x.name !== t.name)].slice(0, 40));
     setSetting("themeName", `my:${t.name}`);
-    toast(`“${t.name}” is on. Ctrl+Shift+Backspace turns any theme off.`, "success", 5000);
+    toast(`“${t.name}” is on. ${isMac ? "⌘⇧⌫" : "Ctrl+Shift+Backspace"} turns any theme off.`, "success", 5000);
   };
   const addFiles = async (files: Iterable<File>) => {
     for (const f of files) try { add(await f.text(), f.name); } catch (e) { toast(`${f.name}: ${(e as Error).message}`, "error", 8000); }

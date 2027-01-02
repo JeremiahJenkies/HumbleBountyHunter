@@ -8,6 +8,7 @@ import { hubOf, hubs, onTab, type Hub } from "../lib/hubs";
 import { useUi } from "../store/ui";
 import { useUpdates } from "../store/updates";
 import { period, toUnix, tzOffsetMin } from "../lib/periods";
+import { appKey, isMac } from "../lib/platform";
 import { Avatar, DEFAULT_PROFILE } from "../pages/Profile";
 import { Artwork } from "./ui";
 
@@ -45,8 +46,8 @@ export function TitleBar() {
   }, []);
 
   return (
-    <header className="app-sheet app-top drag mx-3.5 mt-3 flex h-[54px] shrink-0 items-center gap-4 pl-4 pr-2" onDoubleClick={() => win?.toggleMaximize()}>
-      <div className="flex w-[206px] shrink-0 items-center gap-2.5">
+    <header className={`app-sheet app-top drag mx-3.5 mt-3 flex h-[54px] shrink-0 items-center gap-4 pr-2 ${isMac ? "pl-[88px]" : "pl-4"}`} onDoubleClick={() => win?.toggleMaximize()}>
+      <div className={`flex shrink-0 items-center gap-2.5 ${isMac ? "w-auto pr-2" : "w-[206px]"}`}>
         <Logo />
         <span className="font-display text-[15px] font-semibold tracking-tight text-white/90">Humble<span className="grad-text">BountyHunter</span></span>
       </div>
@@ -69,7 +70,7 @@ export function TitleBar() {
           className="input h-9 rounded-full pl-10 pr-16 text-[13px]"
           aria-label="Search"
         />
-        <button className="no-drag absolute right-2 top-1/2 flex -translate-y-1/2 items-center gap-1 rounded-full border border-white/10 bg-white/[0.04] px-2 py-0.5 text-[11.5px] text-white/65 hover:text-white/70" title="Command palette: jump anywhere, run any action" onClick={() => window.dispatchEvent(new Event("open-command-palette"))}>Ctrl K</button>
+        <button className="no-drag absolute right-2 top-1/2 flex -translate-y-1/2 items-center gap-1 rounded-full border border-white/10 bg-white/[0.04] px-2 py-0.5 text-[11.5px] text-white/65 hover:text-white/70" title="Command palette: jump anywhere, run any action" onClick={() => window.dispatchEvent(new Event("open-command-palette"))}>{appKey("K")}</button>
         {focus && (search.trim().length > 1 || settings.searchHistory.length > 0) && route.name !== "search" && (
           <div className="glass-strong absolute left-0 right-0 top-11 z-50 overflow-hidden rounded-2xl border border-white/[0.08] p-1.5 shadow-2xl">
             {search.trim().length > 1 && (
@@ -106,10 +107,12 @@ export function TitleBar() {
           <Gamepad2 className="h-3.5 w-3.5" /> Gaming Mode
         </button>
         <button className="icon-btn" title="Mini player" onClick={() => api.miniOpen(settings.miniOnTop)}><PictureInPicture2 className="h-4 w-4" /></button>
+        {!isMac && <>
         <div className="mx-1 h-5 w-px bg-white/10" />
         <button className="icon-btn rounded-lg" aria-label="Minimise" onClick={() => win?.minimize()}><Minus className="h-4 w-4" /></button>
         <button className="icon-btn rounded-lg" aria-label="Maximise" onClick={() => win?.toggleMaximize()}><Square className="h-3.5 w-3.5" /></button>
         <button className="icon-btn rounded-lg hover:!bg-rose-500/80" aria-label="Close" onClick={() => win?.close()}><X className="h-4 w-4" /></button>
+        </>}
       </div>
     </header>
   );

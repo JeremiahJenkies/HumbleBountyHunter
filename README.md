@@ -1,6 +1,6 @@
 # HumbleBountyHunter
 
-*Formerly SONORA.* A premium Windows desktop music player: **bit-exact playback at normal speed**, turntable-clean slowed and sped-up playback, pitch-preserving speed control, measured loudness normalisation, synced lyrics, a large local library, Jamendo and SoundCloud discovery, an equaliser, Audio Packs, visualisers and a Gaming Mode.
+*Formerly SONORA.* A premium desktop music player for Windows and Mac: **bit-exact playback at normal speed**, turntable-clean slowed and sped-up playback, pitch-preserving speed control, measured loudness normalisation, synced lyrics, a large local library, Jamendo and SoundCloud discovery, an equaliser, Audio Packs, visualisers and a Gaming Mode.
 
 ![Now Playing](docs/now-playing.png)
 
@@ -20,9 +20,13 @@ A new name and icon, and a transparent signal path: untouched audio at 1.00x, cl
 
 Viral Audio (82 Audio Packs with real effects), a distortion-free audio engine with true-peak limiting and loudness matching, a parametric EQ with a live graph, Search everywhere and a new Discover page with Jamendo, TikTok Favourites import, watched folders, smart playlists, Wrapped, profiles, Discord Rich Presence, many new themes, Lite mode, and a phone remote with Wi-Fi file sharing. Full notes: [docs/release-notes/0.3.0.md](docs/release-notes/0.3.0.md).
 
+## Install (Mac)
+
+macOS 13 or later; one app for Apple silicon and Intel. Download `HumbleBountyHunter_x.y.z_mac.dmg` from **Releases** and drag the app to Applications. It is signed without an Apple developer account, so macOS blocks it the first time: **System Settings → Privacy & Security → Open Anyway**. ShadowPlay and the WebView2 memory reading are Windows only.
+
 ## Install (Windows 11)
 
-1. Open the repository's **Releases** section (or the **Actions** tab → latest **Build Windows installer** run).
+1. Open the repository's **Releases** section (or the **Actions** tab → latest **Build installers** run).
 2. Download the **HumbleBountyHunter-windows** artifact.
 3. Unzip it and run `HumbleBountyHunter_x.y.z_x64-setup.exe` (the per-user installer, no admin rights needed). There is also an `.msi`.
 

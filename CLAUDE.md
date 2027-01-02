@@ -2,7 +2,7 @@
 
 HumbleBountyHunter (renamed from SONORA in 0.4.0; internal crate names, the app identifier
 `app.sonora.player` and data paths keep the old name on purpose so libraries carry over) is a
-Windows desktop music player: Rust audio engine (`src-tauri/engine`), Tauri 2 backend
+Windows and macOS desktop music player: Rust audio engine (`src-tauri/engine`), Tauri 2 backend
 (`src-tauri/src`), React + TypeScript + Tailwind UI (`src`), SQLite library. Releases are built by
 `.github/workflows/build.yml` and published to GitHub Releases of the public repo
 JeremiahJenkies/HumbleBountyHunter, with a signed `latest.json` for the in-app updater (the
@@ -78,6 +78,12 @@ through a fixed background; `lib/veil.ts` picks how dark the frost must be for 6
 4.5:1. Don't put text straight on the scene. Light from covers goes through `components/Glow.tsx`, blurred once.
 Anything that follows the playhead uses `usePlayhead` and writes to the page directly; never
 re-render components for it, and select only what you need from `usePlayer`.
+
+## Mac
+
+Mac-only window settings: `src-tauri/tauri.macos.conf.json` (it replaces the whole `windows` list, so
+repeat changes there). Interface differences go through `src/lib/platform.ts` (wording, shortcuts,
+dragging). WebKit has no canvas `filter`: blur with `drawBlurred` (`src/lib/blur.ts`).
 
 ## Blending and mixes
 

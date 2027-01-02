@@ -5201,6 +5201,7 @@ dependencies = [
  "log",
  "mp3lame-encoder",
  "notify",
+ "objc2",
  "parking_lot",
  "qrcode",
  "rand 0.8.8",

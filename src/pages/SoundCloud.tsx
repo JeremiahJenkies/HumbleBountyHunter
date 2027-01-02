@@ -1,4 +1,5 @@
 // SoundCloud discovery through the official API, clearly marked and attributed.
+import { isMac } from "../lib/platform";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { Ban, Cloud, ExternalLink, Heart, KeyRound, ListEnd, ListPlus, Loader2, Lock, Play, Search, Sparkles, Timer, Unlock, User } from "lucide-react";
 import { useEffect, useState } from "react";
@@ -106,7 +107,7 @@ export function SoundCloudPage() {
         <Empty
           icon={<KeyRound className="h-7 w-7" />}
           title="Connect SoundCloud's API"
-          body="SoundCloud requires every app to use its own registered credentials. Register an app at soundcloud.com/you/apps, then paste its client ID and secret in Settings → SoundCloud. They're stored in Windows Credential Manager, not in HumbleBountyHunter's files."
+          body={`SoundCloud requires every app to use its own registered credentials. Register an app at soundcloud.com/you/apps, then paste its client ID and secret in Settings → SoundCloud. They're stored in ${isMac ? "your Mac's Keychain" : "Windows Credential Manager"}, not in HumbleBountyHunter's files.`}
           action={<div className="flex gap-2"><button className="btn-primary" onClick={() => go({ name: "settings", section: "soundcloud" })}>Open SoundCloud settings</button><button className="btn" onClick={() => openUrl("https://soundcloud.com/you/apps")}>Register an app <ExternalLink className="h-3.5 w-3.5" /></button></div>}
         />
       </>

@@ -1,4 +1,4 @@
-name: Build Windows installer
+name: Build installers
 
 on:
   push:
@@ -9,8 +9,9 @@ on:
   pull_request:
   workflow_dispatch:
 
+# Only the release job may write to the repository.
 permissions:
-  contents: write
+  contents: read
 
 jobs:
   windows:
@@ -82,16 +83,120 @@ jobs:
             src-tauri/target/release/bundle/msi/*.msi
           if-no-files-found: error
 
+  mac:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-darwin,x86_64-apple-darwin
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+
+      - name: Install JS dependencies
+        run: npm ci
+
+      - name: Audio engine tests (Mac)
+        working-directory: src-tauri
+        run: cargo test --release -p sonora-engine
+
+      - name: Backend tests (Mac)
+        working-directory: src-tauri
+        run: cargo test --release -p sonora --lib
+
+      # One app for Apple silicon and Intel. Signed without an Apple account ("ad hoc"), so macOS
+      # asks before opening it the first time.
+      - name: Build installer
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: |
+          if [ -n "$TAURI_SIGNING_PRIVATE_KEY" ]; then
+            npx tauri build --target universal-apple-darwin
+          else
+            npx tauri build --target universal-apple-darwin --config '{"bundle":{"createUpdaterArtifacts":false}}'
+          fi
+
+      - name: Check the app and start it
+        run: |
+          out=src-tauri/target/universal-apple-darwin/release/bundle
+          app="$out/macos/HumbleBountyHunter.app"
+          codesign --verify --deep --strict --verbose=2 "$app"
+          lipo -archs "$app/Contents/MacOS/"*
+          mkdir -p dist-mac
+          version=$(node -p "require('./src-tauri/tauri.conf.json').version")
+          cp "$out"/dmg/*.dmg "dist-mac/HumbleBountyHunter_${version}_mac.dmg"
+          [ -f "$app.tar.gz" ] && cp "$app.tar.gz" "dist-mac/HumbleBountyHunter_${version}_mac.app.tar.gz"
+          # Installed from the image, the way people do it.
+          hdiutil attach "dist-mac/HumbleBountyHunter_${version}_mac.dmg" -nobrowse -mountpoint /tmp/hbh
+          cp -R /tmp/hbh/HumbleBountyHunter.app /Applications/
+          hdiutil detach /tmp/hbh
+          /Applications/HumbleBountyHunter.app/Contents/MacOS/* > app.log 2>&1 &
+          pid=$!
+          sleep 25
+          screencapture -x mac-screen.png || echo "::warning::no screenshot"
+          cat app.log
+          kill -0 $pid || { echo "::error::the app stopped by itself"; ls ~/Library/Logs/DiagnosticReports | tail; exit 1; }
+          open -a HumbleBountyHunter && sleep 3 && kill -0 $pid
+          ls ~/Library/Application\ Support/app.sonora.player
+          kill $pid
+
+      - name: Upload screenshot
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: mac-start-up
+          path: |
+            mac-screen.png
+            app.log
+          if-no-files-found: ignore
+
+      - name: Upload installer
+        uses: actions/upload-artifact@v4
+        with:
+          name: HumbleBountyHunter-mac
+          path: dist-mac/*
+          if-no-files-found: error
+
+  # Only when both systems built and passed their tests.
+  release:
+    needs: [windows, mac]
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install JS dependencies
+        run: npm ci
+
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: HumbleBountyHunter-*
+          path: installers
+
       - name: Read version
         id: ver
-        if: github.event_name != 'pull_request'
         shell: bash
         run: echo "version=$(node -p "require('./src-tauri/tauri.conf.json').version")" >> "$GITHUB_OUTPUT"
 
       # In-app updates: sign the installer for this exact version (installed copies refuse
       # anything else) and publish the manifest they read from the latest release.
       - name: Sign update and write latest.json
-        if: github.event_name != 'pull_request'
         shell: bash
         env:
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
@@ -104,13 +209,14 @@ jobs:
             echo "::warning::No TAURI_SIGNING_PRIVATE_KEY secret: publishing without latest.json, so in-app updates stay off for this release."
             exit 0
           fi
-          exe=$(ls src-tauri/target/release/bundle/nsis/*_x64-setup.exe)
+          exe=$(ls installers/HumbleBountyHunter-windows/nsis/*_x64-setup.exe)
+          mac=$(ls installers/HumbleBountyHunter-mac/*.app.tar.gz)
           npx tauri signer sign --app-version "$VERSION" "$exe"
-          node scripts/latest-json.mjs "$VERSION" "$exe" > latest.json
+          npx tauri signer sign --app-version "$VERSION" "$mac"
+          node scripts/latest-json.mjs "$VERSION" "$exe" "$mac" > latest.json
           cat latest.json
 
       - name: Publish GitHub release
-        if: github.event_name != 'pull_request'
         uses: softprops/action-gh-release@v2
         with:
           tag_name: v${{ steps.ver.outputs.version }}
@@ -121,6 +227,7 @@ jobs:
           # Release notes for this version (docs/release-notes/<version>.md).
           body_path: docs/release-notes/${{ steps.ver.outputs.version }}.md
           files: |
-            src-tauri/target/release/bundle/nsis/*.exe
-            src-tauri/target/release/bundle/msi/*.msi
+            installers/HumbleBountyHunter-windows/**/*.exe
+            installers/HumbleBountyHunter-windows/**/*.msi
+            installers/HumbleBountyHunter-mac/*
             latest.json

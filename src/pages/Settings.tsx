@@ -1,4 +1,5 @@
 // Settings: audio, appearance, gaming & shortcuts, library, SoundCloud, about.
+import { isMac, shortcutLabel } from "../lib/platform";
 import { BlendControls } from "../components/BlendPanel";
 import { openPath, openUrl } from "@tauri-apps/plugin-opener";
 import { disable as autostartOff, enable as autostartOn, isEnabled as autostartIs } from "@tauri-apps/plugin-autostart";
@@ -77,7 +78,7 @@ function AudioSettings() {
   useEffect(() => { api.devices().then(setDevs); }, []);
   return (
     <>
-      <Card title="Output" desc="HumbleBountyHunter plays through the normal Windows audio mixer (WASAPI shared mode), so other apps and recorders hear exactly what you hear.">
+      <Card title="Output" desc={isMac ? "HumbleBountyHunter plays through your Mac's normal sound output, next to your other apps." : "HumbleBountyHunter plays through the normal Windows audio mixer (WASAPI shared mode), so other apps and recorders hear exactly what you hear."}>
         <Line label="Output device" desc={`Currently: ${devs.current ?? "System default"} · ${(p.status.outRate / 1000).toFixed(1)} kHz`}>
           <select className="input w-[300px]" value={devs.current ?? ""} onChange={async (e) => { try { const n = await api.setDevice(e.target.value || null); toast(`Output: ${n}`, "success"); setDevs(await api.devices()); } catch (err) { toast(String(err), "error"); } }} aria-label="Output device">
             <option value="">System default</option>
@@ -120,7 +121,7 @@ function AudioSettings() {
           </Line>
         )}
         <LoudnessAnalysisLine />
-        <Line label="Match source sample rate" desc="When a new track starts, open the output at the file's own rate if your device supports it, so nothing is resampled. Windows shared mode often fixes the rate to the one set in Sound settings; then HumbleBountyHunter's high-quality resampler is used."><Toggle label="Match source sample rate" on={settings.matchSourceRate} onChange={(v) => setSetting("matchSourceRate", v)} /></Line>
+        <Line label="Match source sample rate" desc={`When a new track starts, open the output at the file's own rate if your device supports it, so nothing is resampled. ${isMac ? "This changes the device's rate for every app while it plays." : "Windows shared mode often fixes the rate to the one set in Sound settings; then HumbleBountyHunter's high-quality resampler is used."}`}><Toggle label="Match source sample rate" on={settings.matchSourceRate} onChange={(v) => setSetting("matchSourceRate", v)} /></Line>
         <Line label="Automatic headroom" desc="Lowers the pre-amp by half of your largest EQ or bass boost so boosts stay clean instead of hitting the limiter."><Toggle label="Automatic headroom" on={p.params.autoHeadroom} onChange={(v) => p.setParams({ autoHeadroom: v })} /></Line>
         <Line label="Pre-amp gain" desc={`${p.params.gainDb.toFixed(1)} dB — a −1 dBTP true-peak limiter prevents clipping without distorting.`}><div className="w-[220px]"><Slider label="Pre-amp" min={-12} max={12} step={0.5} value={p.params.gainDb} onChange={(v) => p.setParams({ gainDb: v })} /></div></Line>
         <Line label="Equalizer preferences" desc="Bands, presets, bass, treble and reverb."><button className="btn" onClick={() => useUi.getState().go({ name: "equalizer" })}>Open equalizer</button></Line>
@@ -353,7 +354,7 @@ function PhoneSettings() {
   return (
     <>
       <Card title="Phone & Wi-Fi" desc="Use your phone as a remote and send songs between your phone and PC over your home Wi-Fi. Everything stays on your network — no internet or account.">
-        <Line label="Phone remote & file sharing" desc={on_ ? `Running at ${info?.url}` : "Off. When you turn it on, Windows may ask to allow HumbleBountyHunter on private networks — choose Allow."}>
+        <Line label="Phone remote & file sharing" desc={on_ ? `Running at ${info?.url}` : `Off. When you turn it on, ${isMac ? "your Mac may ask whether HumbleBountyHunter may find devices on your network" : "Windows may ask to allow HumbleBountyHunter on private networks"}. Choose Allow.`}>
           <Toggle label="Phone remote" on={on_} onChange={(v) => !busy && set(v)} />
         </Line>
       </Card>
@@ -509,7 +510,7 @@ function MemoryReadout() {
   return (
     <div className="grid grid-cols-3 gap-3 py-3" aria-live="polite">
       {cell("App & audio engine", `${r.appMb.toFixed(0)} MB`, "Rust: playback, library, tray")}
-      {cell("Interface", `${r.interfaceMb.toFixed(0)} MB`, `${r.interfaceProcesses} WebView2 process${r.interfaceProcesses === 1 ? "" : "es"}`)}
+      {!isMac && cell("Interface", `${r.interfaceMb.toFixed(0)} MB`, `${r.interfaceProcesses} WebView2 process${r.interfaceProcesses === 1 ? "" : "es"}`)}
       {cell("CPU", `${r.cpuPercent.toFixed(1)}%`, "of your whole processor")}
     </div>
   );
@@ -571,7 +572,7 @@ function GamingSettings() {
       <Card title="Background & startup">
         <Line label="Close button minimises to tray" desc="Music keeps playing; quit from the tray menu."><Toggle label="Close to tray" on={s.closeToTray} onChange={(v) => setSetting("closeToTray", v)} /></Line>
         <Line label="Start minimised to tray"><Toggle label="Start minimised" on={s.startMinimized} onChange={(v) => setSetting("startMinimized", v)} /></Line>
-        <Line label="Launch when Windows starts"><Toggle label="Launch at startup" on={auto} onChange={async (v) => { try { v ? await autostartOn() : await autostartOff(); setAuto(v); } catch (e) { toast(String(e), "error"); } }} /></Line>
+        <Line label={isMac ? "Open when you log in" : "Launch when Windows starts"}><Toggle label="Launch at startup" on={auto} onChange={async (v) => { try { v ? await autostartOn() : await autostartOff(); setAuto(v); } catch (e) { toast(String(e), "error"); } }} /></Line>
       </Card>
       {cfg && (
         <Card title="Global shortcuts" desc="Work everywhere, even while a game has focus. Click a shortcut, then press the new key combination (with Ctrl, Alt or Shift).">
@@ -593,7 +594,7 @@ function GamingSettings() {
                   onBlur={() => setCapturing(null)}
                 >
                   <Keyboard className="h-3.5 w-3.5 text-white/65" />
-                  {capturing === a ? "Press keys…" : cfg.bindings[a] || "Not set"}
+                  {capturing === a ? "Press keys…" : (cfg.bindings[a] && shortcutLabel(cfg.bindings[a])) || "Not set"}
                 </button>
                 <button className="chip" onClick={() => apply({ ...cfg, bindings: { ...cfg.bindings, [a]: cfg.defaults[a] } })}>Default</button>
               </div>
@@ -601,14 +602,14 @@ function GamingSettings() {
           ))}
         </Card>
       )}
-      <Card title="NVIDIA ShadowPlay / Instant Replay" desc="HumbleBountyHunter's processed audio (speed, pitch, EQ) is mixed by Windows like any other app, so recorders capture what you hear.">
+      {!isMac && <Card title="NVIDIA ShadowPlay / Instant Replay" desc="HumbleBountyHunter's processed audio (speed, pitch, EQ) is mixed by Windows like any other app, so recorders capture what you hear.">
         <div className="space-y-2 py-3 text-[12.5px] leading-relaxed text-white/60">
           <p>1. Open the NVIDIA app (or GeForce Experience) → Settings → Capture → Audio.</p>
           <p>2. Use <b className="text-white/80">System sounds</b> capture (or “Separate both tracks” and include system audio). HumbleBountyHunter plays on your default output unless you picked another device above — record that device.</p>
           <p>3. If music is missing from clips: make sure HumbleBountyHunter and the game output to the same device, and that Windows Sound settings haven't muted HumbleBountyHunter in the volume mixer.</p>
           <p className="text-white/65">HumbleBountyHunter never hooks into or changes recorders — it only plays normal audio.</p>
         </div>
-      </Card>
+      </Card>}
     </>
   );
 }
@@ -657,7 +658,7 @@ function SoundCloudSettings() {
   useEffect(() => { api.scStatus().then(setSt); api.scAccount().then(setAcc); }, []);
   return (
     <>
-      <Card title="SoundCloud" desc="SoundCloud requires every client to use its own registered app. Credentials are stored in Windows Credential Manager and only used by HumbleBountyHunter's Rust backend — never in the interface or database.">
+      <Card title="SoundCloud" desc={`SoundCloud requires every client to use its own registered app. Credentials are stored in ${isMac ? "your Mac's Keychain" : "Windows Credential Manager"} and only used by HumbleBountyHunter's Rust backend — never in the interface or database.`}>
         <div className="space-y-3 py-3">
           <ol className="list-decimal space-y-1 pl-5 text-[12.5px] text-white/[0.72]">
             <li>Register an app at <button className="text-accent2 hover:underline" onClick={() => openUrl("https://soundcloud.com/you/apps")}>soundcloud.com/you/apps <ExternalLink className="inline h-3 w-3" /></button>.</li>

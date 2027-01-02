@@ -1,6 +1,7 @@
 // Light from a cover: the picture is blurred once into a tiny canvas that is then stretched. It
 // looks like a big live blur, without the graphics card having to redo it on every frame.
 import { useEffect, useRef } from "react";
+import { drawBlurred, hasFilter } from "../lib/blur";
 
 const W = 72, H = 48;
 
@@ -14,11 +15,12 @@ export function Glow({ src, className }: { src: string | null; className: string
     img.onload = () => {
       if (!live) return;
       ctx.clearRect(0, 0, W, H);
-      ctx.filter = "blur(7px) saturate(1.6)";
       // Cover the canvas, with room so the blur never fades at the edges.
       const k = Math.max((W + 40) / img.width, (H + 40) / img.height), w = img.width * k, h = img.height * k;
-      ctx.drawImage(img, (W - w) / 2, (H - h) / 2, w, h);
+      try { drawBlurred(ctx, img, (W - w) / 2, (H - h) / 2, w, h, 7, 1.6); } catch { /* pixels of this cover may not be read: no glow */ ctx.clearRect(0, 0, W, H); }
     };
+    // Blurring by hand has to read the picture, which needs its owner's permission.
+    if (!hasFilter() && !src.startsWith("data:")) img.crossOrigin = "anonymous";
     img.src = src;
     return () => { live = false; };
   }, [src]);

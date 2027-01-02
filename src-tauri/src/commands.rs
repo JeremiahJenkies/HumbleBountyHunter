@@ -1230,6 +1230,8 @@ pub fn open_mini(app: &AppHandle, on_top: bool) -> AppResult<()> {
         .transparent(true)
         .resizable(true)
         .always_on_top(on_top)
+        // On the Mac this is what lets it float over a game in its own full-screen space.
+        .visible_on_all_workspaces(true)
         .skip_taskbar(false)
         .shadow(true)
         // Every window must use the same WebView2 options, or the second one fails to open.

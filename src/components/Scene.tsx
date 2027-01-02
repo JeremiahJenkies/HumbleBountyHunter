@@ -2,6 +2,7 @@
 // once, sharp for the window and blurred for the panels, which show the blurred copy at the very
 // same place. That is what frosted glass does, without a live blur on any frame.
 import { useEffect, useRef } from "react";
+import { drawBlurred } from "../lib/blur";
 import { veilFor } from "../lib/veil";
 
 export type Triplet = string; // "r g b"
@@ -30,8 +31,7 @@ function turn(c: number[], deg: number): number[] {
 }
 
 function paint(ctx: CanvasRenderingContext2D, W: number, H: number, colours: number[][], bg: string) {
-  const [a, b] = colours, white = [255, 255, 255], night = [14, 8, 40];
-  ctx.filter = "none";
+  const [a, b] = colours, night = [14, 8, 40];
   ctx.fillStyle = bg;
   ctx.fillRect(0, 0, W, H);
   const wash = ctx.createLinearGradient(0, 0, W, H);
@@ -43,30 +43,41 @@ function paint(ctx: CanvasRenderingContext2D, W: number, H: number, colours: num
   const unit = Math.min(W, H * 1.6);
   for (const o of ORBS) {
     const x = o.x * W, y = o.y * H, r = o.r * unit, c = colours[o.c], d = colours[(o.c + 1) % 3];
-    ctx.filter = o.soft ? `blur(${(o.soft * unit) / 1300}px)` : "none";
-    // Body: lit from the top left, running into the next colour at the far side.
-    const g = ctx.createRadialGradient(x - r * 0.38, y - r * 0.42, r * 0.05, x, y, r);
-    g.addColorStop(0, css(mix(c, white, 0.62)));
-    g.addColorStop(0.3, css(mix(c, white, 0.14)));
-    g.addColorStop(0.68, css(mix(c, d, 0.5)));
-    g.addColorStop(1, css(mix(d, night, 0.3)));
-    ctx.fillStyle = g;
-    ctx.beginPath(); ctx.arc(x, y, r, 0, 7); ctx.fill();
-    // Light coming round the lower edge, and the shine on top.
-    const rim = ctx.createRadialGradient(x - r * 0.12, y - r * 0.14, r * 0.8, x, y, r);
-    rim.addColorStop(0, css(white, 0));
-    rim.addColorStop(1, css(mix(d, white, 0.55), 0.6));
-    ctx.fillStyle = rim;
-    ctx.beginPath(); ctx.arc(x, y, r, 0, 7); ctx.fill();
-    ctx.save();
-    ctx.translate(x - r * 0.36, y - r * 0.52); ctx.rotate(-0.62); ctx.scale(1, 0.48);
-    const shine = ctx.createRadialGradient(0, 0, 0, 0, 0, r * 0.42);
-    shine.addColorStop(0, css(white, 0.8)); shine.addColorStop(1, css(white, 0));
-    ctx.fillStyle = shine;
-    ctx.beginPath(); ctx.arc(0, 0, r * 0.42, 0, 7); ctx.fill();
-    ctx.restore();
+    if (!o.soft) { orb(ctx, x, y, r, c, d); continue; }
+    // Out of focus: drawn small on its own, blurred, and put back at full size.
+    const t = document.createElement("canvas"), S = 180, k = S / (r * 3);
+    t.width = t.height = S;
+    const m = document.createElement("canvas");
+    m.width = m.height = S;
+    orb(m.getContext("2d")!, S / 2, S / 2, r * k, c, d);
+    drawBlurred(t.getContext("2d", { willReadFrequently: true })!, m, 0, 0, S, S, Math.max(1, ((o.soft * unit) / 1300) * k));
+    ctx.drawImage(t, x - r * 1.5, y - r * 1.5, r * 3, r * 3);
   }
-  ctx.filter = "none";
+}
+
+function orb(ctx: CanvasRenderingContext2D, x: number, y: number, r: number, c: number[], d: number[]) {
+  const white = [255, 255, 255], night = [14, 8, 40];
+  // Body: lit from the top left, running into the next colour at the far side.
+  const g = ctx.createRadialGradient(x - r * 0.38, y - r * 0.42, r * 0.05, x, y, r);
+  g.addColorStop(0, css(mix(c, white, 0.62)));
+  g.addColorStop(0.3, css(mix(c, white, 0.14)));
+  g.addColorStop(0.68, css(mix(c, d, 0.5)));
+  g.addColorStop(1, css(mix(d, night, 0.3)));
+  ctx.fillStyle = g;
+  ctx.beginPath(); ctx.arc(x, y, r, 0, 7); ctx.fill();
+  // Light coming round the lower edge, and the shine on top.
+  const rim = ctx.createRadialGradient(x - r * 0.12, y - r * 0.14, r * 0.8, x, y, r);
+  rim.addColorStop(0, css(white, 0));
+  rim.addColorStop(1, css(mix(d, white, 0.55), 0.6));
+  ctx.fillStyle = rim;
+  ctx.beginPath(); ctx.arc(x, y, r, 0, 7); ctx.fill();
+  ctx.save();
+  ctx.translate(x - r * 0.36, y - r * 0.52); ctx.rotate(-0.62); ctx.scale(1, 0.48);
+  const shine = ctx.createRadialGradient(0, 0, 0, 0, 0, r * 0.42);
+  shine.addColorStop(0, css(white, 0.8)); shine.addColorStop(1, css(white, 0));
+  ctx.fillStyle = shine;
+  ctx.beginPath(); ctx.arc(0, 0, r * 0.42, 0, 7); ctx.fill();
+  ctx.restore();
 }
 
 /** Fine grain, which is what makes glass look sanded rather than just out of focus. */
@@ -99,10 +110,8 @@ export function Scene({ accent, accent2, bg, blur, zoom }: { accent: Triplet; ac
       const small = document.createElement("canvas");
       small.width = Math.round(w / 2); small.height = Math.round(h / 2);
       const s = small.getContext("2d")!, r = Math.max(4, blur * 1.5) / 2;
-      s.filter = `blur(${r}px) saturate(1.25)`;
       // A little larger than the window, so the blur doesn't darken the edges.
-      s.drawImage(big, -2 * r, -2 * r, small.width + 4 * r, small.height + 4 * r);
-      s.filter = "none";
+      drawBlurred(s, big, -2 * r, -2 * r, small.width + 4 * r, small.height + 4 * r, r, 1.25);
       // Measured on a tiny copy: bright scenes get a darker frost, so text is always readable.
       const tiny = document.createElement("canvas");
       tiny.width = 60; tiny.height = 40;

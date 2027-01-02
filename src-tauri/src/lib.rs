@@ -507,6 +507,11 @@ pub fn run() {
         .build(tauri::generate_context!())
         .expect("error while running HumbleBountyHunter")
         .run(|app, event| {
+            // Clicking the Dock icon brings back a window that was closed or unloaded.
+            #[cfg(target_os = "macos")]
+            if let tauri::RunEvent::Reopen { .. } = event {
+                show_main(app);
+            }
             // Closing the interface in the tray leaves no visible window; keep playing.
             if let tauri::RunEvent::ExitRequested { api, code: None, .. } = event {
                 if !app.state::<AppState>().quitting.load(Relaxed) {
