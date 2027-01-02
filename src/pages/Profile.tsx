@@ -126,7 +126,7 @@ export function ProfilePage() {
               <>
                 <div className="font-display text-[26px] font-semibold">{profile.name || "Listener"}</div>
                 {profile.bio && <div className="text-[13.5px] text-white/60">{profile.bio}</div>}
-                {profile.createdAt > 0 && <div className="mt-1 text-[11.5px] text-white/35">On HumbleBountyHunter since {new Date(profile.createdAt).toLocaleDateString()}</div>}
+                {profile.createdAt > 0 && <div className="mt-1 text-[11.5px] text-white/60">On HumbleBountyHunter since {new Date(profile.createdAt).toLocaleDateString()}</div>}
               </>
             )}
           </div>
@@ -144,7 +144,7 @@ export function ProfilePage() {
         </div>
         {edit && (
           <div className="flex items-center justify-between border-t border-white/[0.06] px-7 py-3">
-            <div><div className="text-[13px] font-medium">Show my sound library on my profile</div><div className="text-[11.5px] text-white/40">Playlists, favourites and favourite packs below. When online profiles arrive, this decides what others can see.</div></div>
+            <div><div className="text-[13px] font-medium">Show my sound library on my profile</div><div className="text-[11.5px] text-white/65">Playlists, favourites and favourite packs below. When online profiles arrive, this decides what others can see.</div></div>
             <Toggle label="Show library" on={draft.showLibrary} onChange={(v) => setDraft({ ...draft, showLibrary: v })} />
           </div>
         )}
@@ -158,7 +158,7 @@ export function ProfilePage() {
             ["Artists", stats.artists.toLocaleString()],
             ["Favourite speed", stats.favouriteSpeed != null ? `${stats.favouriteSpeed.toFixed(2)}x` : "—"],
           ].map(([l, v]) => (
-            <div key={l} className="glass rounded-3xl p-5"><div className="text-[11.5px] uppercase tracking-wider text-white/40">{l}</div><div className="mt-1 font-display text-[26px] font-semibold grad-text">{v}</div></div>
+            <div key={l} className="glass rounded-3xl p-5"><div className="text-[11.5px] uppercase tracking-wider text-white/65">{l}</div><div className="mt-1 font-display text-[26px] font-semibold grad-text">{v}</div></div>
           ))}
         </div>
       )}
@@ -170,9 +170,9 @@ export function ProfilePage() {
             {playlists.length ? playlists.slice(0, 8).map((pl) => (
               <button key={pl.id} className="flex w-full items-center gap-3 rounded-xl px-2 py-1.5 text-left hover:bg-white/[0.04]" onClick={() => go({ name: "playlist", id: pl.id })}>
                 <Artwork src={pl.artworks[0]} title={pl.name} size={40} rounded="rounded-lg" />
-                <span className="min-w-0 flex-1"><span className="block truncate text-[13.5px] font-medium">{pl.name}</span><span className="text-[11.5px] text-white/40">{pl.trackCount} songs</span></span>
+                <span className="min-w-0 flex-1"><span className="block truncate text-[13.5px] font-medium">{pl.name}</span><span className="text-[11.5px] text-white/65">{pl.trackCount} songs</span></span>
               </button>
-            )) : <div className="text-[12.5px] text-white/40">No playlists yet.</div>}
+            )) : <div className="text-[12.5px] text-white/65">No playlists yet.</div>}
           </div>
           <div className="space-y-5">
             <div className="glass rounded-3xl p-6">
@@ -180,12 +180,12 @@ export function ProfilePage() {
               <div className="grid grid-cols-6 gap-2">
                 {favs.slice(0, 12).map((t, i) => <button key={t.id} title={`${t.title} — ${t.artist ?? ""}`} onClick={() => playTracks(favs.map((x) => x.id), i)}><Artwork src={t.artwork} title={t.title} size="100%" rounded="rounded-xl" className="aspect-square" /></button>)}
               </div>
-              {!favs.length && <div className="text-[12.5px] text-white/40">Heart songs to see them here.</div>}
+              {!favs.length && <div className="text-[12.5px] text-white/65">Heart songs to see them here.</div>}
             </div>
             <div className="glass rounded-3xl p-6">
               <h2 className="section-title mb-3 flex items-center gap-2"><Disc3 className="h-4 w-4 text-accent2" /> Favourite Audio Packs</h2>
-              <div className="flex flex-wrap gap-1.5">{favPacks.length ? favPacks.map((pk) => <span key={pk!.id} className="chip">{pk!.name}</span>) : <span className="text-[12.5px] text-white/40">Heart packs in Viral Audio.</span>}</div>
-              {stats?.topArtists[0] && <div className="mt-4 text-[12.5px] text-white/50">All-time #1 artist: <span className="font-semibold text-white">{stats.topArtists[0].item.name}</span></div>}
+              <div className="flex flex-wrap gap-1.5">{favPacks.length ? favPacks.map((pk) => <span key={pk!.id} className="chip">{pk!.name}</span>) : <span className="text-[12.5px] text-white/65">Heart packs in Viral Audio.</span>}</div>
+              {stats?.topArtists[0] && <div className="mt-4 text-[12.5px] text-white/70">All-time #1 artist: <span className="font-semibold text-white">{stats.topArtists[0].item.name}</span></div>}
             </div>
           </div>
         </div>

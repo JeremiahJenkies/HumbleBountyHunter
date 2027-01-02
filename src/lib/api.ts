@@ -27,7 +27,18 @@ export interface Track {
   scAccess: string | null;
   scUser: string | null;
   scUserUrl: string | null;
+  /** Measured in the background; null until then. */
+  bpm?: number | null;
+  cutoff?: number | null;
 }
+
+/** A recommendation and why it is there. */
+export interface Pick { track: Track; reason: string }
+export interface SpeedPicks { speed: number; picks: Pick[] }
+export interface DuplicateGroup { identical: boolean; tracks: Track[] }
+export interface TrackDetails { title: string | null; artist: string | null; album: string | null; genre: string | null; year: number | null }
+export interface FixCandidate { track: Track; problems: ("name" | "artist" | "genre" | "cover")[]; tidy: TrackDetails }
+export interface FixMatch { details: TrackDetails; confidence: number; cover: string | null; sourceUrl: string }
 
 export interface TrackQuery {
   search?: string;
@@ -53,7 +64,7 @@ export interface Genre { genre: string; count: number }
 export interface Folder { id: number; path: string; addedAt: number; lastScan: number | null; trackCount: number }
 export interface HistoryEntry { id: number; playedAt: number; seconds: number; speed: number; track: Track }
 export interface HomeData {
-  recentlyPlayed: Track[]; mostPlayed: Track[]; recentlyAdded: Track[]; recommended: Track[]; favourites: Track[]; playlists: Playlist[]; stats: Stats;
+  recentlyPlayed: Track[]; mostPlayed: Track[]; recentlyAdded: Track[]; recommended: Pick[]; forSpeed: SpeedPicks | null; favourites: Track[]; playlists: Playlist[]; stats: Stats;
 }
 export interface ScanProgress {
   phase: string; found: number; processed: number; added: number; updated: number; skipped: number; failed: number; current?: string | null; done: boolean; error?: string;
@@ -125,7 +136,7 @@ export interface Ranked<T> { item: T; minutes: number; plays: number }
 export interface ListeningSummary {
   start: number; end: number; minutes: number; plays: number; tracks: number; artists: number; daysListened: number; longestStreak: number;
   peakHour: number | null; byHour: number[]; byDay: number[]; topTracks: Ranked<Track>[]; topArtists: Ranked<{ name: string; artwork: string | null; share: number }>[];
-  topGenres: Ranked<string>[]; topPacks: Ranked<string>[]; favouriteSpeed: number | null; alteredSpeedShare: number; newDiscoveries: number; recommended: Track[];
+  topGenres: Ranked<string>[]; topPacks: Ranked<string>[]; favouriteSpeed: number | null; alteredSpeedShare: number; newDiscoveries: number; recommended: Pick[];
 }
 export interface RemoteInfo { running: boolean; url: string | null; pairUrl: string | null; pin: string | null; qrSvg: string | null; devices: number; inbox: string | null; error: string | null }
 export interface BackupInfo { name: string; created: number; bytes: number; reason: string }
@@ -147,7 +158,7 @@ export interface ScUser { urn: string; username: string; avatar: string | null; 
 export interface ScPlaylist { urn: string; title: string; user: string | null; userUrl: string | null; permalink: string | null; artwork: string | null; trackCount: number | null; duration: number }
 export interface ScStatus { hasCredentials: boolean; clientIdHint: string | null; redirectUri: string; signedIn: boolean }
 export interface ScAccount { userUrn: string; username: string; avatarUrl: string | null; permalinkUrl: string | null; connectedAt: number }
-export interface ShortcutConfig { enabled: boolean; bindings: Record<string, string>; defaults: Record<string, string> }
+export interface ShortcutConfig { enabled: boolean; bindings: Record<string, string>; defaults: Record<string, string>; errors?: Record<string, string> }
 
 export const isTauri = typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
 
@@ -168,7 +179,21 @@ export const api = {
   editTrack: (id: number, edit: Partial<{ title: string; artist: string; album: string; genre: string; year: number; trackNo: number }>, writeToFile: boolean) =>
     invoke<void>("library_edit_track", { id, edit, writeToFile }),
   removeTracks: (ids: number[]) => invoke<void>("library_remove_tracks", { ids }),
-  duplicates: () => invoke<{ hash: string; tracks: Track[] }[]>("library_duplicates"),
+  duplicates: () => invoke<DuplicateGroup[]>("library_duplicates"),
+  mergeTracks: (keep: number, others: number[]) => invoke<number>("library_merge", { keep, others }),
+  hiddenCopies: () => invoke<number>("library_hidden"),
+  unhideCopies: () => invoke<number>("library_unhide"),
+  recordSkip: (trackId: number) => invoke<void>("library_record_skip", { trackId }),
+  fixCandidates: () => invoke<FixCandidate[]>("library_fix_candidates"),
+  fixLookup: (id: number) => invoke<FixMatch | null>("library_fix_lookup", { id }),
+  fixApply: (fix: { id: number; cover?: string | null } & Partial<{ title: string; artist: string; album: string; genre: string; year: number }>, writeToFile: boolean) => invoke<void>("library_fix_apply", { fix, writeToFile }),
+  analysis: () => invoke<[number, number]>("library_analysis"),
+  songSoundGet: (trackId: number) => invoke<import("./songSound").SongSound | null>("song_sound_get", { trackId }),
+  songSoundSet: (trackId: number, sound: import("./songSound").SongSound | null) => invoke<void>("song_sound_set", { trackId, sound }),
+  songSoundsClear: () => invoke<number>("song_sounds_clear"),
+  /** A–B loop: repeat [from, to) seconds of the song without a gap, or null to play on. */
+  setLoop: (trackId: number, range: [number, number] | null) => invoke<void>("player_set_loop", { trackId, range }),
+  clipExport: (trackId: number, start: number, end: number, path: string, format: "mp3" | "flac" | "wav") => invoke<void>("clip_export", { trackId, start, end, path, format }),
   missing: (remove: boolean) => invoke<number>("library_missing", { remove }),
   folders: () => invoke<Folder[]>("library_folders"),
   addFolders: (paths: string[]) => invoke<void>("library_add_folders", { paths }),

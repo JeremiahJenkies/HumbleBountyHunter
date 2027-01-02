@@ -203,3 +203,9 @@ IDs refer to `SONORA_MASTER_SPEC.md`.
   Audio diagnostics card in Settings → Audio.
 - Tests: 8 new (limiter ceiling, headroom, bypass, click-free bypass, EQ glide, LUFS match,
   real-time budget, DSP unit tests). All 27 engine tests pass.
+
+## 0.7.0: better library, recommendations and speed (done)
+
+From a full review of 0.6.0: six-place navigation, new Home, speed slider in the player bar, a
+sound per song, A–B loop and clip export, recommendations by tempo/key/energy/skips, merging copies,
+Fix my library, quality labels, grouped history, calmer colours and readable text.

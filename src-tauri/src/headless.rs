@@ -145,6 +145,7 @@ pub fn start(app: &AppHandle) {
                         }
                     }
                     if moved {
+                        song_sound(&app, track as i64);
                         announce(&app, track as i64);
                         arm_next(&app);
                     }
@@ -337,6 +338,7 @@ fn load_at(app: &AppHandle, mut i: usize, autoplay: bool, start: f64) {
                 q.pos = i;
             }
             s.current_track.store(id, Relaxed);
+            song_sound(app, id);
             s.engine.load(LoadRequest { path, track: id as u64, start_secs: start, locked: false, autoplay, loudness: crate::loudness::for_track(&s, id) });
             *h.listened.lock() = (id, 0.0, start);
             announce(app, id);
@@ -352,6 +354,30 @@ fn load_at(app: &AppHandle, mut i: usize, autoplay: bool, start: f64) {
             Some(n) if n != i => i = n,
             _ => return,
         }
+    }
+}
+
+/// The sound this song was last given, or the listener's general one (same rule as the
+/// interface, see `src/lib/songSound.ts`).
+fn song_sound(app: &AppHandle, id: i64) {
+    let s = app.state::<AppState>();
+    if !s.setting_bool("rememberSongSound", true) {
+        return;
+    }
+    let sound = {
+        let c = s.db.lock();
+        // A playlist with its own linked sound keeps it.
+        if matches!(db::setting_get(&c, "playlistSoundOn"), Ok(Some(serde_json::Value::Bool(true)))) {
+            return;
+        }
+        db::song_sound(&c, id).ok().flatten().or_else(|| db::setting_get(&c, "baseSound").ok().flatten())
+    };
+    if let Some(serde_json::Value::Object(p)) = sound.as_ref().and_then(|v| v.get("params")) {
+        for (k, v) in p {
+            crate::commands::apply_param(&s, k, v);
+        }
+        crate::commands::save_params(&s);
+        let _ = app.emit("params-changed", crate::commands::params_json(&s));
     }
 }
 

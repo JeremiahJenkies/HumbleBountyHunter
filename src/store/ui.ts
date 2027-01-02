@@ -11,6 +11,7 @@ export type Route =
   | { name: "spotify" }
   | { name: "getmusic" }
   | { name: "playlists" }
+  | { name: "tidy" }
   | { name: "playlist"; id: number }
   | { name: "favourites" }
   | { name: "recent" }
@@ -94,6 +95,20 @@ export interface Settings {
   /** Where downloads and conversions go ("" = Music\\HumbleBountyHunter). */
   musicFolder: string;
   downloadFormat: "original" | "flac" | "mp3" | "wav";
+  /** Look settings changed by hand on top of the active theme. */
+  themeTweaks: string[];
+  /** With the album-art background: take the accent colours from the cover too. */
+  coverAccent: boolean;
+  /** Each song remembers the speed, pitch, effects and pack you gave it. */
+  rememberSongSound: boolean;
+  /** Hear Audio Packs while pointing at them. */
+  previewPacks: boolean;
+  /** Show free music with sexual titles in Get Music. */
+  explicitMusic: boolean;
+  /** Shortcut problems already mentioned, so the note shows once. */
+  shortcutNote: string;
+  /** The one-time 0.7 set-up (lighter glass, normalisation) has run. */
+  tuned07: boolean;
 }
 
 const DEFAULTS: Settings = {
@@ -131,7 +146,7 @@ const DEFAULTS: Settings = {
   discordAppId: "",
   customAccent: null,
   customAccent2: null,
-  glassBlur: 24,
+  glassBlur: 16,
   panelOpacity: 1,
   background: "aurora",
   corners: "round",
@@ -144,9 +159,16 @@ const DEFAULTS: Settings = {
   loader: "theme",
   musicFolder: "",
   downloadFormat: "original",
+  themeTweaks: [],
+  coverAccent: true,
+  rememberSongSound: true,
+  previewPacks: true,
+  explicitMusic: false,
+  shortcutNote: "",
+  tuned07: false,
 };
 
-/** Choosing one of these by hand turns a theme off, so the choice is always visible. */
+/** What a theme decides. Changing one of these by hand keeps the theme and wins over it. */
 const THEMED: (keyof Settings)[] = ["theme", "accent", "customAccent", "customAccent2", "background", "glassBlur", "panelOpacity", "corners"];
 
 interface UiState {
@@ -163,6 +185,10 @@ interface UiState {
   reopened: boolean;
   queueOpen: boolean;
   search: string;
+  /** SoundCloud has working credentials, so its page is worth showing. */
+  soundcloud: boolean;
+  /** Accent colours of the playing cover (RGB triplets), when they are in use. */
+  cover: [string, string] | null;
   libraryVersion: number;
   dialog: null | { kind: "addToPlaylist"; trackIds: number[] } | { kind: "editTrack"; trackId: number } | { kind: "newPlaylist"; trackIds?: number[] } | { kind: "smartPlaylist"; id?: number; name?: string; rules?: import("../components/SmartPlaylist").Rules };
   go(r: Route): void;
@@ -186,6 +212,8 @@ export const useUi = create<UiState>((set, get) => ({
   reopened: false,
   queueOpen: false,
   search: "",
+  soundcloud: false,
+  cover: null,
   libraryVersion: 0,
   dialog: null,
   go(r) {
@@ -199,7 +227,9 @@ export const useUi = create<UiState>((set, get) => ({
     set({ route: h[h.length - 1], history: h.slice(0, -1) });
   },
   setSetting(k, v) {
-    if (THEMED.includes(k) && get().settings.themeName) get().setSetting("themeName", null);
+    const s0 = get().settings;
+    if (k === "themeName" && s0.themeTweaks.length) get().setSetting("themeTweaks", []);
+    else if (THEMED.includes(k) && s0.themeName && !s0.themeTweaks.includes(k)) get().setSetting("themeTweaks", [...s0.themeTweaks, k]);
     set((s) => ({ settings: { ...s.settings, [k]: v } }));
     applyAppearance(get().settings);
     api.setSetting(k, v).catch(() => {});
@@ -236,6 +266,15 @@ export function activeLoader(s: Settings): LoaderSpec {
   return own?.type === s.loader ? own : { ...DEFAULT_LOADER, type: s.loader as LoaderType, transparent: s.loader !== "code-rain" };
 }
 
+/** The album-art background is showing (a theme's own background wins unless you chose this). */
+export function artBackgroundOn(s: Settings): boolean {
+  return s.background === "artwork" && !s.liteMode && (!activeTheme(s) || s.themeTweaks.includes("background"));
+}
+/** Cover colours drive the accents, unless an accent was picked by hand on top of a theme. */
+export function coverAccentOn(s: Settings): boolean {
+  return s.coverAccent && artBackgroundOn(s);
+}
+
 export function applyAppearance(s: Settings) {
   const r = document.documentElement;
   r.dataset.accent = s.accent;
@@ -256,7 +295,11 @@ export function applyAppearance(s: Settings) {
   r.style.setProperty("--glass-blur", `${s.liteMode ? 0 : s.glassBlur}px`);
   r.style.setProperty("--panel-alpha", String(s.panelOpacity));
   r.dataset.corners = s.corners;
-  applyTheme(activeTheme(s), s.liteMode);
+  const tweaked = new Set(activeTheme(s) ? s.themeTweaks : []);
+  r.dataset.ownBackground = tweaked.has("background") ? "on" : "off";
+  applyTheme(activeTheme(s), s.liteMode, tweaked);
+  const cover = useUi.getState().cover;
+  if (cover && coverAccentOn(s)) { r.style.setProperty("--accent", cover[0]); r.style.setProperty("--accent2", cover[1]); }
   rememberLoader(activeLoader(s));
   // Whole-interface scale (text, spacing and controls together).
   (document.body.style as CSSStyleDeclaration & { zoom: string }).zoom = String(s.fontScale);

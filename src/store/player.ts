@@ -3,6 +3,7 @@ import { create } from "zustand";
 import { FX_DEFAULTS, onPlayContext, usePackUi, type PlayContext } from "../lib/packs";
 import { api, type SavedSession, emit, on, type AudioParams, type EngineEvent, type UnifiedTrack, type LoadInfo, type ScTrack, type Status, type Track } from "../lib/api";
 import { clampSpeed, shuffleOrder, stepSpeed } from "../lib/format";
+import { initSongSound, quietly, soundChosen, useSoundOf, type SongSound } from "../lib/songSound";
 import { toast, useUi } from "./ui";
 
 export type Repeat = "off" | "all" | "one";
@@ -35,6 +36,8 @@ interface PlayerState {
   loading: boolean;
   listened: number;
   lastPos: number;
+  /** A–B loop points in song seconds. It repeats once both are set. */
+  loop: { a: number | null; b: number | null };
 
   init(): Promise<void>;
   /** `ctx` tells linked sounds where playback came from (e.g. a playlist with an Audio Pack). */
@@ -52,6 +55,7 @@ interface PlayerState {
   toggle(): Promise<void>;
   seek(secs: number): void;
   seekBy(delta: number): void;
+  setLoop(a: number | null, b: number | null): void;
   setParams(p: Partial<AudioParams>): void;
   speedStep(up: boolean): void;
   toggleShuffle(): void;
@@ -89,6 +93,18 @@ export function livePosition(s = usePlayer.getState()): number {
   const dt = (performance.now() - s.statusAt) / 1000;
   const p = st.position + Math.min(dt, 0.5) * s.params.speed;
   return st.duration ? Math.min(p, st.duration) : p;
+}
+
+/** The speed you actually hear (Original Audio and locked songs play at 1x). */
+export function heardSpeed(s: Pick<PlayerState, "params" | "info">): number {
+  return s.params.bypass || s.info?.locked ? 1 : Math.max(0.5, s.params.speed);
+}
+
+function dropLoop() {
+  const s = usePlayer.getState();
+  if (s.loop.a == null && s.loop.b == null) return;
+  if (s.current && s.loop.a != null && s.loop.b != null) api.setLoop(s.current.id, null).catch(() => {});
+  usePlayer.setState({ loop: { a: null, b: null } });
 }
 
 let paramTimer: number | undefined;
@@ -166,12 +182,14 @@ function saveSession() {
 
 async function loadAt(orderIndex: number, autoplay = true, startSecs = 0) {
   flushListen();
+  dropLoop();
   const s = usePlayer.getState();
   const id = s.queue[s.order[orderIndex]];
   if (id == null) return;
   await ensureTracks([id]);
   const t = usePlayer.getState().tracks[id];
   usePlayer.setState({ pos: orderIndex, current: t ?? null, loading: true, lastPos: startSecs });
+  await useSoundOf(id);
   try {
     const info = await api.load(id, startSecs, autoplay);
     usePlayer.setState({ info, loading: false });
@@ -208,6 +226,7 @@ export const usePlayer = create<PlayerState>((set, get) => ({
   loading: false,
   listened: 0,
   lastPos: 0,
+  loop: { a: null, b: null },
 
   async init() {
     if (get().ready) return;
@@ -236,9 +255,11 @@ export const usePlayer = create<PlayerState>((set, get) => ({
       } else if (e.type === "trackChanged") {
         // Gapless hand-over already happened inside the engine; follow it.
         flushListen();
+        usePlayer.setState({ loop: { a: null, b: null } });
         const ni = nextOrderIndex(s);
         if (ni != null && s.queue[s.order[ni]] === e.track) {
           set({ pos: ni, current: s.tracks[e.track] ?? null, info: { trackId: e.track, locked: false, lockReason: null, preview: false, licence: null }, lastPos: 0 });
+          void useSoundOf(e.track);
           announce(get().current);
           syncNext();
           saveSession();
@@ -267,6 +288,7 @@ export const usePlayer = create<PlayerState>((set, get) => ({
       if (a === "playPause") p.toggle();
       else if (a === "next") p.next();
       else if (a === "previous") p.previous();
+      else if (a === "speedUp" || a === "slowDown" || a === "resetSpeed") soundChosen();
     });
     on<string>("mini-action", (a) => {
       const p = get();
@@ -286,7 +308,12 @@ export const usePlayer = create<PlayerState>((set, get) => ({
     try {
       const handed = await api.uiAttach().catch(() => null);
       if (handed) useUi.setState({ reopened: true });
-      const all = handed ? {} : await api.settings();
+      const all = await api.settings();
+      const { settings } = useUi.getState();
+      initSongSound({
+        params: () => get().params, set: (p) => get().setParams(p), trackId: () => get().current?.id ?? null,
+        enabled: () => useUi.getState().settings.rememberSongSound,
+      }, (all["baseSound"] as SongSound | undefined) ?? null, handed ? null : settings.defaultSpeed);
       const sess = handed ?? (all["session"] as SavedSession | undefined);
       if (sess && sess.queue?.length) {
         set({ queue: sess.queue, order: sess.order?.length === sess.queue.length ? sess.order : sess.queue.map((_, i) => i), pos: Math.min(sess.pos ?? 0, sess.queue.length - 1), shuffle: !!sess.shuffle, repeat: sess.repeat ?? "off" });
@@ -317,7 +344,7 @@ export const usePlayer = create<PlayerState>((set, get) => ({
   async playTracks(ids, start = 0, startSecs = 0, ctx) {
     if (!ids.length) return;
     flushListen(); // credit the previous song with the sound it was played with
-    onPlayContext(ctx ?? null);
+    quietly(() => onPlayContext(ctx ?? null));
     const shuffle = get().shuffle;
     const order = shuffle ? shuffleOrder(ids.length, start) : ids.map((_, i) => i);
     set({ queue: ids, order, pos: shuffle ? 0 : start });
@@ -414,6 +441,9 @@ export const usePlayer = create<PlayerState>((set, get) => ({
     const s = get();
     if (!s.order.length) return;
     if (auto && s.repeat === "one") return loadAt(s.pos, true);
+    // Moving on early says something about a song (used by recommendations).
+    const heard = s.listened * heardSpeed(s);
+    if (!auto && s.current?.source === "local" && s.listened > 1.5 && heard < Math.min(45, s.current.duration * 0.4)) api.recordSkip(s.current.id).catch(() => {});
     let ni = s.pos + 1;
     if (ni >= s.order.length) {
       if (s.repeat === "all" || !auto) ni = 0;
@@ -462,9 +492,21 @@ export const usePlayer = create<PlayerState>((set, get) => ({
     get().seek(livePosition() + delta);
   },
 
+  setLoop(a, b) {
+    const s = get();
+    const was = s.loop.a != null && s.loop.b != null;
+    if (a != null && b != null && b < a) [a, b] = [b, a];
+    if (a != null && b != null && b - a < 0.3) { toast("Put A and B a little further apart.", "info"); b = null; }
+    set({ loop: { a, b } });
+    if (!s.current) return;
+    if (a != null && b != null) api.setLoop(s.current.id, [a, b]).catch(() => {});
+    else if (was) api.setLoop(s.current.id, null).catch(() => {});
+  },
+
   setParams(p) {
     if (p.speed != null) p.speed = clampSpeed(p.speed);
     set((s) => ({ params: { ...s.params, ...p } }));
+    soundChosen(Object.keys(p));
     pendingParams = { ...pendingParams, ...p };
     // Coalesce slider drags to ~60 updates/s.
     if (paramTimer == null) {

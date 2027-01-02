@@ -114,16 +114,16 @@ export function EqGraph({
         {curve && <path d={path} fill="none" stroke="url(#eqline)" strokeWidth={2.5} vectorEffect="non-scaling-stroke" style={{ filter: "drop-shadow(0 0 6px rgba(139,92,246,0.6))" }} />}
       </svg>
       {["50", "100", "200", "500", "1k", "2k", "5k", "10k"].map((l, i) => (
-        <span key={l} className="pointer-events-none absolute bottom-1 -translate-x-1/2 text-[10px] text-white/30" style={{ left: `${fToX([50, 100, 200, 500, 1000, 2000, 5000, 10000][i]) * 100}%` }}>{l}</span>
+        <span key={l} className="pointer-events-none absolute bottom-1 -translate-x-1/2 text-[11.5px] text-white/60" style={{ left: `${fToX([50, 100, 200, 500, 1000, 2000, 5000, 10000][i]) * 100}%` }}>{l}</span>
       ))}
       {[12, 6, 0, -6, -12].map((d) => (
-        <span key={d} className="pointer-events-none absolute left-1.5 -translate-y-1/2 text-[10px] tabular-nums text-white/30" style={{ top: `${dbToY(d) * 100}%` }}>{d > 0 ? `+${d}` : d}</span>
+        <span key={d} className="pointer-events-none absolute left-1.5 -translate-y-1/2 text-[11.5px] tabular-nums text-white/60" style={{ top: `${dbToY(d) * 100}%` }}>{d > 0 ? `+${d}` : d}</span>
       ))}
       {parametric && params.peq.map((b, i) => (
         <button
           key={i}
           aria-label={`Band ${i + 1}: ${fmtHz(b.freq)} Hz`}
-          className={`absolute grid h-6 w-6 -translate-x-1/2 -translate-y-1/2 place-items-center rounded-full border text-[10px] font-bold text-white shadow-lg transition-[box-shadow,opacity] ${selected === i ? "ring-2 ring-white/70" : ""} ${b.enabled ? "" : "opacity-35"}`}
+          className={`absolute grid h-6 w-6 -translate-x-1/2 -translate-y-1/2 place-items-center rounded-full border text-[11.5px] font-bold text-white shadow-lg transition-[box-shadow,opacity] ${selected === i ? "ring-2 ring-white/70" : ""} ${b.enabled ? "" : "opacity-35"}`}
           style={{
             left: `${fToX(b.freq) * 100}%`,
             top: `${(usesGain(b) ? dbToY(b.gainDb) : 0.5) * 100}%`,

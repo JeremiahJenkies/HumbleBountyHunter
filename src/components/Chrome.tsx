@@ -1,12 +1,11 @@
 // Window title bar and navigation sidebar.
 import { getCurrentWindow } from "@tauri-apps/api/window";
-import {
-  Clock, Cloud, Compass, Download, Gamepad2, Heart, Home, Library, ListMusic, Minus, PictureInPicture2, Radio, Search, Settings, SlidersHorizontal, Sparkles, Music2, Gift, Square, X,
-} from "lucide-react";
+import { Clock, Download, Gamepad2, Home, Library, Minus, PictureInPicture2, Plus, Radio, Search, Settings, SlidersHorizontal, Square, X } from "lucide-react";
 import { useEffect, useId, useRef, useState } from "react";
 import { api, isTauri, type Playlist } from "../lib/api";
-import { usePlayer } from "../store/player";
-import { useUi, type Route } from "../store/ui";
+import { count } from "../lib/format";
+import { hubOf, hubs, onTab, type Hub } from "../lib/hubs";
+import { useUi } from "../store/ui";
 import { useUpdates } from "../store/updates";
 import { period, toUnix, tzOffsetMin } from "../lib/periods";
 import { Avatar, DEFAULT_PROFILE } from "../pages/Profile";
@@ -52,7 +51,7 @@ export function TitleBar() {
         <span className="font-display text-[15px] font-semibold tracking-tight text-white/90">Humble<span className="grad-text">BountyHunter</span></span>
       </div>
       <div className="no-drag relative w-full max-w-[520px]">
-        <Search className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-white/35" />
+        <Search className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-white/60" />
         <input
           ref={ref}
           value={search}
@@ -66,11 +65,11 @@ export function TitleBar() {
             if (e.key === "Escape") useUi.setState({ search: "" });
             if (e.key === "Enter") searchEverywhere(search);
           }}
-          placeholder="Search everything — Enter searches all sources"
-          className="input h-9 rounded-full pl-10 text-[13px]"
+          placeholder="Search your music"
+          className="input h-9 rounded-full pl-10 pr-16 text-[13px]"
           aria-label="Search"
         />
-        <button className="no-drag absolute right-2 top-1/2 flex -translate-y-1/2 items-center gap-1 rounded-full border border-white/10 bg-white/[0.04] px-2 py-0.5 text-[10.5px] text-white/40 hover:text-white/70" title="Command palette: jump anywhere, run any action" onClick={() => window.dispatchEvent(new Event("open-command-palette"))}>Ctrl K</button>
+        <button className="no-drag absolute right-2 top-1/2 flex -translate-y-1/2 items-center gap-1 rounded-full border border-white/10 bg-white/[0.04] px-2 py-0.5 text-[11.5px] text-white/65 hover:text-white/70" title="Command palette: jump anywhere, run any action" onClick={() => window.dispatchEvent(new Event("open-command-palette"))}>Ctrl K</button>
         {focus && (search.trim().length > 1 || settings.searchHistory.length > 0) && route.name !== "search" && (
           <div className="glass-strong absolute left-0 right-0 top-11 z-50 overflow-hidden rounded-2xl border border-white/[0.08] p-1.5 shadow-2xl">
             {search.trim().length > 1 && (
@@ -83,11 +82,11 @@ export function TitleBar() {
             ))}
             {!search.trim() && settings.searchHistory.slice(0, 6).map((x) => (
               <button key={x} className="flex w-full items-center gap-2 rounded-xl px-3 py-1.5 text-left text-[12.5px] text-white/60 hover:bg-white/[0.06]" onMouseDown={() => searchEverywhere(x)}>
-                <Clock className="h-3.5 w-3.5 text-white/35" /> {x}
+                <Clock className="h-3.5 w-3.5 text-white/60" /> {x}
               </button>
             ))}
             {!search.trim() && settings.searchHistory.length > 0 && (
-              <button className="w-full rounded-xl px-3 py-1.5 text-left text-[11.5px] text-white/35 hover:bg-white/[0.06]" onMouseDown={() => useUi.getState().setSetting("searchHistory", [])}>Clear search history</button>
+              <button className="w-full rounded-xl px-3 py-1.5 text-left text-[11.5px] text-white/60 hover:bg-white/[0.06]" onMouseDown={() => useUi.getState().setSetting("searchHistory", [])}>Clear search history</button>
             )}
           </div>
         )}
@@ -138,90 +137,103 @@ export function Logo({ size = 26 }: { size?: number; tile?: boolean }) {
   );
 }
 
-const NAV: { route: Route; label: string; icon: typeof Home }[] = [
-  { route: { name: "home" }, label: "Home", icon: Home },
-  { route: { name: "discover" }, label: "Discover", icon: Compass },
-  { route: { name: "library" }, label: "Local Library", icon: Library },
-  { route: { name: "spotify" }, label: "Spotify", icon: Radio },
-  { route: { name: "getmusic" }, label: "Get Music", icon: Download },
-  { route: { name: "soundcloud" }, label: "SoundCloud", icon: Cloud },
-  { route: { name: "playlists" }, label: "Playlists", icon: ListMusic },
-  { route: { name: "favourites" }, label: "Favourites", icon: Heart },
-  { route: { name: "recent" }, label: "Recently Played", icon: Clock },
-  { route: { name: "viral" }, label: "Viral Audio", icon: Sparkles },
-  { route: { name: "tiktok" }, label: "TikTok Favourites", icon: Music2 },
-  { route: { name: "wrapped" }, label: "Wrapped", icon: Gift },
-  { route: { name: "equalizer" }, label: "Equalizer", icon: SlidersHorizontal },
-  { route: { name: "settings" }, label: "Settings", icon: Settings },
-];
+const ICONS: Record<Hub["id"], typeof Home> = { home: Home, search: Search, library: Library, spotify: Radio, sound: SlidersHorizontal, settings: Settings };
+
+function useHubs() {
+  const appMode = useUi((s) => s.settings.appMode);
+  const tiktokImport = useUi((s) => s.settings.tiktokImport);
+  const soundcloud = useUi((s) => s.soundcloud);
+  const route = useUi((s) => s.route);
+  const list = hubs({ appMode, tiktokImport }, soundcloud);
+  return { list, hub: hubOf(route, list), route };
+}
+
+/** True when last week's Wrapped is ready and hasn't been opened. */
+function useWrappedReady(): boolean {
+  const [ready, setReady] = useState(false);
+  const seen = useUi((s) => s.settings.wrappedSeen);
+  useEffect(() => {
+    const p = period("week", 1);
+    if (seen === p.key) { setReady(false); return; }
+    api.listeningSummary(toUnix(p.start), toUnix(p.end), tzOffsetMin()).then((s) => setReady(s.plays > 0)).catch(() => {});
+  }, [seen]);
+  return ready;
+}
+
+/** The pages inside the current place, as tabs along the top. */
+export function HubTabs() {
+  const { hub, route } = useHubs();
+  const go = useUi((s) => s.go);
+  const ready = useWrappedReady();
+  if (!hub || hub.tabs.length < 2) return null;
+  return (
+    <div className="flex shrink-0 gap-6 border-b border-white/[0.07] px-8 pt-3" role="tablist" aria-label={hub.label}>
+      {hub.tabs.map((t) => {
+        const on = onTab(t, route);
+        return (
+          <button key={t.label} role="tab" aria-selected={on} onClick={() => go(t.route)}
+            className={`relative -mb-px flex h-10 items-center gap-2 border-b-2 text-[13.5px] font-medium transition-colors ${on ? "border-accent2 text-white" : "border-transparent text-white/60 hover:text-white"}`}>
+            {t.label}
+            {t.route.name === "wrapped" && ready && <span className="h-1.5 w-1.5 rounded-full bg-accent2" aria-label="New Wrapped ready" />}
+          </button>
+        );
+      })}
+    </div>
+  );
+}
 
 export function Sidebar() {
-  const { route, go, libraryVersion } = useUi();
+  const { list, hub, route } = useHubs();
+  const { go, libraryVersion } = useUi();
   const [playlists, setPlaylists] = useState<Playlist[]>([]);
-  const current = usePlayer((s) => s.current);
-  const appMode = useUi((s) => s.settings.appMode);
+  const ready = useWrappedReady();
+  // Each place reopens on the page you last had open there.
+  const last = useRef<Partial<Record<Hub["id"], Hub["tabs"][number]["route"]>>>({});
+  useEffect(() => { if (hub) last.current[hub.id] = route; }, [hub?.id, route]);
 
   useEffect(() => {
     api.playlists().then(setPlaylists).catch(() => {});
   }, [libraryVersion]);
 
-  // A dot on Wrapped when last week's summary is ready and hasn't been opened.
-  const [wrappedNew, setWrappedNew] = useState(false);
-  const wrappedSeen = useUi((s) => s.settings.wrappedSeen);
-  useEffect(() => {
-    const p = period("week", 1);
-    if (wrappedSeen === p.key) { setWrappedNew(false); return; }
-    api.listeningSummary(toUnix(p.start), toUnix(p.end), tzOffsetMin()).then((s) => setWrappedNew(s.plays > 0)).catch(() => {});
-  }, [wrappedSeen]);
-
-  const active = (r: Route) => r.name === route.name || (r.name === "playlists" && route.name === "playlist");
-
   return (
     <nav className="flex w-[232px] shrink-0 flex-col gap-0.5 overflow-hidden px-3 pb-3" aria-label="Main">
-      {NAV.filter((n) => n.route.name !== "spotify" || appMode === "spotify").map(({ route: r, label, icon: Icon }) => (
-        <button
-          key={label}
-          onClick={() => go(r)}
-          className={`group relative flex h-10 items-center gap-3 rounded-xl px-3 text-[13.5px] font-medium transition ${
-            active(r) ? "bg-white/[0.07] text-white" : "text-white/55 hover:bg-white/[0.04] hover:text-white/90"
-          }`}
-          aria-current={active(r) ? "page" : undefined}
-        >
-          {active(r) && <span className="absolute left-0 top-2.5 h-5 w-[3px] rounded-full bg-gradient-to-b from-accent to-accent2" />}
-          <Icon className={`h-[18px] w-[18px] ${active(r) ? "text-accent2" : ""}`} />
-          {label}
-          {r.name === "wrapped" && wrappedNew && <span className="ml-auto h-2 w-2 rounded-full bg-accent2 shadow-[0_0_8px] shadow-accent2" aria-label="New Wrapped ready" />}
-        </button>
-      ))}
-      <div className="mb-2 mt-5 flex items-center justify-between px-3">
-        <span className="label">Your playlists</span>
-        <button className="text-[11.5px] text-white/40 hover:text-white" onClick={() => useUi.setState({ dialog: { kind: "newPlaylist" } })}>+ New</button>
+      {list.map((h) => {
+        const Icon = ICONS[h.id];
+        const on = hub?.id === h.id && route.name !== "playlist";
+        return (
+          <button
+            key={h.id}
+            onClick={() => go(hub?.id === h.id || h.id === "home" ? h.tabs[0].route : last.current[h.id] ?? h.tabs[0].route)}
+            className={`group relative flex h-11 items-center gap-3 rounded-xl px-3 text-[14px] font-medium transition-colors ${on ? "bg-white/[0.08] text-white" : "text-white/70 hover:bg-white/[0.05] hover:text-white"}`}
+            aria-current={on ? "page" : undefined}
+          >
+            {on && <span className="absolute left-0 top-3 h-5 w-[3px] rounded-full bg-gradient-to-b from-accent to-accent2" />}
+            <Icon className={`h-[18px] w-[18px] ${on ? "text-accent2" : ""}`} />
+            {h.label}
+            {h.id === "home" && ready && <span className="ml-auto h-1.5 w-1.5 rounded-full bg-accent2" aria-label="New Wrapped ready" />}
+          </button>
+        );
+      })}
+      <div className="mb-1.5 mt-6 flex items-center justify-between pl-3 pr-1">
+        <span className="label">Playlists</span>
+        <button className="icon-btn h-7 w-7" title="New playlist" aria-label="New playlist" onClick={() => useUi.setState({ dialog: { kind: "newPlaylist" } })}><Plus className="h-4 w-4" /></button>
       </div>
       <div className="-mx-1 flex-1 space-y-0.5 overflow-y-auto px-1">
-        {playlists.map((p) => (
-          <button
-            key={p.id}
-            onClick={() => go({ name: "playlist", id: p.id })}
-            className={`flex w-full items-center gap-2.5 rounded-xl px-2 py-1.5 text-left transition ${route.name === "playlist" && route.id === p.id ? "bg-white/[0.07]" : "hover:bg-white/[0.04]"}`}
-          >
-            <Artwork src={p.artworks[0]} title={p.name} size={30} rounded="rounded-md" />
-            <span className="min-w-0 flex-1">
-              <span className="block truncate text-[13px] text-white/85">{p.name}</span>
-              <span className="block text-[11px] text-white/35">{p.trackCount} tracks</span>
-            </span>
-          </button>
-        ))}
-        {!playlists.length && <p className="px-3 text-[12px] leading-relaxed text-white/35">Create a playlist to collect tracks from your library and SoundCloud.</p>}
+        {playlists.map((p) => {
+          const on = route.name === "playlist" && route.id === p.id;
+          return (
+            <button key={p.id} onClick={() => go({ name: "playlist", id: p.id })} aria-current={on ? "page" : undefined}
+              className={`flex w-full items-center gap-3 rounded-xl px-2 py-1.5 text-left transition-colors ${on ? "bg-white/[0.08]" : "hover:bg-white/[0.05]"}`}>
+              <Artwork src={p.artworks[0]} title={p.name} size={38} rounded="rounded-lg" />
+              <span className="min-w-0 flex-1">
+                <span className="block truncate text-[13px] font-medium text-white/90">{p.name}</span>
+                <span className="block text-[11.5px] text-white/60">{count(p.trackCount, "song")}</span>
+              </span>
+            </button>
+          );
+        })}
+        {!playlists.length && <p className="px-3 text-[12px] leading-relaxed text-white/60">Right-click any song to start a playlist.</p>}
       </div>
-      {current && (
-        <button onClick={() => go({ name: "nowplaying" })} className="glass mt-3 flex items-center gap-3 rounded-2xl p-2.5 text-left">
-          <Artwork src={current.artwork} title={current.title} size={42} />
-          <span className="min-w-0">
-            <span className="label block">Now playing</span>
-            <span className="block truncate text-[12.5px] font-medium">{current.title}</span>
-          </span>
-        </button>
-      )}
     </nav>
   );
 }

@@ -97,7 +97,7 @@ export function TikTokPage() {
         ].map(([n, t, d]) => (
           <div key={n} className="flex gap-3">
             <span className="grid h-8 w-8 shrink-0 place-items-center rounded-full bg-gradient-to-br from-accent to-accent2 text-[13px] font-bold">{n}</span>
-            <div><div className="text-[13.5px] font-semibold">{t}</div><div className="text-[12px] leading-snug text-white/45">{d}</div></div>
+            <div><div className="text-[13.5px] font-semibold">{t}</div><div className="text-[12px] leading-snug text-white/65">{d}</div></div>
           </div>
         ))}
       </div>
@@ -116,7 +116,7 @@ export function TikTokPage() {
           <div className="mb-4 flex flex-wrap items-center gap-3">
             <div className="text-[13px] text-white/60">
               <span className="font-semibold text-white">{matched.length}</span> of {saved.sounds.length} sounds matched
-              {saved.likedVideos > 0 && <span className="text-white/40"> · {saved.likedVideos} liked videos (no sound info in the export)</span>}
+              {saved.likedVideos > 0 && <span className="text-white/65"> · {saved.likedVideos} liked videos (no sound info in the export)</span>}
             </div>
             <div className="flex-1" />
             <button className="btn" disabled={!matched.length} onClick={() => playUnified(matched.map((s) => s.match!), 0)}><Play className="h-4 w-4" /> Play matches</button>
@@ -129,16 +129,16 @@ export function TikTokPage() {
               <div key={s.id} className="grid grid-cols-[minmax(0,1fr)_minmax(0,1.2fr)_auto] items-center gap-4 px-2 py-2.5">
                 <div className="min-w-0">
                   <div className="truncate text-[13.5px] font-medium">{s.name}</div>
-                  <div className="text-[11.5px] text-white/35">{s.date ? `Favourited ${s.date.slice(0, 10)}` : "TikTok sound"}</div>
+                  <div className="text-[11.5px] text-white/60">{s.date ? `Favourited ${s.date.slice(0, 10)}` : "TikTok sound"}</div>
                 </div>
                 {s.match ? (
                   <button className="flex min-w-0 items-center gap-3 rounded-xl p-1 text-left hover:bg-white/[0.04]" onClick={() => playUnified([s.match!], 0)}>
                     <Artwork src={s.match.artwork} title={s.match.title} size={36} rounded="rounded-lg" />
-                    <span className="min-w-0"><span className="block truncate text-[13px]">{s.match.title}</span><span className="block truncate text-[11.5px] text-white/45">{s.match.artist ?? "Unknown artist"}</span></span>
+                    <span className="min-w-0"><span className="block truncate text-[13px]">{s.match.title}</span><span className="block truncate text-[11.5px] text-white/65">{s.match.artist ?? "Unknown artist"}</span></span>
                     <ProviderBadge t={s.match} />
                   </button>
                 ) : (
-                  <div className="text-[12px] text-white/35">{s.original ? "Creator's original sound — not a released song" : s.checked ? "Not found in your library or on Jamendo" : "Waiting to match"}</div>
+                  <div className="text-[12px] text-white/60">{s.original ? "Creator's original sound — not a released song" : s.checked ? "Not found in your library or on Jamendo" : "Waiting to match"}</div>
                 )}
                 <button className="icon-btn h-8 w-8" aria-label={`Open ${s.name} on TikTok`} title="Open on TikTok" onClick={() => openUrl(s.link)}><ExternalLink className="h-3.5 w-3.5" /></button>
               </div>

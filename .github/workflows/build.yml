@@ -45,6 +45,13 @@ jobs:
         working-directory: src-tauri
         run: cargo test --release -p sonora --lib
 
+      # Real requests to MusicBrainz and the Cover Art Archive. Informative only: an outage there
+      # must not block a build.
+      - name: Live library look-up
+        continue-on-error: true
+        working-directory: src-tauri
+        run: cargo test --release -p sonora --lib live_ -- --ignored --nocapture
+
       - name: Build installer
         shell: bash
         env:

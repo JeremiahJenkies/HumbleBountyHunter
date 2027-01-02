@@ -3,7 +3,8 @@ import { ArrowDownUp, Clock, FolderPlus, Heart, ListMusic, Loader2, Pin, Play, P
 import { open } from "@tauri-apps/plugin-dialog";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { api, on, type Album, type Artist, type Genre, type HistoryEntry, type Playlist, type PlaylistEntry, type ScanProgress, type TrackQuery } from "../lib/api";
-import { EQ_PRESETS, fmtAgo, fmtLong, fmtSpeed, fmtTime, SPEED_PRESETS } from "../lib/format";
+import { groupPlays } from "../lib/history";
+import { count, EQ_PRESETS, fmtAgo, fmtLong, fmtSpeed, fmtTime, SPEED_PRESETS } from "../lib/format";
 import { activeEq } from "../lib/packs";
 import { allPacks } from "../lib/applyPack";
 import { usePlayer } from "../store/player";
@@ -33,7 +34,7 @@ export function ScanBanner() {
       <div className="min-w-0 flex-1">
         <div className="text-[13px] font-medium">
           {p.phase === "discovering" ? `Finding music… ${p.found.toLocaleString()} files` : p.done ? `Scan ${p.phase}` : `Indexing ${p.processed.toLocaleString()} / ${p.found.toLocaleString()}`}
-          <span className="ml-2 text-white/40">{p.added} new · {p.updated} updated · {p.skipped} unchanged{p.failed ? ` · ${p.failed} failed` : ""}</span>
+          <span className="ml-2 text-white/65">{p.added} new · {p.updated} updated · {p.skipped} unchanged{p.failed ? ` · ${p.failed} failed` : ""}</span>
         </div>
         <div className="mt-1.5 h-1 overflow-hidden rounded-full bg-white/[0.08]"><div className="h-full bg-gradient-to-r from-accent to-accent2 transition-all" style={{ width: `${p.done ? 100 : pct}%` }} /></div>
       </div>
@@ -80,7 +81,7 @@ export function LibraryPage() {
   return (
     <div className="flex h-full min-h-0 flex-col">
       <ScanBanner />
-      <PageHeader title="Local Library" subtitle={`${paged.total.toLocaleString()} tracks${debounced ? ` matching “${debounced}”` : ""}`}>
+      <PageHeader title="Songs" subtitle={`${count(paged.total, "song")}${debounced ? ` matching “${debounced}”` : ""}`}>
         <button className="btn" onClick={async () => { const s = await open({ multiple: true, filters: [{ name: "Audio", extensions: ["mp3", "wav", "flac", "aac", "m4a", "ogg", "opus", "aiff", "alac"] }] }); const files = Array.isArray(s) ? s : s ? [s] : []; if (files.length) api.importFiles(files as string[]); }}>
           <Upload className="h-4 w-4" /> Import files
         </button>
@@ -119,7 +120,7 @@ export function LibraryPage() {
             <button key={a.id} onClick={() => go({ name: "library", tab: "tracks", artistId: a.id })} className="rounded-2xl p-3 text-center transition hover:bg-white/[0.05]">
               <Artwork src={a.artwork} title={a.name} size="100%" rounded="rounded-full" className="mx-auto aspect-square" />
               <div className="mt-2 truncate text-[13px] font-semibold">{a.name}</div>
-              <div className="text-[11.5px] text-white/40">{a.trackCount} tracks</div>
+              <div className="text-[11.5px] text-white/65">{count(a.trackCount, "song")}</div>
             </button>
           ))}
         </div>
@@ -129,7 +130,7 @@ export function LibraryPage() {
             <button key={a.id} onClick={() => go({ name: "library", tab: "tracks", albumId: a.id })} className="rounded-2xl p-2.5 text-left transition hover:bg-white/[0.05]">
               <Artwork src={a.artwork} title={a.title} size="100%" rounded="rounded-xl" className="aspect-square shadow-lg" />
               <div className="mt-2 truncate text-[13px] font-semibold">{a.title}</div>
-              <div className="truncate text-[11.5px] text-white/40">{a.artist ?? "Various"}{a.year ? ` · ${a.year}` : ""}</div>
+              <div className="truncate text-[11.5px] text-white/65">{a.artist ?? "Various"}{a.year ? ` · ${a.year}` : ""}</div>
             </button>
           ))}
         </div>
@@ -139,7 +140,7 @@ export function LibraryPage() {
             <button key={g.genre} onClick={() => go({ name: "library", tab: "tracks", genre: g.genre })} className="h-24 rounded-2xl p-4 text-left transition hover:scale-[1.02]"
               style={{ background: `linear-gradient(135deg, hsl(${(i * 47 + 250) % 360} 65% 42% / 0.6), hsl(${(i * 47 + 300) % 360} 70% 28% / 0.4))` }}>
               <div className="font-display text-[16px] font-semibold">{g.genre}</div>
-              <div className="text-[12px] text-white/60">{g.count} tracks</div>
+              <div className="text-[12px] text-white/60">{count(g.count, "song")}</div>
             </button>
           ))}
         </div>
@@ -172,7 +173,7 @@ export function PlaylistsPage() {
   useEffect(() => { api.playlists().then(setLists); }, [v]);
   return (
     <>
-      <PageHeader title="Playlists" subtitle={`${lists.length} playlists`}>
+      <PageHeader title="Playlists" subtitle={lists.length ? count(lists.length, "playlist") : undefined}>
         <button className="btn" onClick={() => useUi.setState({ dialog: { kind: "smartPlaylist" } })}><Wand2 className="h-4 w-4" /> New smart playlist</button>
         <button className="btn-primary" onClick={() => useUi.setState({ dialog: { kind: "newPlaylist" } })}><Plus className="h-4 w-4" /> New playlist</button>
       </PageHeader>
@@ -182,7 +183,7 @@ export function PlaylistsPage() {
             <button key={p.id} onClick={() => go({ name: "playlist", id: p.id })} className="group rounded-2xl p-3 text-left transition hover:bg-white/[0.05]">
               <Mosaic arts={p.artworks} title={p.name} />
               <div className="mt-2.5 flex items-center gap-1.5 truncate font-semibold">{p.pinned && <Pin className="h-3 w-3 text-accent2" />}{p.name}</div>
-              <div className="text-[12px] text-white/45">{p.trackCount} tracks · {fmtLong(p.duration)}</div>
+              <div className="text-[12px] text-white/65">{count(p.trackCount, "song")} · {fmtLong(p.duration)}</div>
             </button>
           ))}
         </div>
@@ -230,8 +231,8 @@ export function PlaylistPage({ id }: { id: number }) {
           ) : (
             <h1 className="cursor-text font-display text-[34px] font-semibold leading-tight tracking-tight" onDoubleClick={() => setRenaming(true)} title="Double-click to rename">{meta.name}</h1>
           )}
-          {meta.description && <p className="mt-1 text-[13px] text-white/55">{meta.description}</p>}
-          <div className="mt-1 text-[12.5px] text-white/45">{meta.rules && <span className="mr-2 rounded-md bg-accent/20 px-1.5 py-px text-[10.5px] font-semibold uppercase text-accent2">Smart · updates itself</span>}{entries.length} tracks · {fmtLong(total)}</div>
+          {meta.description && <p className="mt-1 text-[13px] text-white/[0.72]">{meta.description}</p>}
+          <div className="mt-1 text-[12.5px] text-white/65">{meta.rules && <span className="mr-2 rounded-md bg-accent/20 px-1.5 py-px text-[11.5px] font-semibold uppercase text-accent2">Smart · updates itself</span>}{count(entries.length, "song")} · {fmtLong(total)}</div>
           <div className="mt-4 flex flex-wrap gap-2">
             <button className="btn-primary" disabled={!ids.length} onClick={() => play(ids, 0, 0, { playlistId: id })}><Play className="h-4 w-4" fill="currentColor" /> Play</button>
             <button className="btn" disabled={!ids.length} onClick={() => { const p = usePlayer.getState(); if (!p.shuffle) p.toggleShuffle(); play(ids, Math.floor(Math.random() * ids.length), 0, { playlistId: id }); }}><Shuffle className="h-4 w-4" /> Shuffle</button>
@@ -274,7 +275,7 @@ export function FavouritesPage() {
   const play = usePlayer((s) => s.playTracks);
   return (
     <div className="flex h-full min-h-0 flex-col">
-      <PageHeader title="Favourites" subtitle={`${paged.total} tracks you love`}>
+      <PageHeader title="Favourites" subtitle={paged.total ? `${count(paged.total, "song")} you love` : undefined}>
         <button className="btn-primary" disabled={!paged.total} onClick={async () => play(await api.trackIds(q), 0)}><Play className="h-4 w-4" fill="currentColor" /> Play all</button>
       </PageHeader>
       {paged.total ? (
@@ -289,7 +290,7 @@ export function RecentPage() {
   const v = useUi((s) => s.libraryVersion);
   const play = usePlayer((s) => s.playTracks);
   const cur = usePlayer((s) => s.current?.id);
-  useEffect(() => { api.history(500).then(setHist); }, [v, cur]);
+  useEffect(() => { api.history(1000).then(setHist); }, [v, cur]);
   const groups = useMemo(() => {
     const m = new Map<string, HistoryEntry[]>();
     for (const h of hist) {
@@ -302,20 +303,20 @@ export function RecentPage() {
   }, [hist]);
   return (
     <div className="h-full overflow-y-auto">
-      <PageHeader title="Recently Played" subtitle="Your listening history, with the speed you played each track at.">
+      <PageHeader title="History" subtitle="What you played, and at which speed.">
         <button className="btn" disabled={!hist.length} onClick={async () => { await api.clearHistory(); setHist([]); toast("History cleared"); }}><Trash2 className="h-4 w-4" /> Clear history</button>
       </PageHeader>
       {!hist.length && <Empty icon={<Clock className="h-7 w-7" />} title="No history yet" body="Tracks appear here after you've listened for 30 seconds (or half of a short track)." />}
       {groups.map(([day, items]) => (
         <section key={day} className="mb-6">
           <h2 className="label mb-2 px-2 text-[12px]">{day}</h2>
-          {items.map((h) => (
-            <button key={h.id} onDoubleClick={() => play([h.track.id])} onClick={() => play([h.track.id])} className="group flex w-full items-center gap-3 rounded-xl px-2 py-2 text-left hover:bg-white/[0.045]">
+          {groupPlays(items).map((h) => (
+            <button key={h.key} onClick={() => play([h.track.id])} className="group flex w-full items-center gap-3 rounded-xl px-2 py-2 text-left hover:bg-white/[0.045]">
               <Artwork src={h.track.artwork} title={h.track.title} size={40} rounded="rounded-md" />
-              <div className="min-w-0 flex-1"><div className="truncate text-[13px] font-medium">{h.track.title}</div><div className="truncate text-[12px] text-white/45">{h.track.artist ?? h.track.scUser}</div></div>
-              <span className={`rounded-full px-2 py-0.5 text-[11px] tabular-nums ${h.speed !== 1 ? "bg-accent/15 text-accent2" : "text-white/35"}`}>{fmtSpeed(h.speed)}</span>
-              <span className="w-16 text-right text-[12px] tabular-nums text-white/35">{fmtTime(h.seconds)}</span>
-              <span className="w-24 text-right text-[12px] text-white/35">{fmtAgo(h.playedAt)}</span>
+              <div className="min-w-0 flex-1"><div className="truncate text-[13px] font-medium">{h.track.title}{h.plays > 1 && <span className="ml-2 tabular-nums text-accent2" title={`${h.plays} times in a row`}>×{h.plays}</span>}</div><div className="truncate text-[12px] text-white/65">{h.track.artist ?? h.track.scUser ?? "Unknown artist"}</div></div>
+              <span className={`rounded-full px-2 py-0.5 text-[11.5px] tabular-nums ${h.speed !== 1 ? "bg-accent/15 text-accent2" : "text-white/60"}`}>{fmtSpeed(h.speed)}</span>
+              <span className="w-16 text-right text-[12px] tabular-nums text-white/60">{fmtTime(h.seconds)}</span>
+              <span className="w-24 text-right text-[12px] text-white/60">{fmtAgo(h.playedAt)}</span>
             </button>
           ))}
         </section>

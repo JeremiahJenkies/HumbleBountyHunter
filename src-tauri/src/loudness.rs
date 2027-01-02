@@ -4,6 +4,9 @@
 //!
 //! Polite by design: one thread, at most half of one core (it rests as long as it worked), and
 //! it pauses in Gaming Mode, in Lite mode and while normalisation is switched off.
+//!
+//! The same thread then listens to each song once for its tempo, key, energy and treble limit
+//! (`track_features`), which recommendations and quality badges use.
 
 use std::sync::atomic::Ordering::Relaxed;
 use std::time::{Duration, Instant};
@@ -20,7 +23,50 @@ pub fn spawn(app: AppHandle) {
 }
 
 fn paused(s: &AppState) -> bool {
-    s.gaming.load(Relaxed) || s.setting_bool("liteMode", false) || !s.setting_bool("loudnessAnalysis", true) || !s.engine.params().normalize()
+    resting(s) || !s.engine.params().normalize()
+}
+
+/// No background listening at all right now.
+fn resting(s: &AppState) -> bool {
+    s.gaming.load(Relaxed) || s.setting_bool("liteMode", false) || !s.setting_bool("loudnessAnalysis", true)
+}
+
+/// Analyse a few songs' sound. Returns false when there is nothing left to do.
+fn analyse_some(app: &AppHandle, s: &AppState) -> bool {
+    let batch = match db::features_pending(&s.db.lock(), 6) {
+        Ok(b) => b,
+        Err(e) => {
+            log::warn!("analysis queue: {e}");
+            return false;
+        }
+    };
+    if batch.is_empty() {
+        return false;
+    }
+    let mut stored = false;
+    for (id, path, hash) in batch {
+        if s.quitting.load(Relaxed) || resting(s) {
+            break;
+        }
+        let t = Instant::now();
+        let p = std::path::PathBuf::from(&path);
+        if p.exists() {
+            let f = sonora_engine::features::analyse(&p).unwrap_or_else(|e| {
+                log::info!("analysis: {}: {e}", p.display());
+                None
+            });
+            match db::features_store(&s.db.lock(), id, hash.as_deref(), f.as_ref()) {
+                Ok(()) => stored = true,
+                Err(e) => log::warn!("analysis store: {e}"),
+            }
+        }
+        std::thread::sleep(t.elapsed().min(Duration::from_secs(5)));
+    }
+    if let Ok(p) = db::features_progress(&s.db.lock()) {
+        let _ = app.emit("analysis-progress", p);
+    }
+    // Songs whose files are missing stay in the queue: don't spin on them.
+    stored
 }
 
 fn run(app: AppHandle) {
@@ -32,8 +78,16 @@ fn run(app: AppHandle) {
         if s.quitting.load(Relaxed) {
             return;
         }
-        if paused(&s) {
+        if resting(&s) {
             std::thread::sleep(Duration::from_secs(10));
+            continue;
+        }
+        // Loudness first (it is audible), then what the songs sound like.
+        let waiting = !paused(&s) && db::loudness_pending(&s.db.lock(), 1).is_ok_and(|b| !b.is_empty());
+        if !waiting {
+            if !analyse_some(&app, &s) {
+                std::thread::sleep(Duration::from_secs(30));
+            }
             continue;
         }
         let batch = match db::loudness_pending(&s.db.lock(), 8) {

@@ -52,8 +52,8 @@ pub struct Summary {
     pub altered_speed_share: f64,
     /// Tracks first ever played during this period.
     pub new_discoveries: i64,
-    /// Library tracks in your top genres you didn't play in this period.
-    pub recommended: Vec<TrackRow>,
+    /// Library songs like the ones you play that you didn't play in this period.
+    pub recommended: Vec<crate::recommend::Pick>,
 }
 
 struct Play {
@@ -174,19 +174,9 @@ pub fn summary(c: &Connection, start: i64, end: i64, tz_offset_min: i64) -> AppR
         params![start, end],
         |r| r.get(0),
     )?;
-    // Recommendations: unplayed-in-period library tracks from your top genres, least played first.
+    // Songs that sound like what you play, leaving out everything heard in this period.
     let played: std::collections::HashSet<i64> = plays.iter().map(|p| p.track).collect();
-    for g in s.top_genres.iter().take(3) {
-        let page = db::query_tracks(
-            c,
-            &db::TrackQuery { genre: Some(g.item.clone()), source: Some("local".into()), sort: Some("plays".into()), desc: false, limit: Some(20), ..Default::default() },
-        )?;
-        for t in page.rows {
-            if !played.contains(&t.id) && !s.recommended.iter().any(|r| r.id == t.id) && s.recommended.len() < 12 {
-                s.recommended.push(t);
-            }
-        }
-    }
+    s.recommended = crate::recommend::for_you(c, 12, &played, db::now())?;
     Ok(s)
 }
 
@@ -222,7 +212,7 @@ mod tests {
         assert_eq!(s.days_listened, 4);
         assert_eq!(s.peak_hour, Some(1));
         assert_eq!(s.new_discoveries, 2, "track 1 was first played before the period");
-        assert!(s.recommended.iter().any(|t| t.id == 4), "unplayed Phonk track recommended");
+        assert!(s.recommended.iter().any(|p| p.track.id == 4) && s.recommended.iter().all(|p| ![1, 2, 3].contains(&p.track.id)), "only what wasn't played");
         let empty = summary(&c, start + 30 * day, start + 31 * day, 0).unwrap();
         assert_eq!(empty.plays, 0);
     }

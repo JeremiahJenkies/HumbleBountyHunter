@@ -164,7 +164,7 @@ fn enc_err(e: impl std::fmt::Debug) -> AppError {
     AppError::msg(format!("Encoder error: {e:?}"))
 }
 
-fn encode(src: &Path, out: &Path, format: Format, progress: &mut dyn FnMut(f32) -> bool) -> AppResult<()> {
+pub fn encode(src: &Path, out: &Path, format: Format, progress: &mut dyn FnMut(f32) -> bool) -> AppResult<()> {
     let info = sonora_engine::probe_info(src)?;
     let mut s = Source::open(src)?;
     let rate = s.rate;

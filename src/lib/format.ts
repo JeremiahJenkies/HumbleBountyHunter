@@ -14,6 +14,11 @@ export function fmtLong(s: number): string {
   return h > 0 ? `${h} h ${m} min` : `${m} min`;
 }
 
+/** "1 song", "12 songs". */
+export function count(n: number, one: string, many = `${one}s`): string {
+  return `${n.toLocaleString()} ${n === 1 ? one : many}`;
+}
+
 export function fmtSpeed(x: number): string {
   return `${x.toFixed(2)}x`;
 }

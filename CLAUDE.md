@@ -54,6 +54,8 @@ phase is current before starting work.
 - Spotify: official Web API and Web Playback SDK only. Never process, record, download or mix its
   audio with other sources; always credit it with a link back.
 - Downloads only from sources that permit them (`downloads.rs`); keep refusing streaming sites.
+- "Fix my library" (`fixer.rs`) asks MusicBrainz and the Cover Art Archive: at most one request a
+  second, only when the listener presses the button, and nothing is saved without showing it first.
 
 ## Design
 
@@ -63,6 +65,17 @@ panels, subtle borders, smooth subtle motion. Match existing pages (`.glass`, `.
 
 To make a theme or loading animation, follow `docs/THEMES.md`. Inject theme CSS only through
 `setSheet` (the security policy blocks `<style>` tags).
+
+Navigation is six places with tabs (`src/lib/hubs.ts`). New pages become a tab, not a sidebar item,
+and stay hidden until they have something to show. Text is never fainter than `text-white/60`.
+Floating panels inside the player bar use `.popover` (blur doesn't work inside a blurred parent).
+
+## Sound memory
+
+Every song keeps the sound it was given (`src/lib/songSound.ts`, and `song_sound` in
+`headless.rs` for tray playback). Sound changes the app makes itself go through `quietly()`, or they
+would be remembered as the listener's choice. Recommendations: `recommend.rs` (backend),
+`engine/src/features.rs` (tempo, key, energy, treble limit).
 
 ## Memory
 

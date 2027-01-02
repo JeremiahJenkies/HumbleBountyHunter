@@ -1,39 +1,43 @@
-// Home and Discover.
-import { Clock, Cloud, Compass, FolderPlus, Heart, Play, Shuffle, Sparkles, TrendingUp } from "lucide-react";
+// Home: carry on with the song you were hearing, then picks that explain themselves.
+import { Clock, FolderPlus, Gauge, Heart, Pause, Play, Shuffle, Sparkles, TrendingUp } from "lucide-react";
 import { open } from "@tauri-apps/plugin-dialog";
 import { useEffect, useState, type ReactNode } from "react";
-import { api, type Genre, type HomeData, type Track } from "../lib/api";
-import { fmtLong, fmtSpeed, fmtTime } from "../lib/format";
-import { usePlayer } from "../store/player";
+import { api, type HomeData, type Track } from "../lib/api";
+import { count, fmtLong, fmtSpeed, fmtTime } from "../lib/format";
+import { SNAPS } from "../lib/speed";
+import { heardSpeed, usePlayer } from "../store/player";
 import { useUi } from "../store/ui";
+import { useLivePosition } from "../components/PlayerBar";
+import { WaveSeek } from "../components/Visual";
 import { Artwork, Empty, PageHeader, ScrollRow } from "../components/ui";
 
-export function TrackCard({ t, onPlay }: { t: Track; onPlay: () => void }) {
+export function TrackCard({ t, note, onPlay }: { t: Track; note?: string; onPlay: () => void }) {
   return (
-    <button onClick={onPlay} className="group w-[168px] shrink-0 rounded-2xl p-2.5 text-left transition hover:bg-white/[0.05]">
-      <div className="relative">
-        <Artwork src={t.artwork} title={t.album ?? t.title} size="100%" rounded="rounded-xl" className="aspect-square shadow-lg" />
-        <span className="absolute bottom-2 right-2 grid h-10 w-10 translate-y-2 place-items-center rounded-full bg-gradient-to-br from-accent to-accent2 opacity-0 shadow-glow transition group-hover:translate-y-0 group-hover:opacity-100">
+    <button onClick={onPlay} className="group flex w-[168px] shrink-0 flex-col rounded-2xl p-2.5 text-left transition-colors hover:bg-white/[0.05]">
+      <div className="relative w-full">
+        <Artwork src={t.artwork} title={t.album ?? t.title} size="100%" rounded="rounded-xl" className="shadow-lg" />
+        <span className="absolute bottom-2 right-2 grid h-10 w-10 place-items-center rounded-full bg-white text-ink-900 opacity-0 shadow-lg transition-opacity group-hover:opacity-100 group-focus-visible:opacity-100">
           <Play className="ml-0.5 h-4 w-4" fill="currentColor" />
         </span>
       </div>
-      <div className="mt-2.5 truncate text-[13px] font-semibold">{t.title}</div>
-      <div className="truncate text-[12px] text-white/45">{t.artist ?? t.scUser ?? "Unknown artist"}</div>
+      <div className="mt-2.5 w-full truncate text-[13px] font-semibold">{t.title}</div>
+      <div className="w-full truncate text-[12px] text-white/65">{t.artist ?? t.scUser ?? "Unknown artist"}</div>
+      {note && <div className="mt-1 line-clamp-2 text-[11.5px] leading-snug text-white/60" title={note}>{note}</div>}
     </button>
   );
 }
 
-export function Shelf({ title, icon, tracks, action }: { title: string; icon: ReactNode; tracks: Track[]; action?: ReactNode }) {
+export function Shelf({ title, icon, tracks, notes, action, onPlay }: { title: string; icon: ReactNode; tracks: Track[]; notes?: string[]; action?: ReactNode; onPlay?: (i: number) => void }) {
   const play = usePlayer((s) => s.playTracks);
   if (!tracks.length) return null;
   return (
-    <section className="mb-8">
+    <section className="mb-7">
       <div className="mb-2 flex items-center justify-between px-1">
         <h2 className="section-title flex items-center gap-2"><span className="text-accent2">{icon}</span>{title}</h2>
         {action}
       </div>
       <ScrollRow className="-mx-2.5 flex gap-1 overflow-x-auto pb-2">
-        {tracks.map((t, i) => <TrackCard key={`${t.id}-${i}`} t={t} onPlay={() => play(tracks.map((x) => x.id), i)} />)}
+        {tracks.map((t, i) => <TrackCard key={`${t.id}-${i}`} t={t} note={notes?.[i]} onPlay={() => (onPlay ? onPlay(i) : play(tracks.map((x) => x.id), i))} />)}
       </ScrollRow>
     </section>
   );
@@ -45,11 +49,56 @@ export async function pickFolders() {
   if (paths.length) await api.addFolders(paths as string[]);
 }
 
+async function shuffleAll() {
+  const ids = await api.trackIds({ sort: "title" });
+  const p = usePlayer.getState();
+  if (!p.shuffle) p.toggleShuffle();
+  if (ids.length) p.playTracks(ids, Math.floor(Math.random() * ids.length));
+}
+
+/** The song in hand: cover, waveform and speed in one place. */
+function Continue({ t }: { t: Track }) {
+  const go = useUi((s) => s.go);
+  const playing = usePlayer((s) => s.status.state === "playing");
+  const toggle = usePlayer((s) => s.toggle);
+  const setParams = usePlayer((s) => s.setParams);
+  const speed = usePlayer((s) => s.params.speed);
+  const locked = usePlayer((s) => !!s.info?.locked);
+  const heard = usePlayer(heardSpeed);
+  const dur = usePlayer((s) => s.status.duration ?? s.current?.duration ?? 0);
+  const pos = useLivePosition(15);
+  return (
+    <section className="glass mb-8 flex items-center gap-7 rounded-[26px] p-6" aria-label="Continue listening">
+      <button className="shrink-0" onClick={() => go({ name: "nowplaying" })} aria-label="Open Now Playing">
+        <Artwork src={t.artwork} title={t.album ?? t.title} size={176} rounded="rounded-2xl" className="shadow-2xl" />
+      </button>
+      <div className="min-w-0 flex-1">
+        <div className="flex items-start gap-5">
+          <div className="min-w-0 flex-1">
+            <h1 className="truncate font-display text-[28px] font-semibold leading-tight tracking-tight" title={t.title}>{t.title}</h1>
+            <div className="mt-0.5 truncate text-[14px] text-white/70">{t.artist ?? t.scUser ?? "Unknown artist"}</div>
+          </div>
+          <button className="grid h-14 w-14 shrink-0 place-items-center rounded-full bg-white text-ink-900 shadow-lg transition-transform hover:scale-105 active:scale-95" aria-label={playing ? "Pause" : "Continue playing"} onClick={toggle}>
+            {playing ? <Pause className="h-6 w-6" fill="currentColor" /> : <Play className="ml-1 h-6 w-6" fill="currentColor" />}
+          </button>
+        </div>
+        <div className="mt-3"><WaveSeek trackId={t.id} height={52} /></div>
+        <div className="mt-1 flex items-center justify-between text-[12px] tabular-nums text-white/70"><span>{fmtTime(pos / heard)}</span><span>{fmtTime(dur / heard)}</span></div>
+        <div className="mt-2.5 flex flex-wrap items-center gap-1.5">
+          {SNAPS.map((s) => <button key={s} disabled={locked} aria-pressed={Math.abs(speed - s) < 0.004} className={`chip disabled:opacity-40 ${Math.abs(speed - s) < 0.004 ? "chip-on" : ""}`} onClick={() => setParams({ speed: s })}>{fmtSpeed(s)}</button>)}
+          <button className="btn ml-auto h-8" onClick={shuffleAll}><Shuffle className="h-3.5 w-3.5" /> Shuffle library</button>
+        </div>
+      </div>
+    </section>
+  );
+}
+
 export function HomePage() {
   const [data, setData] = useState<HomeData | null>(null);
   const v = useUi((s) => s.libraryVersion);
   const go = useUi((s) => s.go);
-  const p = usePlayer();
+  const current = usePlayer((s) => s.current);
+  const play = usePlayer((s) => s.playTracks);
   useEffect(() => { api.home().then(setData).catch(() => {}); }, [v]);
   const hour = new Date().getHours();
   const greet = hour < 5 ? "Late night session" : hour < 12 ? "Good morning" : hour < 18 ? "Good afternoon" : "Good evening";
@@ -57,110 +106,33 @@ export function HomePage() {
   if (data && data.stats.tracks === 0 && !data.favourites.length) {
     return (
       <>
-        <PageHeader title={greet} subtitle="Let's build your library." />
-        <Empty icon={<FolderPlus className="h-7 w-7" />} title="Import your music" body="Add folders with MP3, FLAC, WAV, AAC/M4A, OGG or Opus files. HumbleBountyHunter scans them in the background — thousands of tracks are fine." action={<div className="flex gap-2"><button className="btn-primary" onClick={pickFolders}>Add a folder</button><button className="btn" onClick={() => go({ name: "soundcloud" })}><Cloud className="h-4 w-4" /> Explore SoundCloud</button></div>} />
+        <PageHeader title={greet} />
+        <Empty icon={<FolderPlus className="h-7 w-7" />} title="Add your music" body="Choose a folder with MP3, FLAC, WAV, M4A, OGG or Opus files, or get free music to start with."
+          action={<div className="flex gap-2"><button className="btn-primary" onClick={pickFolders}>Add a folder</button><button className="btn" onClick={() => go({ name: "getmusic" })}>Get free music</button></div>} />
       </>
     );
   }
-
+  const sp = data?.forSpeed;
   return (
     <>
-      <div className="glass relative mb-8 overflow-hidden rounded-[28px] p-7">
-        <div className="absolute -right-20 -top-24 h-72 w-72 rounded-full bg-accent/30 blur-[90px]" />
-        <div className="absolute -bottom-24 right-40 h-64 w-64 rounded-full bg-accent2/20 blur-[90px]" />
-        <div className="relative flex flex-wrap items-end justify-between gap-6">
-          <div>
-            <div className="label mb-2">{greet}</div>
-            <h1 className="font-display text-[34px] font-semibold leading-tight tracking-tight">Your music, at <span className="grad-text">your speed.</span></h1>
-            <p className="mt-2 max-w-xl text-[13.5px] text-white/55">
-              {data ? `${data.stats.tracks.toLocaleString()} tracks · ${data.stats.artists} artist${data.stats.artists === 1 ? "" : "s"} · ${fmtLong(data.stats.duration)} of music` : "Loading your library…"}
-            </p>
-            <div className="mt-5 flex flex-wrap gap-2">
-              <button className="btn-primary h-10 px-5" onClick={async () => { const ids = await api.trackIds({ sort: "title" }); if (!p.shuffle) p.toggleShuffle(); p.playTracks(ids, Math.floor(Math.random() * ids.length)); }}>
-                <Shuffle className="h-4 w-4" /> Shuffle library
-              </button>
-              <button className="btn h-10" onClick={() => go({ name: "nowplaying" })}>Now Playing · {fmtSpeed(p.params.speed)}</button>
-            </div>
-          </div>
-          <div className="grid grid-cols-3 gap-2">
-            {[["Speed", fmtSpeed(p.params.speed)], ["Sound", p.params.bypass ? "Original" : p.params.speed === 1 && p.params.semitones === 0 ? "Untouched" : p.params.preservePitch ? "Pitch kept" : "Vinyl"], ["Favourites", String(data?.stats.favourites ?? 0)]].map(([k, val]) => (
-              <div key={k} className="rounded-2xl border border-white/[0.07] bg-white/[0.04] px-4 py-3">
-                <div className="label">{k}</div>
-                <div className="font-display text-[18px] font-semibold">{val}</div>
-              </div>
-            ))}
-          </div>
-        </div>
-      </div>
-
+      {current ? <Continue t={current} /> : (
+        <PageHeader title={greet} subtitle={data ? `${count(data.stats.tracks, "song")}, ${fmtLong(data.stats.duration)} of music` : undefined}>
+          <button className="btn-primary h-10 px-5" onClick={shuffleAll}><Shuffle className="h-4 w-4" /> Shuffle library</button>
+        </PageHeader>
+      )}
       {data && (
         <>
-          <Shelf title="Recently played" icon={<Clock className="h-5 w-5" />} tracks={data.recentlyPlayed} action={<button className="text-[12px] text-white/45 hover:text-white" onClick={() => go({ name: "recent" })}>History</button>} />
-          {data.playlists.length > 0 && (
-            <section className="mb-8">
-              <h2 className="section-title mb-3 px-1">Your playlists</h2>
-              <div className="grid grid-cols-[repeat(auto-fill,minmax(250px,1fr))] gap-2.5">
-                {data.playlists.slice(0, 6).map((pl) => (
-                  <button key={pl.id} onClick={() => go({ name: "playlist", id: pl.id })} className="glass flex items-center gap-3 rounded-2xl p-2.5 text-left transition hover:bg-white/[0.07]">
-                    <Artwork src={pl.artworks[0]} title={pl.name} size={52} />
-                    <div className="min-w-0"><div className="truncate font-semibold">{pl.name}</div><div className="text-[12px] text-white/45">{pl.trackCount} tracks · {fmtTime(pl.duration)}</div></div>
-                  </button>
-                ))}
-              </div>
-            </section>
+          <Shelf title="For you" icon={<Sparkles className="h-5 w-5" />} tracks={data.recommended.map((p) => p.track)} notes={data.recommended.map((p) => p.reason)} />
+          {sp && (
+            <Shelf title={`Would sound good at ${fmtSpeed(sp.speed)}`} icon={<Gauge className="h-5 w-5" />} tracks={sp.picks.map((p) => p.track)} notes={sp.picks.map((p) => p.reason)}
+              onPlay={async (i) => { await play(sp.picks.map((p) => p.track.id), i); usePlayer.getState().setParams({ speed: sp.speed, bypass: false }); }} />
           )}
-          <Shelf title="Recommended from your library" icon={<Sparkles className="h-5 w-5" />} tracks={data.recommended} />
-          <Shelf title="Recently imported" icon={<FolderPlus className="h-5 w-5" />} tracks={data.recentlyAdded} />
-          <Shelf title="Favourites" icon={<Heart className="h-5 w-5" />} tracks={data.favourites} />
+          <Shelf title="Recently played" icon={<Clock className="h-5 w-5" />} tracks={data.recentlyPlayed} action={<button className="text-[12.5px] text-white/70 hover:text-white" onClick={() => go({ name: "recent" })}>See all</button>} />
+          <Shelf title="Just added" icon={<FolderPlus className="h-5 w-5" />} tracks={data.recentlyAdded} />
           <Shelf title="Most played" icon={<TrendingUp className="h-5 w-5" />} tracks={data.mostPlayed} />
-          <section className="glass mb-8 flex items-center justify-between gap-4 rounded-3xl p-5">
-            <div className="flex items-center gap-4">
-              <span className="grid h-12 w-12 place-items-center rounded-2xl bg-orange-500/15 text-orange-300"><Cloud className="h-6 w-6" /></span>
-              <div><div className="font-display text-[16px] font-semibold">Discover on SoundCloud</div><div className="text-[12.5px] text-white/50">Search millions of tracks through the official API, side by side with your library.</div></div>
-            </div>
-            <button className="btn" onClick={() => go({ name: "soundcloud" })}>Open SoundCloud</button>
-          </section>
+          <Shelf title="Favourites" icon={<Heart className="h-5 w-5" />} tracks={data.favourites} />
         </>
       )}
-    </>
-  );
-}
-
-export function DiscoverPage() {
-  const [genres, setGenres] = useState<Genre[]>([]);
-  const [shelves, setShelves] = useState<{ genre: string; tracks: Track[] }[]>([]);
-  const [short, setShort] = useState<Track[]>([]);
-  const [unplayed, setUnplayed] = useState<Track[]>([]);
-  const go = useUi((s) => s.go);
-  const v = useUi((s) => s.libraryVersion);
-  useEffect(() => {
-    api.genres().then(async (g) => {
-      setGenres(g);
-      const top = g.slice(0, 5);
-      setShelves(await Promise.all(top.map(async (x) => ({ genre: x.genre, tracks: (await api.tracks({ genre: x.genre, sort: "plays", desc: true, limit: 16 })).rows }))));
-    });
-    api.tracks({ maxDuration: 180, sort: "added", desc: true, limit: 16 }).then((r) => setShort(r.rows));
-    api.tracks({ sort: "plays", desc: false, limit: 16 }).then((r) => setUnplayed(r.rows.filter((t) => t.playCount === 0)));
-  }, [v]);
-  return (
-    <>
-      <PageHeader title="Discover" subtitle="Explore your library by mood, genre and length." />
-      {genres.length > 0 && (
-        <div className="mb-8 flex flex-wrap gap-2">
-          {genres.slice(0, 24).map((g, i) => (
-            <button key={g.genre} onClick={() => go({ name: "library", tab: "tracks", genre: g.genre })}
-              className="rounded-2xl px-4 py-3 text-left transition hover:scale-[1.02]"
-              style={{ background: `linear-gradient(135deg, hsl(${(i * 47 + 250) % 360} 65% 42% / 0.55), hsl(${(i * 47 + 300) % 360} 70% 30% / 0.35))` }}>
-              <div className="font-display text-[14px] font-semibold">{g.genre}</div>
-              <div className="text-[11.5px] text-white/60">{g.count} tracks</div>
-            </button>
-          ))}
-        </div>
-      )}
-      <Shelf title="Haven't played yet" icon={<Compass className="h-5 w-5" />} tracks={unplayed} />
-      <Shelf title="Quick ones (under 3 minutes)" icon={<Clock className="h-5 w-5" />} tracks={short} />
-      {shelves.map((s) => <Shelf key={s.genre} title={s.genre} icon={<Sparkles className="h-5 w-5" />} tracks={s.tracks} />)}
-      {!genres.length && <Empty icon={<Compass className="h-7 w-7" />} title="Nothing to discover yet" body="Import music with genre tags and HumbleBountyHunter will build shelves here." action={<button className="btn-primary" onClick={pickFolders}>Add a folder</button>} />}
     </>
   );
 }

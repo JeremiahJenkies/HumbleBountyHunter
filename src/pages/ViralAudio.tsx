@@ -3,8 +3,9 @@
 import { AudioLines, Check, Disc3, Heart, Link2, Pause, RotateCcw, Save, Search, Sparkles, Trash2 } from "lucide-react";
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { api, type AudioParams, type Playlist } from "../lib/api";
-import { activeEq, BUILTIN_PACKS, usePackUi, matchPack, PACK_CATEGORIES, snapshotPack, type AudioPack } from "../lib/packs";
-import { applyPack } from "../lib/applyPack";
+import { activeEq, BUILTIN_PACKS, usePackUi, matchPack, PACK_CATEGORIES, PACK_FAMILIES, snapshotPack, type AudioPack } from "../lib/packs";
+import { applyPack as put } from "../lib/applyPack";
+import { startPreview, stopPreview } from "../lib/packPreview";
 import { usePlayer } from "../store/player";
 import { toast, useUi } from "../store/ui";
 import { PageHeader, Slider, Toggle } from "../components/ui";
@@ -39,6 +40,9 @@ function packTags({ params: p, eq }: AudioPack): string[] {
   return t.slice(0, 4);
 }
 
+/** Choose a pack for real: any preview ends first, so your own EQ is what gets kept. */
+const applyPack = (p: AudioPack, intensity = 1) => { stopPreview(); put(p, intensity); };
+
 const pct = (v: number) => `${Math.round(v * 100)}%`;
 const db = (v: number) => `${v > 0 ? "+" : ""}${v.toFixed(1)} dB`;
 
@@ -52,7 +56,7 @@ export function ViralAudioPage() {
   const [q, setQ] = useState("");
   const [saving, setSaving] = useState<string | null>(null);
   const [playlists, setPlaylists] = useState<Playlist[]>([]);
-  useEffect(() => { api.playlists().then(setPlaylists).catch(() => {}); }, []);
+  useEffect(() => { api.playlists().then(setPlaylists).catch(() => {}); return stopPreview; }, []);
 
   const packs = useMemo(() => [...settings.customPacks, ...BUILTIN_PACKS], [settings.customPacks]);
   const matched = matchPack(params, packs);
@@ -69,6 +73,9 @@ export function ViralAudioPage() {
   const groups = filter === "All" && !q
     ? [["Favourites", shown.filter((p) => favs.has(p.id))] as const, ["My packs", shown.filter((p) => p.custom)] as const, ...PACK_CATEGORIES.map((c) => [c, shown.filter((p) => p.category === c && !p.custom)] as const)]
     : [[filter, shown] as const];
+  // Without a search, packs that only differ in strength share one card.
+  const grouped = !q && filter !== "Favourites" && filter !== "My packs";
+  const folded = new Set(PACK_FAMILIES.flatMap((f) => f.steps.slice(1).map(([id]) => id)));
 
   const toggleFav = (id: string) =>
     setSetting("favouritePacks", favs.has(id) ? settings.favouritePacks.filter((x) => x !== id) : [...settings.favouritePacks, id]);
@@ -96,12 +103,12 @@ export function ViralAudioPage() {
 
   return (
     <div className="h-full overflow-y-auto">
-      <PageHeader title="Viral Audio" subtitle="TikTok-style Audio Packs: speed, pitch, tone and effects in one tap. Everything is processed live in the audio engine; your files are never changed.">
+      <PageHeader title="Viral Audio" subtitle="Speed, pitch and effects in one tap. Rest on a pack to hear it first.">
         <button className={`chip gap-1.5 ${params.bypass ? "chip-on" : ""}`} aria-pressed={params.bypass} onClick={() => setParams({ bypass: !params.bypass })}>
           <AudioLines className="h-3.5 w-3.5" /> {params.bypass ? "Hearing original" : "Compare original"}
         </button>
       </PageHeader>
-      {locked && <div className="mb-4 rounded-2xl bg-white/[0.04] p-3 text-[12.5px] text-white/55">This track's licence doesn't allow changes, so packs are bypassed while it plays.</div>}
+      {locked && <div className="mb-4 rounded-2xl bg-white/[0.04] p-3 text-[12.5px] text-white/[0.72]">This track's licence doesn't allow changes, so packs are bypassed while it plays.</div>}
 
       {/* Current pack */}
       <div className="glass relative mb-5 overflow-hidden rounded-3xl p-6">
@@ -109,15 +116,15 @@ export function ViralAudioPage() {
         <div className="relative flex flex-wrap items-center gap-5">
           <div className="grid h-14 w-14 place-items-center rounded-2xl bg-gradient-to-br from-accent to-accent2 shadow-glow"><Sparkles className="h-6 w-6" /></div>
           <div className="min-w-[200px] flex-1">
-            <div className="text-[11px] uppercase tracking-wider text-white/40">{current ? current.category : "No pack"}</div>
+            <div className="text-[11.5px] uppercase tracking-wider text-white/65">{current ? current.category : "No pack"}</div>
             <div className="font-display text-[22px] font-semibold">
               {params.bypass ? "Original Audio" : current ? current.name : "Custom sound"}
-              {edited && <span className="ml-2 align-middle text-[12px] font-normal text-white/40">edited</span>}
+              {edited && <span className="ml-2 align-middle text-[12px] font-normal text-white/65">edited</span>}
             </div>
-            <div className="text-[12.5px] text-white/45">{current?.desc ?? "Pick a pack below, then fine-tune it."}</div>
+            <div className="text-[12.5px] text-white/65">{current?.desc ?? "Pick a pack below, then fine-tune it."}</div>
           </div>
           <div className="w-[240px]">
-            <div className="mb-1 flex justify-between text-[12px] text-white/55"><span>Intensity</span><span className="tabular-nums text-white/85">{pct(intensity)}</span></div>
+            <div className="mb-1 flex justify-between text-[12px] text-white/[0.72]"><span>Intensity</span><span className="tabular-nums text-white/85">{pct(intensity)}</span></div>
             <Slider label="Pack intensity" min={0} max={1.5} step={0.05} value={intensity} onChange={(v) => current && applyPack(current, v)} disabled={!current} />
           </div>
           <div className="flex flex-wrap gap-2">
@@ -147,41 +154,80 @@ export function ViralAudioPage() {
         {["All", "Favourites", "My packs", ...PACK_CATEGORIES].map((c) => (
           <button key={c} className={`chip ${filter === c ? "chip-on" : ""}`} onClick={() => setFilter(c)}>{c}</button>
         ))}
-        <div className="relative ml-auto">
-          <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-white/35" />
+        <label className="ml-auto flex cursor-pointer items-center gap-2 text-[12.5px] text-white/75" title="Rest the pointer on a pack while music plays to hear it">Hear on hover <Toggle label="Hear packs on hover" on={settings.previewPacks} onChange={(x) => { stopPreview(); setSetting("previewPacks", x); }} /></label>
+        <div className="relative">
+          <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-white/60" />
           <input className="input h-9 w-[220px] pl-9" placeholder={`Search ${packs.length} packs`} value={q} onChange={(e) => setQ(e.target.value)} aria-label="Search packs" />
         </div>
       </div>
-      {groups.filter(([, list]) => list.length).map(([title, list]) => (
+      {groups.map(([title, all]) => [title, grouped && title !== "Favourites" && title !== "My packs" ? all.filter((p) => !folded.has(p.id)) : all] as const).filter(([, list]) => list.length).map(([title, list]) => (
         <section key={title} className="mb-6">
-          <h2 className="section-title mb-3">{title} <span className="text-[12px] font-normal text-white/35">{list.length}</span></h2>
+          <h2 className="section-title mb-3">{title} <span className="text-[12px] font-normal text-white/60">{list.length}</span></h2>
           <div className="grid grid-cols-[repeat(auto-fill,minmax(220px,1fr))] gap-3">
             {list.map((p) => {
-              const on = matched === p.id || (packId === p.id && !params.bypass);
-              return (
-                <div key={p.id} role="button" tabIndex={0} onClick={() => applyPack(p)} onKeyDown={(e) => e.key === "Enter" && applyPack(p)}
-                  className={`group relative cursor-pointer rounded-2xl border p-4 transition ${on ? "border-accent/50 bg-accent/15 shadow-glow" : "border-white/[0.07] bg-white/[0.03] hover:-translate-y-0.5 hover:bg-white/[0.06]"}`}>
-                  <div className="flex items-start justify-between gap-2">
-                    <div className="text-[14px] font-semibold">{p.name}</div>
-                    <div className="flex gap-0.5">
-                      {p.custom && <button className="icon-btn h-7 w-7 opacity-0 group-hover:opacity-100" aria-label={`Delete ${p.name}`} onClick={(e) => { e.stopPropagation(); deleteCustom(p.id); }}><Trash2 className="h-3.5 w-3.5" /></button>}
-                      <button className={`icon-btn h-7 w-7 ${favs.has(p.id) ? "text-rose-400" : "opacity-40 group-hover:opacity-100"}`} aria-label={favs.has(p.id) ? `Unfavourite ${p.name}` : `Favourite ${p.name}`} onClick={(e) => { e.stopPropagation(); toggleFav(p.id); }}>
-                        <Heart className="h-3.5 w-3.5" fill={favs.has(p.id) ? "currentColor" : "none"} />
-                      </button>
-                    </div>
-                  </div>
-                  <div className="mt-0.5 text-[12px] leading-snug text-white/45">{p.desc}</div>
-                  <div className="mt-3 flex flex-wrap gap-1">
-                    {packTags(p).map((t) => <span key={t} className="rounded-full bg-white/[0.06] px-2 py-0.5 text-[10.5px] text-white/60">{t}</span>)}
-                  </div>
-                  {Object.values(settings.playlistPacks).includes(p.id) && <Link2 className="absolute bottom-3 right-3 h-3.5 w-3.5 text-accent2" aria-label="Linked to a playlist" />}
-                </div>
-              );
+              const family = grouped && title !== "Favourites" ? PACK_FAMILIES.find((f) => f.steps[0][0] === p.id) : undefined;
+              const common = { packs, chosen: params.bypass ? null : matched ?? packId, favs, toggleFav, preview: settings.previewPacks };
+              return family ? <FamilyCard key={p.id} family={family} {...common} />
+                : <PackCard key={p.id} p={p} {...common} onDelete={p.custom ? () => deleteCustom(p.id) : undefined} linked={Object.values(settings.playlistPacks).includes(p.id)} />;
             })}
           </div>
         </section>
       ))}
-      {!shown.length && <div className="py-10 text-center text-[13px] text-white/40">No packs match.</div>}
+      {!shown.length && <div className="py-10 text-center text-[13px] text-white/65">No packs match.</div>}
+    </div>
+  );
+}
+
+interface CardProps { packs: AudioPack[]; chosen: string | null; favs: Set<string>; toggleFav: (id: string) => void; preview: boolean }
+const cardClass = (on: boolean) => `group relative rounded-2xl border p-4 transition-colors ${on ? "border-accent2/70 bg-accent/20" : "border-white/[0.09] bg-white/[0.035] hover:bg-white/[0.07]"}`;
+const hover = (p: AudioPack, on: boolean) => (on ? { onPointerEnter: () => startPreview(p), onPointerLeave: stopPreview } : {});
+
+function CardTop({ name, p, on, favs, toggleFav, onDelete }: { name: string; p: AudioPack; on: boolean; favs: Set<string>; toggleFav: (id: string) => void; onDelete?: () => void }) {
+  const fav = favs.has(p.id);
+  return (
+    <div className="flex items-start justify-between gap-2">
+      <div className="flex min-w-0 items-center gap-1.5 text-[14px] font-semibold"><span className="truncate">{name}</span>{on && <Check className="h-4 w-4 shrink-0 text-accent2" aria-label="On now" />}</div>
+      <div className="-mr-1.5 -mt-1 flex gap-0.5">
+        {onDelete && <button className="icon-btn h-7 w-7 opacity-0 group-hover:opacity-100 focus-visible:opacity-100" aria-label={`Delete ${p.name}`} onClick={(e) => { e.stopPropagation(); onDelete(); }}><Trash2 className="h-3.5 w-3.5" /></button>}
+        <button className={`icon-btn h-7 w-7 ${fav ? "text-rose-400" : "text-white/60"}`} aria-pressed={fav} aria-label={`Favourite ${p.name}`} onClick={(e) => { e.stopPropagation(); toggleFav(p.id); }}>
+          <Heart className="h-3.5 w-3.5" fill={fav ? "currentColor" : "none"} />
+        </button>
+      </div>
+    </div>
+  );
+}
+const Tags = ({ p }: { p: AudioPack }) => <div className="mt-3 flex flex-wrap gap-1">{packTags(p).map((t) => <span key={t} className="rounded-full bg-white/[0.08] px-2 py-0.5 text-[11.5px] text-white/75">{t}</span>)}</div>;
+
+function PackCard({ p, chosen, favs, toggleFav, preview, onDelete, linked }: CardProps & { p: AudioPack; onDelete?: () => void; linked: boolean }) {
+  const on = chosen === p.id;
+  return (
+    <div role="button" tabIndex={0} aria-pressed={on} onClick={() => applyPack(p)} onKeyDown={(e) => e.key === "Enter" && e.target === e.currentTarget && applyPack(p)} {...hover(p, preview)} className={`cursor-pointer ${cardClass(on)}`}>
+      <CardTop name={p.name} p={p} on={on} favs={favs} toggleFav={toggleFav} onDelete={onDelete} />
+      <div className="mt-0.5 text-[12px] leading-snug text-white/65">{p.desc}</div>
+      <Tags p={p} />
+      {linked && <Link2 className="absolute bottom-3 right-3 h-3.5 w-3.5 text-accent2" aria-label="Linked to a playlist" />}
+    </div>
+  );
+}
+
+/** Packs that are one idea at different strengths: pick the strength on the card. */
+function FamilyCard({ family, packs, chosen, favs, toggleFav, preview }: CardProps & { family: (typeof PACK_FAMILIES)[number] }) {
+  const steps = family.steps.map(([id, label]) => ({ p: packs.find((x) => x.id === id)!, label })).filter((x) => x.p);
+  const active = steps.findIndex((s) => s.p.id === chosen);
+  const [step, setStep] = useState(Math.max(0, active));
+  useEffect(() => { if (active >= 0) setStep(active); }, [active]);
+  const cur = steps[step].p;
+  const on = active >= 0;
+  return (
+    <div role="button" tabIndex={0} aria-pressed={on} onClick={() => applyPack(cur)} onKeyDown={(e) => e.key === "Enter" && e.target === e.currentTarget && applyPack(cur)} {...hover(cur, preview)} className={`cursor-pointer ${cardClass(on)}`}>
+      <CardTop name={family.name} p={cur} on={on} favs={favs} toggleFav={toggleFav} />
+      <div className="mt-0.5 text-[12px] leading-snug text-white/65">{family.desc}</div>
+      <div className="mt-3 flex rounded-full bg-black/30 p-0.5" role="radiogroup" aria-label={`${family.name} strength`} onClick={(e) => e.stopPropagation()}>
+        {steps.map((s, i) => (
+          <button key={s.p.id} role="radio" aria-checked={step === i} title={s.p.desc} className={`h-6 min-w-0 flex-1 truncate rounded-full px-1.5 text-[11.5px] font-medium transition-colors ${step === i ? "bg-white/20 text-white" : "text-white/70 hover:text-white"}`}
+            onPointerEnter={() => preview && startPreview(s.p)} onClick={() => { setStep(i); applyPack(s.p); }}>{s.label}</button>
+        ))}
+      </div>
     </div>
   );
 }
@@ -189,7 +235,7 @@ export function ViralAudioPage() {
 function Ctl({ label, value, children }: { label: string; value: string; children: ReactNode }) {
   return (
     <div>
-      <div className="mb-1 flex justify-between text-[12px] text-white/55"><span>{label}</span><span className="tabular-nums text-white/85">{value}</span></div>
+      <div className="mb-1 flex justify-between text-[12px] text-white/[0.72]"><span>{label}</span><span className="tabular-nums text-white/85">{value}</span></div>
       {children}
     </div>
   );
@@ -210,7 +256,7 @@ function PackEditor({ params: p, setParams }: { params: AudioParams; setParams: 
         <Ctl label="Pitch" value={`${p.semitones > 0 ? "+" : ""}${p.semitones.toFixed(1)} st`}><Slider label="Pitch" min={-12} max={12} step={0.5} value={p.semitones} onChange={(v) => setParams({ semitones: v })} /></Ctl>
         <Ctl label="Reverb" value={pct(p.reverbMix)}><Slider label="Reverb" min={0} max={1} step={0.01} value={p.reverbMix} onChange={(v) => setParams({ reverbMix: v })} /></Ctl>
         <div className="flex items-center justify-between">
-          <div><div className="text-[12.5px] font-medium">Keep original key</div><div className="text-[11px] text-white/40">Off: pitch follows speed</div></div>
+          <div><div className="text-[12.5px] font-medium">Keep original key</div><div className="text-[11.5px] text-white/65">Off: pitch follows speed</div></div>
           <Toggle label="Preserve pitch" on={p.preservePitch} onChange={(v) => setParams({ preservePitch: v })} />
         </div>
         <Ctl label="Bass" value={db(p.bassDb)}><Slider label="Bass" min={-12} max={12} step={0.5} value={p.bassDb} onChange={(v) => setParams({ bassDb: v })} /></Ctl>
@@ -226,7 +272,7 @@ function PackEditor({ params: p, setParams }: { params: AudioParams; setParams: 
           <div className="flex items-center justify-between"><span className="text-[12.5px] font-medium">Ping-pong echo</span><Toggle label="Ping-pong" on={p.delayPingPong > 0.5} onChange={(v) => setParams({ delayPingPong: v ? 1 : 0 })} /></div>
 
           <div className="col-span-2">
-            <div className="mb-1.5 text-[12px] text-white/55">Modulation</div>
+            <div className="mb-1.5 text-[12px] text-white/[0.72]">Modulation</div>
             <div className="flex gap-1.5">{["Off", "Chorus", "Flanger", "Tremolo"].map((m, i) => <button key={m} className={`chip ${Math.round(p.modKind) === i ? "chip-on" : ""}`} onClick={() => setParams({ modKind: i })}>{m}</button>)}</div>
           </div>
           <Ctl label="Mod speed" value={`${p.modRate.toFixed(2)} Hz`}><Slider label="Modulation speed" min={0} max={1} step={0.005} value={logHz(p.modRate, 0.05, 10)} onChange={(v) => setParams({ modRate: Math.round(0.05 * Math.pow(200, v) * 100) / 100 })} /></Ctl>
@@ -247,7 +293,7 @@ function PackEditor({ params: p, setParams }: { params: AudioParams; setParams: 
           <Ctl label="Muffle (low-pass)" value={p.lowpassHz >= 19000 ? "Off" : `${Math.round(p.lowpassHz)} Hz`}><Slider label="Low-pass" min={0} max={1} step={0.005} value={logHz(p.lowpassHz, 200, 20000)} onChange={(v) => setParams({ lowpassHz: v > 0.985 ? 20000 : Math.round(200 * Math.pow(100, v)) })} /></Ctl>
           <Ctl label="Thin (high-pass)" value={p.highpassHz <= 25 ? "Off" : `${Math.round(p.highpassHz)} Hz`}><Slider label="High-pass" min={0} max={1} step={0.005} value={logHz(p.highpassHz, 20, 2000)} onChange={(v) => setParams({ highpassHz: v < 0.015 ? 20 : Math.round(20 * Math.pow(100, v)) })} /></Ctl>
           <div className="flex items-center justify-between gap-2">
-            <div><div className="text-[12.5px] font-medium">Tape stop on pause</div><div className="text-[11px] text-white/40">Pausing winds down like a tape deck</div></div>
+            <div><div className="text-[12.5px] font-medium">Tape stop on pause</div><div className="text-[11.5px] text-white/65">Pausing winds down like a tape deck</div></div>
             <Toggle label="Tape stop on pause" on={p.tapeStopOnPause > 0.5} onChange={(v) => setParams({ tapeStopOnPause: v ? 1 : 0 })} />
           </div>
           <Ctl label="Tape stop length" value={`${p.tapeStopSecs.toFixed(1)} s`}>
@@ -258,7 +304,7 @@ function PackEditor({ params: p, setParams }: { params: AudioParams; setParams: 
           </Ctl>
         </div>
       )}
-      <div className="mt-4 flex items-center gap-2 text-[11.5px] text-white/35"><Disc3 className="h-3.5 w-3.5" /> Effects are bypassed on tracks whose licence forbids changes and whenever Original Audio is on.</div>
+      <div className="mt-4 flex items-center gap-2 text-[11.5px] text-white/60"><Disc3 className="h-3.5 w-3.5" /> Effects are bypassed on tracks whose licence forbids changes and whenever Original Audio is on.</div>
     </div>
   );
 }

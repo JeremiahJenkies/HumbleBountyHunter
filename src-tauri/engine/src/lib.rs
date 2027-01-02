@@ -14,6 +14,7 @@
 
 mod analysis;
 mod decoder;
+pub mod features;
 pub mod dsp;
 mod lean;
 mod fx;
@@ -243,6 +244,12 @@ impl Controller {
         let secs = secs.max(0.0);
         let _ = self.ctl_tx.send(Ctl::Seek { gen, secs });
         let _ = self.dec_tx.send(DecCmd::Seek { gen, secs });
+    }
+
+    /// Repeat `from..to` seconds of `track` without a gap (A–B loop), or stop repeating. Audio
+    /// already decoded ahead isn't affected, so seek to A after setting one.
+    pub fn set_loop(&self, ab: Option<(u64, f64, f64)>) {
+        let _ = self.dec_tx.send(DecCmd::Loop(ab));
     }
 
     pub fn play(&self) {

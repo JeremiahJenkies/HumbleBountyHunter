@@ -133,16 +133,17 @@ export function triplet(hex: string): string {
 }
 
 /** Put a theme (or none) on the page. Runs after the normal appearance settings. */
-export function applyTheme(t: HbhTheme | null, lite: boolean) {
+export function applyTheme(t: HbhTheme | null, lite: boolean, tweaked: ReadonlySet<string> = new Set()) {
   const r = document.documentElement;
   const set = (k: string, v: string | null | undefined) => (v ? r.style.setProperty(k, v) : undefined);
-  if (t?.colors?.background) set("--bg", t.colors.background); else r.style.removeProperty("--bg");
+  const own = (...keys: string[]) => keys.some((k) => tweaked.has(k));
+  if (t?.colors?.background && !own("theme")) set("--bg", t.colors.background); else r.style.removeProperty("--bg");
   if (t) {
-    set("--accent", t.colors?.accent && triplet(t.colors.accent));
-    set("--accent2", t.colors?.accent2 && triplet(t.colors.accent2));
-    if (t.glass?.blur != null && !lite) set("--glass-blur", `${t.glass.blur}px`);
-    if (t.glass?.opacity != null) set("--panel-alpha", String(t.glass.opacity));
-    if (t.corners) r.dataset.corners = t.corners;
+    if (!own("accent", "customAccent")) set("--accent", t.colors?.accent && triplet(t.colors.accent));
+    if (!own("accent", "customAccent2")) set("--accent2", t.colors?.accent2 && triplet(t.colors.accent2));
+    if (t.glass?.blur != null && !lite && !own("glassBlur")) set("--glass-blur", `${t.glass.blur}px`);
+    if (t.glass?.opacity != null && !own("panelOpacity")) set("--panel-alpha", String(t.glass.opacity));
+    if (t.corners && !own("corners")) r.dataset.corners = t.corners;
   }
   setSheet("theme", t?.css);
 }

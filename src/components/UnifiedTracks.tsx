@@ -20,7 +20,7 @@ export function LicenceBadge({ t }: { t: UnifiedTrack }) {
   const fixed = t.licence.derivatives !== true;
   return (
     <span title={fixed ? "This licence doesn't allow changes: it plays exactly as published (no speed, pitch or effects)." : "Licence allows HumbleBountyHunter's speed, pitch and effects."}
-      className="inline-flex items-center gap-1 rounded-md bg-white/[0.05] px-1.5 py-px text-[10.5px] text-white/50">
+      className="inline-flex items-center gap-1 rounded-md bg-white/[0.05] px-1.5 py-px text-[11.5px] text-white/70">
       {fixed && <Lock className="h-2.5 w-2.5" />}{t.licence.label}
     </span>
   );
@@ -56,9 +56,9 @@ export function TrackShelf({ tracks }: { tracks: UnifiedTrack[] }) {
             <div className="absolute left-2 top-2"><ProviderBadge t={t} /></div>
           </div>
           <div className="mt-2 truncate text-[13px] font-semibold" title={t.title}>{t.title}</div>
-          <div className="truncate text-[12px] text-white/50">{t.artist ?? "Unknown artist"}</div>
+          <div className="truncate text-[12px] text-white/70">{t.artist ?? "Unknown artist"}</div>
           {t.sourceUrl && t.providerId !== "local" && (
-            <button className="mt-0.5 flex w-full items-center gap-1 text-left text-[10.5px] text-white/35 hover:text-white/70" onClick={() => openUrl(t.sourceUrl!)} title={t.attribution ?? undefined}>
+            <button className="mt-0.5 flex w-full items-center gap-1 text-left text-[11.5px] text-white/60 hover:text-white/70" onClick={() => openUrl(t.sourceUrl!)} title={t.attribution ?? undefined}>
               <span className="truncate">{t.licence.derivatives !== true && <Lock className="mr-0.5 inline h-2.5 w-2.5" />}{t.licence.label} · {t.providerName}</span> <ExternalLink className="h-2.5 w-2.5 shrink-0" />
             </button>
           )}
@@ -82,17 +82,17 @@ export function UnifiedRows({ tracks }: { tracks: UnifiedTrack[] }) {
             <Artwork src={t.artwork} title={t.title} size={44} rounded="rounded-lg" />
             <div className="min-w-0">
               <div className={`truncate text-[13.5px] font-medium ${on ? "text-accent2" : ""}`}>{t.title}</div>
-              <div className="truncate text-[12px] text-white/50">
+              <div className="truncate text-[12px] text-white/70">
                 {t.artist ?? "Unknown artist"}
-                {t.alsoOn.length > 0 && <span className="ml-2 text-[11px] text-white/30" title={t.alsoOn.join(", ")}>also on {t.alsoOn.length} other source{t.alsoOn.length > 1 ? "s" : ""}</span>}
+                {t.alsoOn.length > 0 && <span className="ml-2 text-[11.5px] text-white/60" title={t.alsoOn.join(", ")}>also on {t.alsoOn.length} other source{t.alsoOn.length > 1 ? "s" : ""}</span>}
               </div>
             </div>
-            <div className="min-w-0 truncate text-[12px] text-white/45">{[t.album, t.genre].filter(Boolean).join(" · ") || "—"}</div>
+            <div className="min-w-0 truncate text-[12px] text-white/65">{[t.album, t.genre].filter(Boolean).join(" · ") || "—"}</div>
             <div className="flex items-center gap-1.5">
               <ProviderBadge t={t} />
               <LicenceBadge t={t} />
             </div>
-            <div className="text-right text-[12px] tabular-nums text-white/45">{t.duration ? fmtTime(t.duration) : "—"}</div>
+            <div className="text-right text-[12px] tabular-nums text-white/65">{t.duration ? fmtTime(t.duration) : "—"}</div>
             <div className="flex justify-end gap-0.5 opacity-0 transition group-hover:opacity-100">
               {canPlay(t) && <button className="icon-btn h-8 w-8" aria-label={`Play ${t.title}`} onClick={() => play(tracks, i)}><Play className="h-3.5 w-3.5" fill="currentColor" /></button>}
               {canPlay(t) && <button className="icon-btn h-8 w-8" aria-label={`Queue ${t.title}`} onClick={() => enqueue(t)}><ListPlus className="h-3.5 w-3.5" /></button>}

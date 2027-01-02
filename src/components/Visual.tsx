@@ -180,13 +180,13 @@ export function BandMeters() {
     <div className="grid grid-cols-[auto_1fr] items-center gap-x-3 gap-y-2.5">
       {(["bass", "mid", "treble"] as const).map((k) => (
         <div key={k} className="contents">
-          <span className="w-12 text-[11.5px] capitalize text-white/45">{k}</span>
+          <span className="w-12 text-[11.5px] capitalize text-white/65">{k}</span>
           <div className="h-1.5 overflow-hidden rounded-full bg-white/[0.07]">
             <div className="h-full rounded-full bg-gradient-to-r from-accent to-accent2" style={{ width: `${Math.round(v[k] * 100)}%` }} />
           </div>
         </div>
       ))}
-      <span className="text-[11.5px] text-white/45">Beat</span>
+      <span className="text-[11.5px] text-white/65">Beat</span>
       <span className={`h-2.5 w-2.5 rounded-full transition ${v.beat ? "bg-accent2 shadow-[0_0_12px_rgb(var(--accent2))]" : "bg-white/10"}`} />
     </div>
   );

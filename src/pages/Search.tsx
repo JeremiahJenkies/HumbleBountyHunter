@@ -61,11 +61,11 @@ export function SearchPage({ initial }: { initial?: string }) {
 
   return (
     <div className="h-full overflow-y-auto">
-      <PageHeader title={q ? `Results for “${q}”` : "Search everywhere"} subtitle="Your library, SoundCloud and Jamendo in one place. The same recording found on several sources is shown once." />
+      <PageHeader title={q ? `Results for “${q}”` : "Search"} subtitle={searchable.filter((p) => p.connected).length > 1 ? "Across every source you have connected. A song found in several places is shown once." : undefined} />
       <div className="mb-4 flex flex-wrap items-center gap-2">
         {(["tracks", "artists", "albums"] as const).map((k) => <button key={k} className={`chip capitalize ${kind === k ? "chip-on" : ""}`} onClick={() => setKind(k)}>{k}</button>)}
-        <div className="mx-2 h-5 w-px bg-white/10" />
-        {searchable.map((p) => (
+        {searchable.filter((p) => p.connected).length > 1 && <div className="mx-2 h-5 w-px bg-white/10" />}
+        {searchable.filter((p) => p.connected).length > 1 && searchable.filter((p) => p.connected).map((p) => (
           <button key={p.id} className={`chip ${active.includes(p.id) ? "chip-on" : ""} ${p.connected ? "" : "opacity-45"}`} disabled={!p.connected}
             title={p.connected ? `Search ${p.name}` : `${p.name} needs ${p.needs}`} onClick={() => toggleProvider(p.id)}>{p.name}</button>
         ))}
@@ -76,7 +76,7 @@ export function SearchPage({ initial }: { initial?: string }) {
             <option value="newest">Jamendo: newest</option>
           </select>
         )}
-        {loading && <Loader2 className="ml-2 h-4 w-4 animate-spin text-white/40" />}
+        {loading && <Loader2 className="ml-2 h-4 w-4 animate-spin text-white/65" />}
       </div>
       <div className="mb-6 flex flex-wrap gap-1.5">
         {GENRES.map((g) => <button key={g} className={`chip h-7 text-[12px] ${genre === g ? "chip-on" : ""}`} onClick={() => setGenre(genre === g ? null : g)}>{g}</button>)}
@@ -97,7 +97,7 @@ export function SearchPage({ initial }: { initial?: string }) {
               <button key={e.id} className="group text-left" onClick={() => e.url && openUrl(e.url)} title={e.url ? `Open on Jamendo` : undefined}>
                 <Artwork src={e.image} title={e.name} size="100%" rounded={kind === "artists" ? "rounded-full" : "rounded-2xl"} className="aspect-square" />
                 <div className="mt-2 truncate text-[13px] font-semibold">{e.name}</div>
-                <div className="flex items-center gap-1 truncate text-[11.5px] text-white/45">{e.artist ?? "Jamendo"} {e.url && <ExternalLink className="h-3 w-3" />}</div>
+                <div className="flex items-center gap-1 truncate text-[11.5px] text-white/65">{e.artist ?? "Jamendo"} {e.url && <ExternalLink className="h-3 w-3" />}</div>
               </button>
             ))}
           </div>
@@ -106,8 +106,8 @@ export function SearchPage({ initial }: { initial?: string }) {
       {res && res.more.length > 0 && (
         <div className="my-6 flex justify-center"><button className="btn" onClick={loadMore} disabled={loading}>Load more</button></div>
       )}
-      {res?.tracks.some((t) => t.providerId === "jamendo") && <div className="mt-4 text-[11px] text-white/30">Jamendo results: music by its creators, provided by Jamendo (jamendo.com), under each track's Creative Commons licence.</div>}
-      {q && <button className="mt-6 text-[12px] text-white/40 hover:text-white/70" onClick={() => go({ name: "library", tab: "tracks" })}>Only search my library instead →</button>}
+      {res?.tracks.some((t) => t.providerId === "jamendo") && <div className="mt-4 text-[11.5px] text-white/60">Jamendo results: music by its creators, provided by Jamendo (jamendo.com), under each track's Creative Commons licence.</div>}
+      {q && <button className="mt-6 text-[12px] text-white/65 hover:text-white/70" onClick={() => go({ name: "library", tab: "tracks" })}>Only search my library instead →</button>}
     </div>
   );
 }

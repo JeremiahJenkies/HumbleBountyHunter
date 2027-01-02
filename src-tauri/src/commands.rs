@@ -65,7 +65,9 @@ pub struct HomeData {
     recently_played: Vec<db::TrackRow>,
     most_played: Vec<db::TrackRow>,
     recently_added: Vec<db::TrackRow>,
-    recommended: Vec<db::TrackRow>,
+    recommended: Vec<crate::recommend::Pick>,
+    /// Songs to try at the speed you like most.
+    for_speed: Option<crate::recommend::SpeedPicks>,
     favourites: Vec<db::TrackRow>,
     playlists: Vec<db::PlaylistRow>,
     stats: db::Stats,
@@ -78,7 +80,8 @@ pub fn library_home(s: S) -> AppResult<HomeData> {
         recently_played: db::recently_played(&c, 12)?,
         most_played: db::most_played(&c, 10)?,
         recently_added: db::recently_added(&c, 12)?,
-        recommended: db::recommended(&c, 12)?,
+        recommended: crate::recommend::for_you(&c, 12, &Default::default(), db::now())?,
+        for_speed: crate::recommend::for_speed(&c, 12, db::now())?,
         favourites: db::query_tracks(&c, &TrackQuery { favourites_only: true, sort: Some("added".into()), desc: true, limit: Some(12), ..Default::default() })?.rows,
         playlists: db::playlists(&c)?,
         stats: db::stats(&c)?,
@@ -134,6 +137,88 @@ pub fn library_duplicates(s: S) -> AppResult<Vec<db::DuplicateGroup>> {
 }
 
 /// Remove database entries whose files were deleted or moved.
+/// Merge copies of a song into `keep`. Returns how many entries were folded in.
+#[tauri::command]
+pub fn library_merge(s: S, keep: i64, others: Vec<i64>) -> AppResult<usize> {
+    db::merge_tracks(&s.db.lock(), keep, &others)
+}
+
+#[tauri::command]
+pub fn library_hidden(s: S) -> AppResult<i64> {
+    db::hidden_count(&s.db.lock())
+}
+
+/// Bring merged copies back (they return with the scan this starts).
+#[tauri::command]
+pub fn library_unhide(app: AppHandle, s: S) -> AppResult<usize> {
+    let (n, folders) = {
+        let c = s.db.lock();
+        (db::unhide_all(&c)?, db::folders(&c)?)
+    };
+    drop(s);
+    start_scan(&app, folders.into_iter().map(|f| (f.id, PathBuf::from(f.path))).collect(), vec![], false);
+    Ok(n)
+}
+
+#[tauri::command]
+pub fn library_record_skip(s: S, track_id: i64) -> AppResult<()> {
+    db::record_skip(&s.db.lock(), track_id)
+}
+
+#[tauri::command]
+pub fn library_fix_candidates(s: S) -> AppResult<Vec<crate::fixer::Candidate>> {
+    crate::fixer::candidates(&s.db.lock())
+}
+
+/// Look one song up on MusicBrainz (only ever called from the Fix my library button).
+#[tauri::command]
+pub async fn library_fix_lookup(s: S<'_>, id: i64) -> AppResult<Option<crate::fixer::Match>> {
+    let t = db::get_track(&s.db.lock(), id)?.ok_or_else(|| AppError::msg("track not found"))?;
+    crate::fixer::look_up(&t).await
+}
+
+/// Save the chosen fixes. Files are only changed when `write_to_file` is on.
+#[tauri::command]
+pub async fn library_fix_apply(s: S<'_>, fix: crate::fixer::Fix, write_to_file: bool) -> AppResult<()> {
+    let cover = match &fix.cover {
+        Some(u) => Some(crate::fixer::fetch_cover(u, &s.art_dir).await?),
+        None => None,
+    };
+    let path = {
+        let c = s.db.lock();
+        db::edit_track(&c, fix.id, &fix.edit)?;
+        if let Some(p) = &cover {
+            db::set_artwork(&c, fix.id, p)?;
+        }
+        db::get_track(&c, fix.id)?.and_then(|t| t.path)
+    };
+    if let Some(p) = path.filter(|_| write_to_file) {
+        library::write_tags(Path::new(&p), &fix.edit)?;
+    }
+    Ok(())
+}
+
+/// (songs analysed for recommendations, all songs)
+#[tauri::command]
+pub fn library_analysis(s: S) -> AppResult<(i64, i64)> {
+    db::features_progress(&s.db.lock())
+}
+
+#[tauri::command]
+pub fn song_sound_get(s: S, track_id: i64) -> AppResult<Option<Value>> {
+    db::song_sound(&s.db.lock(), track_id)
+}
+
+#[tauri::command]
+pub fn song_sound_set(s: S, track_id: i64, sound: Option<Value>) -> AppResult<()> {
+    db::set_song_sound(&s.db.lock(), track_id, sound.as_ref())
+}
+
+#[tauri::command]
+pub fn song_sounds_clear(s: S) -> AppResult<usize> {
+    db::clear_song_sounds(&s.db.lock())
+}
+
 #[tauri::command]
 pub fn library_missing(s: S, remove: bool) -> AppResult<usize> {
     let c = s.db.lock();
@@ -578,6 +663,37 @@ pub fn player_seek(s: S, secs: f64) {
     s.engine.seek(secs);
 }
 
+/// Repeat part of the song without a gap (A–B loop), or play on.
+#[tauri::command]
+pub fn player_set_loop(s: S, track_id: i64, range: Option<(f64, f64)>) {
+    s.engine.set_loop(range.map(|(a, b)| (track_id as u64, a, b)));
+    if let Some((a, b)) = range {
+        // Audio decoded ahead may already be past B: start again from inside the loop.
+        let pos = s.engine.status().position;
+        s.engine.seek(if pos > a && pos < b { pos } else { a });
+    }
+}
+
+/// Save part of a song as a file, with the sound that is on. Your own files only.
+#[tauri::command]
+pub async fn clip_export(app: AppHandle, s: S<'_>, track_id: i64, start: f64, end: f64, path: String, format: crate::convert::Format) -> AppResult<()> {
+    let t = db::get_track(&s.db.lock(), track_id)?.filter(|t| t.source == "local").ok_or_else(|| AppError::msg("Clips can only be made from your own files."))?;
+    let src = PathBuf::from(t.path.ok_or_else(|| AppError::msg("track has no file"))?);
+    let out = PathBuf::from(path);
+    if out == src {
+        return Err(AppError::msg("Choose another name: that would replace the song itself."));
+    }
+    let Value::Object(sound) = params_json(&s) else { unreachable!() };
+    let (loudness, tmp) = (crate::loudness::for_track(&s, track_id), s.cache_dir.join("clips"));
+    tauri::async_runtime::spawn_blocking(move || {
+        crate::clip::export(&src, start, end, &sound, loudness, &out, format, &tmp, &mut |p| {
+            let _ = app.emit("clip-progress", p);
+        })
+    })
+    .await
+    .map_err(|e| AppError::msg(e.to_string()))?
+}
+
 /// Queue the following track for gapless playback (local files only).
 #[tauri::command]
 pub fn player_set_next(s: S, track_id: Option<i64>) -> AppResult<bool> {
@@ -601,22 +717,7 @@ pub fn player_status(s: S) -> StatusPayload {
 }
 
 pub fn apply_param(s: &AppState, key: &str, v: &Value) {
-    let p = s.engine.params();
-    match key {
-        "eq" => {
-            if let Some(a) = v.as_array() {
-                for (i, x) in a.iter().take(10).enumerate() {
-                    p.set_eq_band(i, x.as_f64().unwrap_or(0.0) as f32);
-                }
-            }
-        }
-        // Every scalar (numbers and switches) goes through the engine's single name mapping.
-        _ => {
-            if let Some(n) = v.as_f64().or_else(|| v.as_bool().map(|b| if b { 1.0 } else { 0.0 })) {
-                p.set_by_name(key, n);
-            }
-        }
-    }
+    crate::clip::set(s.engine.params(), key, v);
 }
 
 pub fn params_json(s: &AppState) -> Value {
@@ -1473,11 +1574,17 @@ pub async fn discover_sections(s: S<'_>) -> AppResult<Value> {
     // Recommended For You: your most-listened genres, from your library and (if set up) Jamendo.
     {
         let c = s.db.lock();
-        let mut tracks: Vec<UnifiedTrack> = vec![];
-        for g in &genres {
-            if let Ok(rows) = db::query_tracks(&c, &TrackQuery { genre: Some(g.clone()), source: Some("local".into()), sort: Some("plays".into()), desc: false, limit: Some(8), ..Default::default() }) {
-                tracks.extend(rows.rows.iter().filter(|t| t.play_count == 0).map(local_view));
-            }
+        let now = db::now();
+        let mut tracks: Vec<UnifiedTrack> = crate::recommend::for_you(&c, 16, &Default::default(), now).unwrap_or_default().iter().map(|p| local_view(&p.track)).collect();
+        if let Ok(Some(sp)) = crate::recommend::for_speed(&c, 16, now) {
+            sections.push(DiscoverSection {
+                id: "for-speed".into(),
+                title: format!("Would sound good at {:.2}x", sp.speed),
+                subtitle: "Like the songs you already play at that speed".into(),
+                provider: "local".into(),
+                tracks: sp.picks.iter().map(|p| local_view(&p.track)).collect(),
+                error: None,
+            });
         }
         drop(c);
         let mut err = None;
@@ -1487,12 +1594,8 @@ pub async fn discover_sections(s: S<'_>) -> AppResult<Value> {
             None => {}
         }
         attach_library_ids(&s, &mut tracks);
-        let subtitle = if genres.is_empty() {
-            "Listen to a few tracks and HumbleBountyHunter will learn what you like".to_string()
-        } else {
-            format!("Because you listen to {}", genres.join(", "))
-        };
-        sections.push(DiscoverSection { id: "for-you".into(), title: "Recommended For You".into(), subtitle, provider: "mixed".into(), tracks: providers::dedupe(tracks), error: err });
+        let subtitle = "By tempo, key and energy, and by what you replay and skip".to_string();
+        sections.insert(0, DiscoverSection { id: "for-you".into(), title: "Recommended For You".into(), subtitle, provider: "mixed".into(), tracks: providers::dedupe(tracks), error: err });
     }
     {
         let c = s.db.lock();
@@ -1802,8 +1905,8 @@ pub fn convert_start(app: AppHandle, s: S, paths: Vec<String>, format: crate::co
 }
 
 #[tauri::command]
-pub async fn archive_search(q: String, page: u32) -> AppResult<Value> {
-    crate::downloads::archive_search(&q, page).await
+pub async fn archive_search(q: String, page: u32, genre: Option<String>, explicit: Option<bool>) -> AppResult<Value> {
+    crate::downloads::archive_search(&q, page, genre.as_deref(), explicit.unwrap_or(false)).await
 }
 
 #[tauri::command]

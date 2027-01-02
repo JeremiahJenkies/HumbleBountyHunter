@@ -1,6 +1,6 @@
 // Theme gallery in Settings → Appearance: pick, import, paste, export and preview themes.
 import { ClipboardPaste, Copy, Download, Eye, Trash2, Upload } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { BUILTIN_THEMES, parseTheme, THEME_GUIDE, type HbhTheme, type LoaderSpec } from "../lib/theme";
 import { activeLoader, toast, useUi } from "../store/ui";
@@ -25,7 +25,7 @@ function Preview({ spec, onDone }: { spec: LoaderSpec; onDone: () => void }) {
   return createPortal(<div className="fixed inset-0 z-[190] bg-black/70" onClick={onDone}><Loader spec={spec} leaving={leaving} /></div>, document.body);
 }
 
-export function ThemeGallery() {
+export function ThemeGallery({ children }: { children?: ReactNode }) {
   const { settings: s, setSetting } = useUi();
   const fileIn = useRef<HTMLInputElement>(null);
   const [paste, setPaste] = useState<string | null>(null);
@@ -51,7 +51,7 @@ export function ThemeGallery() {
         <div className="h-16" style={{ background: `linear-gradient(120deg, ${t.colors?.accent ?? "#8b5cf6"}, ${t.colors?.accent2 ?? "#38bdf8"} 70%), ${t.colors?.background ?? "#0b0c12"}`, boxShadow: `inset 0 -34px 30px -12px ${t.colors?.background ?? "#0b0c12"}` }} />
         <div className="px-3 py-2">
           <div className="truncate text-[13px] font-semibold">{t.name}</div>
-          <div className="truncate text-[11px] text-white/45">{s.themeName === id ? "On. Click to turn off" : own ? t.author ?? "Yours" : "Built in"}</div>
+          <div className="truncate text-[11.5px] text-white/65">{s.themeName === id ? (s.themeTweaks.length ? "On, with your changes" : "On. Click to turn off") : own ? t.author ?? "Yours" : "Built in"}</div>
         </div>
       </button>
       <div className="absolute right-1.5 top-1.5 flex gap-1 opacity-0 transition focus-within:opacity-100 group-hover:opacity-100">
@@ -74,24 +74,25 @@ export function ThemeGallery() {
       onDragOver={(e) => { e.preventDefault(); setOver(true); }} onDragLeave={() => setOver(false)}
       onDrop={(e) => { e.preventDefault(); setOver(false); addFiles(e.dataTransfer.files); }}>
       <div className="flex flex-wrap items-center gap-2">
-        <h2 className="section-title mr-auto">Themes</h2>
+        <h2 className="section-title mr-auto">Theme</h2>
         <button className="btn h-8" onClick={() => copy(THEME_GUIDE, "Copied. Paste it to Claude and say what you want your theme to look like.")}><Copy className="h-3.5 w-3.5" /> Instructions for Claude</button>
         <button className="btn h-8" onClick={() => { setPaste(""); setError(null); }}><ClipboardPaste className="h-3.5 w-3.5" /> Paste</button>
         <button className="btn-primary h-8" onClick={() => fileIn.current?.click()}><Upload className="h-3.5 w-3.5" /> Import file</button>
         <input ref={fileIn} type="file" accept=".json,.css" multiple hidden onChange={(e) => { addFiles([...(e.target.files ?? [])]); e.target.value = ""; }} />
       </div>
-      <p className="mt-1 text-[12.5px] text-white/45">Colours, CSS and a loading animation in one file. Import a theme file or a plain .css file, or ask Claude to make one: copy the instructions, paste the answer back here.</p>
+      <p className="mt-1 text-[12.5px] text-white/65">Colours, CSS and a loading animation in one file. Import a theme file or a plain .css file, or ask Claude to make one: copy the instructions, paste the answer back here.</p>
       <div className="mt-4 grid grid-cols-[repeat(auto-fill,minmax(150px,1fr))] gap-3">
         {s.customThemes.map((t) => card(t, `my:${t.name}`, true))}
         {BUILTIN_THEMES.map((t) => card(t, t.name, false))}
       </div>
       <div className="mt-5 flex flex-wrap items-center justify-between gap-3 border-t border-white/[0.06] pt-4">
-        <div><div className="text-[13.5px] font-medium">Loading animation</div><div className="mt-0.5 text-[12px] text-white/45">Shown while the app opens.</div></div>
+        <div><div className="text-[13.5px] font-medium">Loading animation</div><div className="mt-0.5 text-[12px] text-white/65">Shown while the app opens.</div></div>
         <div className="flex flex-wrap items-center gap-1.5">
           {LOADERS.map((l) => <button key={l.id} className={`chip ${s.loader === l.id ? "chip-on" : ""}`} onClick={() => setSetting("loader", l.id)}>{l.label}</button>)}
           <button className="icon-btn h-8 w-8" aria-label="Preview loading animation" title="Preview" onClick={() => setPreview(activeLoader(s))}><Eye className="h-4 w-4" /></button>
         </div>
       </div>
+      {children && <div className="mt-5 border-t border-white/[0.08] pt-4">{children}</div>}
       <Modal open={paste !== null} onClose={() => setPaste(null)} title="Paste a theme" width={600}>
         <textarea autoFocus className="input h-64 resize-none py-3 font-mono text-[12px]" aria-label="Theme JSON or CSS" placeholder={'{ "hbhTheme": 1, "name": "My theme", … }   or plain CSS'} value={paste ?? ""} onChange={(e) => { setPaste(e.target.value); setError(null); }} spellCheck={false} />
         {error && <p className="mt-2 text-[12.5px] text-rose-300" role="alert">{error}</p>}

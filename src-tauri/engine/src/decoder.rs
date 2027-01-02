@@ -30,6 +30,8 @@ pub(crate) struct Chunk {
     pub duration: Option<f64>,
     /// Measured integrated loudness of the track (LUFS), when known in advance.
     pub loudness: Option<f32>,
+    /// An A–B loop jumped back: this chunk starts at this track position (seconds).
+    pub jumped_to: Option<f64>,
 }
 
 /// Effect buffers made here for the audio thread, which never allocates or frees them itself.
@@ -43,7 +45,34 @@ pub(crate) enum DecCmd {
     SetNext(Option<(u64, PathBuf, Option<f32>)>),
     Seek { gen: u64, secs: f64 },
     Stop { gen: u64 },
+    /// Repeat [from, to) seconds of a track without a gap (None = play on).
+    Loop(Option<(u64, f64, f64)>),
     Shutdown,
+}
+
+/// Raised-cosine fade at each side of the loop point, so the join never clicks.
+const JOIN_MS: f64 = 4.0;
+
+/// An A–B loop in source frames.
+fn loop_frames(l: Option<(u64, f64, f64)>, a: &Active) -> Option<(u64, u64)> {
+    let (track, from, to) = l?;
+    let f = |s: f64| (s.max(0.0) * a.src.rate as f64).round() as u64;
+    (track == a.track && f(to) > f(from) + a.src.rate as u64 / 10).then(|| (f(from), f(to)))
+}
+
+/// Fade the frames of `data` (starting at source frame `head`) that touch the loop's ends.
+fn soften_join(data: &mut [f32], head: u64, (from, to): (u64, u64), rate: u32, fade_in: bool) {
+    let n = (rate as f64 * JOIN_MS / 1000.0).max(1.0);
+    let curve = |x: f64| (0.5 - 0.5 * (std::f64::consts::PI * x.clamp(0.0, 1.0)).cos()) as f32;
+    for (i, f) in data.chunks_exact_mut(2).enumerate() {
+        let at = head + i as u64;
+        let mut g = if at < to { curve((to - at) as f64 / n) } else { 1.0 };
+        if fade_in && at >= from {
+            g *= curve((at - from) as f64 / n);
+        }
+        f[0] *= g;
+        f[1] *= g;
+    }
 }
 
 struct Active {
@@ -92,6 +121,10 @@ fn run(
     // queue holds only audio and no slack.
     let mut carry: Vec<f32> = Vec::new();
     let mut ended = false;
+    // Source frame that `carry` starts at, the A–B loop, and where a jump just landed.
+    let mut head = 0u64;
+    let mut ab: Option<(u64, f64, f64)> = None;
+    let mut jumped: Option<f64> = None;
 
     loop {
         // Effect buffers the audio thread asked for, or no longer needs.
@@ -106,6 +139,7 @@ fn run(
             if let Some(a) = active.as_mut() {
                 let mut data = take_buf(&recycle_rx);
                 let mut failed = None;
+                let looped = loop_frames(ab, a).filter(|(_, to)| head <= *to);
                 while !ended && carry.len() < CHUNK_FRAMES * 2 {
                     match a.src.read(&mut carry) {
                         Ok(Read::Data) => {}
@@ -116,16 +150,33 @@ fn run(
                         }
                     }
                 }
-                let n = carry.len().min(CHUNK_FRAMES * 2);
+                let mut n = carry.len().min(CHUNK_FRAMES * 2);
+                if let Some((_, to)) = looped {
+                    n = n.min((to - head) as usize * 2);
+                }
                 data.extend_from_slice(&carry[..n]);
                 carry.drain(..n);
+                if let Some(l) = looped {
+                    soften_join(&mut data, head, l, a.src.rate, jumped.is_some());
+                }
+                head += n as u64 / 2;
                 let (rate, track, loudness, duration) = (a.src.rate, a.track, a.loudness, a.src.duration_secs());
                 if let Some(e) = failed {
                     let _ = events.try_send(EngineEvent::Error { track: Some(a.track), message: e.to_string() });
                 }
                 let finished = ended && carry.is_empty();
+                let turn = looped.filter(|(from, to)| head > *from && (head >= *to || finished));
                 if !data.is_empty() {
-                    pending = Some(Chunk { gen, track, rate, data, eof: false, duration, loudness });
+                    pending = Some(Chunk { gen, track, rate, data, eof: false, duration, loudness, jumped_to: jumped.take() });
+                }
+                if let Some((from, _)) = turn.filter(|_| a.src.seek(turn.map_or(0, |t| t.0)).is_ok()) {
+                    // The end of an A–B loop: carry on from A within the same stream.
+                    carry.clear();
+                    ended = false;
+                    head = from;
+                    jumped = Some(from as f64 / rate as f64);
+                } else if pending.is_some() {
+                    // Hand over what there is first.
                 } else if finished && next.is_none() && chunk_tx.len() > (rate as usize / 4).div_ceil(CHUNK_FRAMES) + 1 {
                     // Everything is decoded but still being heard: a next song queued in these
                     // last seconds can still follow without a gap.
@@ -143,8 +194,9 @@ fn run(
                             None
                         }
                     });
+                    head = 0;
                     if opened.is_none() {
-                        pending = Some(Chunk { gen, track, rate, data, eof: true, duration, loudness });
+                        pending = Some(Chunk { gen, track, rate, data: Vec::new(), eof: true, duration, loudness, jumped_to: None });
                     }
                     active = opened;
                 }
@@ -203,11 +255,15 @@ fn run(
                 carry.clear();
                 ended = false;
                 active = None;
+                head = 0;
+                jumped = None;
+                ab = ab.filter(|(t, ..)| *t == track);
                 match Source::open(&path) {
                     Ok(mut src) => {
                         if start_secs > 0.0 {
                             let f = (start_secs * src.rate as f64) as u64;
                             let _ = src.seek(f);
+                            head = f;
                         }
                         last = Some((track, path.clone(), loudness));
                         active = Some(Active { src, track, path, loudness });
@@ -218,7 +274,7 @@ fn run(
                             message: e.to_string(),
                         });
                         // Tell the renderer this load produced nothing.
-                        pending = Some(Chunk { gen, track, rate: 48_000, data: Vec::new(), eof: true, duration: None, loudness: None });
+                        pending = Some(Chunk { gen, track, rate: 48_000, data: Vec::new(), eof: true, duration: None, loudness: None, jumped_to: None });
                     }
                 }
             }
@@ -235,8 +291,10 @@ fn run(
                         }
                     }
                 }
+                jumped = None;
                 if let Some(a) = active.as_mut() {
                     let f = (secs.max(0.0) * a.src.rate as f64) as u64;
+                    head = f;
                     if let Err(e) = a.src.seek(f) {
                         // Some streams can't seek: reopen and decode forward instead.
                         log::warn!("seek failed ({e}), reopening");
@@ -262,6 +320,7 @@ fn run(
                 ended = false;
                 active = None;
             }
+            DecCmd::Loop(l) => ab = l,
             DecCmd::Shutdown => return,
         }
     }
