@@ -6,7 +6,7 @@ import { BUILTIN_PACKS, usePackUi } from "./lib/packs";
 import { EQ_PRESETS, fmtSpeed } from "./lib/format";
 import { usePlayer } from "./store/player";
 import { useUpdates } from "./store/updates";
-import { applyAppearance, artBackgroundOn, coverAccentOn, useUi, type Route } from "./store/ui";
+import { applyAppearance, artBackgroundOn, coverAccentOn, orbsOn, useUi, type Route } from "./store/ui";
 import { accentsFrom } from "./lib/colour";
 import { soundChosen } from "./lib/songSound";
 import { HubTabs, Sidebar, TitleBar } from "./components/Chrome";
@@ -14,6 +14,7 @@ import { PlayerBar } from "./components/PlayerBar";
 import { Dialogs, MiniPlayer, QueuePanel } from "./components/Overlays";
 import { Toasts } from "./components/ui";
 import { Glow } from "./components/Glow";
+import { Scene } from "./components/Scene";
 import { markLoop } from "./components/LoopClip";
 import { Loader } from "./components/Loader";
 import { Welcome } from "./components/Welcome";
@@ -182,6 +183,15 @@ function settleIn() {
     if (s.themeName && s.background === "artwork" && !s.themeTweaks.includes("background")) setSetting("themeTweaks", [...useUi.getState().settings.themeTweaks, "background"]);
     if (done.length && s.appMode) toast(`New in 0.7: ${done.join(", ")}. You can change any of it in Settings.`, "info", 9000);
   }
+  if (!useUi.getState().settings.tuned08) {
+    setSetting("tuned08", true);
+    // The new look for everyone once. Lite mode keeps its plain background.
+    const now = useUi.getState().settings;
+    if (!orbsOn(now) && !now.liteMode) {
+      setSetting("background", "orbs"); // counts as a choice on top of a theme, so its colours stay
+      if (now.appMode) toast("New look: orbs in the colours of your music. Settings → Appearance → Background changes it back.", "info", 8000);
+    }
+  }
   // Shortcuts another program holds can't work here: say so once instead of failing silently.
   api.shortcuts().then((c) => {
     const taken = c.enabled ? Object.keys(c.errors ?? {}) : [];
@@ -237,9 +247,10 @@ function MainApp() {
     <div className="app-bg relative flex h-full flex-col overflow-clip">
       {!asked && <Welcome />}
       <ArtBackground />
+      <OrbBackground />
       <DiscordBridge />
       <TitleBar />
-      <div className="relative flex min-h-0 flex-1 gap-3 px-3">
+      <div className="relative mt-3.5 flex min-h-0 flex-1 gap-3.5 px-3.5">
         <Sidebar />
         <main className="app-sheet app-main flex min-w-0 flex-1 flex-col overflow-hidden">
           <HubTabs />
@@ -277,6 +288,21 @@ function ArtBackground() {
   const src = thumbSrc(art, 96);
   if (!on || !src) return null;
   return <Glow src={src} className="app-art-bg" />;
+}
+
+/** "Orbs" background, in the accent colours in use (the cover's, a theme's or your own). */
+function OrbBackground() {
+  const settings = useUi((s) => s.settings), cover = useUi((s) => s.cover);
+  const on = orbsOn(settings);
+  const [look, setLook] = useState<{ a: string; b: string; bg: string } | null>(null);
+  useEffect(() => {
+    if (!on) { setLook(null); return; }
+    const c = getComputedStyle(document.documentElement);
+    const next = { a: c.getPropertyValue("--accent").trim(), b: c.getPropertyValue("--accent2").trim(), bg: c.getPropertyValue("--bg").trim() };
+    setLook((l) => (l && l.a === next.a && l.b === next.b && l.bg === next.bg ? l : next));
+  }, [on, settings, cover]);
+  if (!on || !look) return null;
+  return <Scene accent={look.a} accent2={look.b} bg={look.bg} blur={settings.glassBlur} zoom={settings.fontScale} />;
 }
 
 /** Keeps Discord Rich Presence in step with playback (only sends when something changes). */

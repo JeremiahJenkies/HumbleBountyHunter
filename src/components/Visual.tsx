@@ -239,13 +239,14 @@ export function WaveSeek({ trackId, height = 72 }: { trackId: number | null; hei
       ctx.clearRect(0, 0, W, H);
       const grad = ctx.createLinearGradient(0, 0, W, 0);
       grad.addColorStop(0, `rgb(${a1.join(",")})`);
+      grad.addColorStop(0.5, "rgb(255,120,210)");
       grad.addColorStop(1, `rgb(${a2.join(",")})`);
       for (let i = 0; i < n; i++) {
         const v = p[Math.floor((i * p.length) / n)];
         const h = Math.max(2 * dpr, v * H * 0.9);
         const x = i * bw;
         const played = i / n < prog;
-        ctx.fillStyle = played ? grad : hover != null && i / n < hover ? "rgba(255,255,255,0.32)" : "rgba(255,255,255,0.16)";
+        ctx.fillStyle = played ? grad : hover != null && i / n < hover ? "rgba(255,255,255,0.45)" : "rgba(255,255,255,0.26)";
         roundRect(ctx, x + bw * 0.18, (H - h) / 2, bw * 0.64, h, Math.min(bw * 0.32, 3 * dpr));
         ctx.fill();
       }

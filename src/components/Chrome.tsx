@@ -45,8 +45,8 @@ export function TitleBar() {
   }, []);
 
   return (
-    <header className="drag relative z-30 flex h-14 shrink-0 items-center gap-4 pl-5 pr-2" onDoubleClick={() => win?.toggleMaximize()}>
-      <div className="flex w-[212px] items-center gap-2.5">
+    <header className="app-sheet app-top drag mx-3.5 mt-3 flex h-[54px] shrink-0 items-center gap-4 pl-4 pr-2" onDoubleClick={() => win?.toggleMaximize()}>
+      <div className="flex w-[206px] shrink-0 items-center gap-2.5">
         <Logo />
         <span className="font-display text-[15px] font-semibold tracking-tight text-white/90">Humble<span className="grad-text">BountyHunter</span></span>
       </div>

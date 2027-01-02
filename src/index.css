@@ -56,9 +56,15 @@
 :root[data-detail="on"] .app-sheet { backdrop-filter: blur(var(--glass-blur)) saturate(140%); }
 /* Edges catch the light: white from the top left, the accent at the bottom right. Inset shadows
    follow the corners and, unlike a masked gradient, cost nothing while things move on top. */
-.app-sheet, .edge { box-shadow: inset 1.2px 1.2px 0.5px rgb(255 255 255 / 0.26), inset -1px -1px 0.5px rgb(var(--accent2) / 0.3), inset 0 0 0 1px rgb(255 255 255 / 0.07), 0 30px 60px -34px rgb(0 0 0 / 0.9) !important; }
+.app-sheet, .edge { box-shadow: inset 1.5px 1.5px 1px rgb(255 255 255 / 0.5), inset -1.2px -1.2px 1px rgb(255 255 255 / 0.2), inset 0 0 0 1px rgb(255 255 255 / 0.13), inset 0 22px 34px -30px rgb(255 255 255 / 0.5), 0 24px 50px -22px rgb(4 2 20 / 0.75) !important; }
 .edge { position: relative; }
+/* Orb scene: the window shows it sharp, each sheet shows the blurred copy at the same spot. */
+.scene { position: absolute; inset: 0; background-size: 100% 100%; pointer-events: none; }
+:root[data-frost="on"] .app-sheet::before { background: linear-gradient(180deg, rgb(11 8 30 / var(--veil)), rgb(11 8 30 / var(--veil))), var(--frost) 0 0 / var(--frost-size) no-repeat fixed; }
+:root { --veil: 0.5; }
+:root[data-frost="on"] .app-sheet { background: linear-gradient(150deg, rgb(255 255 255 / 0.16), rgb(255 255 255 / 0.03) 30%, transparent 60%, rgb(255 255 255 / 0.05)); }
 .app-bar { z-index: 20; }
+.app-top { z-index: 30; border-radius: 20px; }
 .app-bar::before { background: linear-gradient(180deg, rgb(20 21 34 / 0.82), rgb(10 11 19 / 0.9)); }
 .app-art-bg { position: absolute; left: -4%; top: -4%; width: 108%; height: 108%; opacity: 0.3; pointer-events: none; }
 
@@ -96,67 +102,81 @@ input, textarea, [contenteditable] { user-select: text; }
 ::-webkit-scrollbar-track { background: transparent; }
 
 @layer components {
-  /* A pane lying on a sheet. No live blur: what is behind it is already smooth. */
+  /* A pane lying on a sheet: a diagonal sheen and a lit upper edge. No live blur, as what is behind
+     it is already blurred. */
   .glass {
     background:
-      radial-gradient(120% 90% at 0% 0%, rgb(255 255 255 / calc(0.085 * var(--panel-alpha))), transparent 55%),
-      linear-gradient(180deg, rgb(255 255 255 / calc(0.05 * var(--panel-alpha))), rgb(255 255 255 / calc(0.022 * var(--panel-alpha))));
-    border: 1px solid rgb(255 255 255 / 0.09);
-    box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.16), inset 0 -1px 0 rgb(var(--accent2) / 0.07), 0 18px 40px -26px rgb(0 0 0 / 0.9);
+      linear-gradient(118deg, rgb(255 255 255 / calc(0.17 * var(--panel-alpha))) 0%, rgb(255 255 255 / calc(0.055 * var(--panel-alpha))) 24%, rgb(255 255 255 / calc(0.03 * var(--panel-alpha))) 60%, rgb(255 255 255 / calc(0.085 * var(--panel-alpha))) 100%);
+    border: 1px solid rgb(255 255 255 / 0.17);
+    box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.38), inset 1px 0 0 rgb(255 255 255 / 0.12), 0 16px 34px -22px rgb(4 2 20 / 0.85);
   }
   /* Floats over the page, so here the blur is real. */
   .glass-strong {
-    background: linear-gradient(170deg, rgb(34 36 56 / calc(0.74 * var(--panel-alpha) + 0.1)), rgb(13 14 24 / calc(0.84 * var(--panel-alpha) + 0.08)));
-    border: 1px solid rgb(255 255 255 / 0.13);
+    background: linear-gradient(150deg, rgb(74 66 118 / calc(0.58 * var(--panel-alpha) + 0.08)), rgb(20 15 48 / calc(0.72 * var(--panel-alpha) + 0.08)) 45%);
+    border: 1px solid rgb(255 255 255 / 0.28);
     box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.2), 0 30px 70px -20px rgb(0 0 0 / 0.85);
     backdrop-filter: blur(calc(var(--glass-blur) + 6px)) saturate(160%);
   }
   /* Small panels over the page: nearly solid, because blur doesn't work inside the blurred player bar. */
-  .popover { background: linear-gradient(170deg, rgb(31 33 51 / 0.985), rgb(15 16 27 / 0.985)); border: 1px solid rgb(255 255 255 / 0.14); box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.18), 0 28px 70px -14px rgb(0 0 0 / 0.9), 0 0 50px -24px rgb(var(--accent) / 0.8); animation: rise 0.16s ease-out; }
+  .popover { background: linear-gradient(150deg, rgb(70 60 116 / 0.97), rgb(27 21 58 / 0.975) 38%, rgb(20 16 46 / 0.975)); border: 1px solid rgb(255 255 255 / 0.3); box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.18), 0 28px 70px -14px rgb(0 0 0 / 0.9), 0 0 50px -24px rgb(var(--accent) / 0.8); animation: rise 0.16s ease-out; }
   .hairline { border-color: rgba(255,255,255,0.07); }
   .btn {
     @apply inline-flex items-center justify-center gap-2 rounded-xl px-3.5 h-9 text-[13px] font-medium
-           text-white/90 hover:text-white border border-white/[0.11]
-           focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/60 disabled:opacity-40 disabled:pointer-events-none;
-    background: linear-gradient(180deg, rgb(255 255 255 / 0.11), rgb(255 255 255 / 0.045));
-    box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.14);
-    transition: background-color 0.15s, border-color 0.15s, color 0.15s, transform 0.12s;
+           text-white hover:text-white border border-white/20
+           focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/70 disabled:opacity-40 disabled:pointer-events-none;
+    background: linear-gradient(180deg, rgb(255 255 255 / 0.24), rgb(255 255 255 / 0.07) 52%, rgb(255 255 255 / 0.13));
+    box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.5), 0 6px 16px -10px rgb(4 2 20 / 0.9);
+    transition: background-color 0.15s, border-color 0.15s, transform 0.12s;
   }
-  .btn:hover { background-color: rgb(255 255 255 / 0.07); border-color: rgb(255 255 255 / 0.22); }
+  .btn:hover { background-color: rgb(255 255 255 / 0.12); border-color: rgb(255 255 255 / 0.42); }
   .btn:active, .chip:active { transform: scale(0.97); }
-  .btn-primary {
-    @apply btn text-white;
-    border-color: rgb(255 255 255 / 0.28);
-    background: linear-gradient(180deg, rgb(255 255 255 / 0.28), transparent 46%), linear-gradient(120deg, rgb(var(--accent)), rgb(var(--accent2)));
-    box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.45), 0 10px 28px -12px rgb(var(--accent) / 0.95);
-    text-shadow: 0 1px 2px rgb(0 0 0 / 0.35);
+  /* Gloss: a bright upper half with a soft edge, colour below, light bouncing off the bottom. */
+  .btn-primary, .chip-on {
+    color: #fff;
+    border-color: rgb(255 255 255 / 0.5);
+    background:
+      linear-gradient(180deg, rgb(255 255 255 / 0.5), rgb(255 255 255 / 0.1) 46%, transparent 52%, rgb(255 255 255 / 0.16)),
+      linear-gradient(100deg, rgb(var(--accent)), rgb(var(--accent2)));
+    text-shadow: 0 1px 3px rgb(0 0 0 / 0.55);
   }
-  .btn-primary:hover { background-color: transparent; border-color: rgb(255 255 255 / 0.5); }
-  /* The one button everything leads to. */
+  .btn-primary { @apply btn; color: #fff; border-color: rgb(255 255 255 / 0.5); text-shadow: 0 1px 3px rgb(0 0 0 / 0.55);
+    background:
+      linear-gradient(180deg, rgb(255 255 255 / 0.5), rgb(255 255 255 / 0.1) 46%, transparent 52%, rgb(255 255 255 / 0.16)),
+      linear-gradient(100deg, rgb(var(--accent)), rgb(var(--accent2)));
+    box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.8), 0 10px 30px -10px rgb(var(--accent) / 1); }
+  .btn-primary:hover { background-color: transparent; border-color: #fff; }
+  /* The play orb: a glass marble with both accents swirling in it. */
   .play-btn {
-    @apply grid place-items-center rounded-full text-ink-900;
-    background: radial-gradient(circle at 32% 22%, #fff, #e9ebfb 55%, #c6cbef);
-    box-shadow: 0 0 0 1px rgb(255 255 255 / 0.6), 0 0 0 5px rgb(var(--accent) / 0.22), 0 8px 30px -6px rgb(var(--accent) / 0.9);
+    @apply relative grid place-items-center rounded-full text-white;
+    background:
+      radial-gradient(58% 40% at 42% 17%, rgb(255 255 255 / 0.95), rgb(255 255 255 / 0.25) 60%, transparent 72%),
+      radial-gradient(70% 60% at 60% 104%, rgb(255 255 255 / 0.5), transparent 62%),
+      conic-gradient(from 200deg at 50% 52%, rgb(var(--accent)), rgb(255 105 200), rgb(var(--accent2)), rgb(var(--accent)));
+    box-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.55), inset 0 -6px 14px -4px rgb(20 6 60 / 0.5), 0 0 0 5px rgb(255 255 255 / 0.13), 0 10px 34px -6px rgb(var(--accent) / 1);
     transition: transform 0.14s;
   }
-  .play-btn:hover { transform: scale(1.06); }
+  .play-btn > svg { filter: drop-shadow(0 1px 2px rgb(20 4 60 / 0.75)); }
+  .play-btn:hover { transform: scale(1.07); }
   .play-btn:active { transform: scale(0.95); }
   .icon-btn {
     @apply inline-flex items-center justify-center rounded-full w-9 h-9 text-white/75 hover:text-white hover:bg-white/[0.1]
            transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/60 disabled:opacity-30;
   }
-  .icon-on { @apply text-white; background: linear-gradient(135deg, rgb(var(--accent) / 0.55), rgb(var(--accent2) / 0.4)); box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.3); }
+  .icon-on { @apply text-white; background: linear-gradient(180deg, rgb(255 255 255 / 0.4), transparent 55%), linear-gradient(135deg, rgb(var(--accent) / 0.85), rgb(var(--accent2) / 0.75)); box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.6), 0 4px 16px -5px rgb(var(--accent)); }
   .chip {
-    @apply inline-flex items-center gap-1.5 rounded-full px-3 h-7 text-[12px] font-medium border border-white/[0.11]
-           text-white/80 hover:text-white hover:border-white/25 whitespace-nowrap disabled:opacity-40;
-    background: linear-gradient(180deg, rgb(255 255 255 / 0.085), rgb(255 255 255 / 0.03));
+    @apply inline-flex items-center gap-1.5 rounded-full px-3 h-7 text-[12px] font-medium border border-white/20
+           text-white/90 hover:text-white hover:border-white/45 whitespace-nowrap disabled:opacity-40;
+    background: linear-gradient(180deg, rgb(255 255 255 / 0.2), rgb(255 255 255 / 0.06) 55%, rgb(255 255 255 / 0.1));
+    box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.3);
     transition: border-color 0.15s, color 0.15s, transform 0.12s;
   }
-  .chip:focus-visible { @apply outline-none ring-2 ring-accent/60; }
-  .chip-on { @apply text-white; border-color: rgb(255 255 255 / 0.35); background: linear-gradient(180deg, rgb(255 255 255 / 0.25), transparent 50%), linear-gradient(120deg, rgb(var(--accent) / 0.95), rgb(var(--accent2) / 0.85)); text-shadow: 0 1px 2px rgb(0 0 0 / 0.35); }
+  .chip:focus-visible { @apply outline-none ring-2 ring-white/70; }
+  .chip.chip-on { border-color: rgb(255 255 255 / 0.55); background:
+      linear-gradient(180deg, rgb(255 255 255 / 0.45), rgb(255 255 255 / 0.08) 48%, transparent 54%, rgb(255 255 255 / 0.14)),
+      linear-gradient(100deg, rgb(var(--accent)), rgb(var(--accent2))); box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.7), 0 5px 18px -7px rgb(var(--accent)); }
   .row-btn { @apply flex w-full items-center gap-3 rounded-xl px-2 py-1.5 text-left transition-colors hover:bg-white/[0.07]; }
   .input {
-    @apply h-10 w-full rounded-xl bg-black/25 border border-white/[0.12] px-3.5 text-[13.5px] text-white placeholder:text-white/60
+    @apply h-10 w-full rounded-xl bg-black/25 border border-white/20 px-3.5 text-[13.5px] text-white placeholder:text-white/60
            focus:outline-none focus:border-accent2/70 focus:bg-black/35 transition-colors;
     box-shadow: inset 0 1px 4px rgb(0 0 0 / 0.35);
   }
@@ -172,20 +192,25 @@ input, textarea, [contenteditable] { user-select: text; }
 /* ---- Places (sidebar) and pages (tabs) ---- */
 .nav-item { position: relative; display: flex; height: 46px; align-items: center; gap: 13px; border-radius: 15px; padding: 0 10px; font-size: 14px; font-weight: 500; color: rgb(255 255 255 / 0.74); transition: color 0.15s, background-color 0.15s; }
 .nav-item:hover { color: #fff; background-color: rgb(255 255 255 / 0.055); }
-.nav-item > i { display: grid; place-items: center; width: 30px; height: 30px; border-radius: 10px; background: rgb(255 255 255 / 0.06); box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.1); }
-.nav-item.on { color: #fff; background: linear-gradient(100deg, rgb(var(--accent) / 0.42), rgb(var(--accent2) / 0.12)); box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.24), inset 0 0 0 1px rgb(255 255 255 / 0.09); }
-.nav-item.on > i { background: linear-gradient(135deg, rgb(var(--accent)), rgb(var(--accent2))); box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.5), 0 4px 16px -3px rgb(var(--accent) / 0.9); }
+.nav-item > i { position: relative; display: grid; place-items: center; width: 32px; height: 32px; border-radius: 11px; color: #fff; background: linear-gradient(180deg, rgb(255 255 255 / 0.3), rgb(255 255 255 / 0.07) 52%, rgb(255 255 255 / 0.14)); box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.55), inset 0 0 0 1px rgb(255 255 255 / 0.12); }
+.nav-item.on { color: #fff; background: linear-gradient(180deg, rgb(255 255 255 / 0.26), rgb(255 255 255 / 0.08) 55%, rgb(255 255 255 / 0.14)); box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.55), inset 0 0 0 1px rgb(255 255 255 / 0.16), 0 10px 24px -16px rgb(4 2 20); }
+.nav-item.on > i { background: radial-gradient(70% 42% at 42% 16%, rgb(255 255 255 / 0.9), transparent 75%), linear-gradient(135deg, rgb(var(--accent)), rgb(255 105 200) 50%, rgb(var(--accent2))); box-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.45), 0 5px 18px -3px rgb(var(--accent)); }
+.nav-item.on > i > svg, .play-btn > svg { filter: drop-shadow(0 1px 2px rgb(20 4 60 / 0.7)); }
 .tab { position: relative; height: 34px; padding: 0 15px; display: inline-flex; align-items: center; gap: 8px; border-radius: 999px; font-size: 13px; font-weight: 500; color: rgb(255 255 255 / 0.7); transition: color 0.15s, background-color 0.15s; }
 .tab:hover { color: #fff; }
-.tab.on { color: #fff; background: linear-gradient(180deg, rgb(255 255 255 / 0.2), rgb(255 255 255 / 0.08)); box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.3), 0 4px 14px -6px rgb(0 0 0 / 0.8); }
+.tab.on { color: #fff; background: linear-gradient(180deg, rgb(255 255 255 / 0.42), rgb(255 255 255 / 0.13) 52%, rgb(255 255 255 / 0.2)); box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.7), inset 0 0 0 1px rgb(255 255 255 / 0.14), 0 6px 18px -8px rgb(4 2 20 / 0.9); text-shadow: 0 1px 2px rgb(0 0 0 / 0.4); }
 
 .track-row { contain: layout paint style; }
 .track-row:hover { background: linear-gradient(90deg, rgb(255 255 255 / 0.085), rgb(255 255 255 / 0.03)); }
 .track-row.on { background: linear-gradient(90deg, rgb(var(--accent) / 0.3), rgb(var(--accent2) / 0.1)); box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.13); }
 
+/* Covers sit in a bevelled glass frame. */
+.frame { position: relative; padding: 9px; border-radius: 28px; background: linear-gradient(140deg, rgb(255 255 255 / 0.42), rgb(255 255 255 / 0.1) 42%, rgb(255 255 255 / 0.24)); box-shadow: inset 0 1px 1px rgb(255 255 255 / 0.85), inset 0 0 0 1px rgb(255 255 255 / 0.22), 0 26px 50px -22px rgb(4 2 20 / 0.95); }
+.frame.small { padding: 5px; border-radius: 18px; }
+
 /* Covers lift off the page a little. */
 .card { border-radius: 20px; padding: 10px; transition: transform 0.18s ease-out, background-color 0.18s; }
-.card:hover { transform: translateY(-4px); background-color: rgb(255 255 255 / 0.07); }
+.card:hover { transform: translateY(-4px); background-color: rgb(255 255 255 / 0.1); }
 
 /* The song in hand on Home: lit by its own cover, which is mirrored in the glass below it. */
 .hero { overflow: hidden; }
@@ -198,28 +223,33 @@ input, textarea, [contenteditable] { user-select: text; }
 @keyframes rise { from { opacity: 0; transform: translateY(6px) scale(0.985); } }
 
 /* The mini player floats over games: solid enough to read, lit by the cover. */
-.mini-shell { border-radius: 18px; background: linear-gradient(160deg, rgb(30 32 50 / 0.96), rgb(11 12 21 / 0.96)); border: 1px solid rgb(255 255 255 / 0.18); box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.25); }
+.mini-shell { border-radius: 20px; background: linear-gradient(180deg, rgb(255 255 255 / 0.2), transparent 34%), linear-gradient(135deg, rgb(58 40 110 / 0.96), rgb(20 15 50 / 0.96)); border: 1px solid rgb(255 255 255 / 0.38); box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.6); }
 .mini-glow { position: absolute; left: -10%; top: -30%; width: 90%; height: 160%; opacity: 0.5; -webkit-mask-image: linear-gradient(90deg, #000 30%, transparent); mask-image: linear-gradient(90deg, #000 30%, transparent); }
 
 /* Progress is moved by transform only, so it never causes a layout. */
-.prog-fill { position: absolute; inset: 0; transform-origin: left; background: linear-gradient(90deg, rgb(var(--accent)), rgb(var(--accent2))); }
+.prog-fill { position: absolute; inset: 0; transform-origin: left; background: linear-gradient(180deg, rgb(255 255 255 / 0.5), transparent 55%), linear-gradient(90deg, rgb(var(--accent)), rgb(255 105 200) 55%, rgb(var(--accent2))); }
 .prog-head { position: absolute; inset: 0; pointer-events: none; }
 .prog-head::after { content: ""; position: absolute; left: -6px; top: 50%; width: 12px; height: 12px; margin-top: -6px; border-radius: 50%; background: #fff; box-shadow: 0 0 0 4px rgb(var(--accent2) / 0.28), 0 0 16px 2px rgb(var(--accent2) / 0.8); }
 
 .drag { -webkit-app-region: drag; }
 .no-drag { -webkit-app-region: no-drag; }
 
+.switch-on { background: linear-gradient(180deg, rgb(255 255 255 / 0.4), transparent 55%), linear-gradient(90deg, rgb(var(--accent)), rgb(var(--accent2))); box-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.4), 0 3px 14px -4px rgb(var(--accent)); }
+.switch-off { background: rgb(8 5 28 / 0.45); box-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.24), inset 0 2px 4px rgb(4 2 20 / 0.6); }
+.switch-knob { background: radial-gradient(circle at 36% 26%, #fff 30%, #d9d0f5); box-shadow: 0 2px 6px rgb(4 2 20 / 0.55); }
+
 /* Range sliders */
 input[type="range"].slider {
   -webkit-appearance: none; appearance: none; background: transparent; width: 100%; height: 18px; cursor: pointer;
 }
 input[type="range"].slider::-webkit-slider-runnable-track {
-  height: 4px; border-radius: 4px;
-  background: linear-gradient(90deg, rgb(var(--accent)) 0%, rgb(var(--accent2)) var(--fill, 0%), rgba(255,255,255,0.16) var(--fill, 0%));
+  height: 7px; border-radius: 7px;
+  background: linear-gradient(180deg, rgb(255 255 255 / 0.45), transparent 55%), linear-gradient(90deg, rgb(var(--accent)) 0%, rgb(var(--accent2)) var(--fill, 0%), rgba(255,255,255,0.15) var(--fill, 0%));
+  box-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.2), inset 0 1px 3px rgb(4 2 20 / 0.5);
 }
 input[type="range"].slider::-webkit-slider-thumb {
-  -webkit-appearance: none; width: 14px; height: 14px; border-radius: 50%; margin-top: -5px; background: #fff;
-  box-shadow: 0 0 0 4px rgb(var(--accent) / 0.25), 0 2px 8px rgba(0,0,0,0.5); transition: transform 0.12s;
+  -webkit-appearance: none; width: 16px; height: 16px; border-radius: 50%; margin-top: -4.5px; background: radial-gradient(circle at 36% 26%, #fff 22%, #e6ddff 60%, rgb(var(--accent2)));
+  box-shadow: 0 0 0 4px rgb(255 255 255 / 0.17), 0 0 14px 1px rgb(var(--accent2) / 0.75), 0 2px 7px rgb(4 2 20 / 0.6); transition: transform 0.12s;
 }
 input[type="range"].slider:hover::-webkit-slider-thumb { transform: scale(1.15); }
 /* Keyboard focus is always visible; components with their own ring override this. */
@@ -235,7 +265,7 @@ input[type="range"].slider:focus-visible::-webkit-slider-thumb { box-shadow: 0 0
 .speed-ticks > i { position: absolute; width: 2px; height: 4px; margin-left: -1px; border-radius: 1px; background: rgb(255 255 255 / 0.4); }
 .speed-ticks > i.now { background: rgb(var(--accent2)); }
 input[type="range"].slider.centred::-webkit-slider-runnable-track {
-  background: linear-gradient(90deg, rgb(255 255 255 / 0.16) var(--from), rgb(var(--accent)) var(--from), rgb(var(--accent2)) var(--to), rgb(255 255 255 / 0.16) var(--to));
+  background: linear-gradient(180deg, rgb(255 255 255 / 0.4), transparent 55%), linear-gradient(90deg, rgb(255 255 255 / 0.16) var(--from), rgb(var(--accent)) var(--from), rgb(var(--accent2)) var(--to), rgb(255 255 255 / 0.16) var(--to));
 }
 
 .vertical-slider { writing-mode: vertical-lr; direction: rtl; width: 18px !important; height: 100%; }

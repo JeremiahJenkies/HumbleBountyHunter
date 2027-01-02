@@ -53,7 +53,7 @@ export function NowPlayingPage() {
       <div className="grid grid-cols-[minmax(300px,420px)_minmax(0,1fr)] gap-8">
         <div>
           <div className="relative">
-            <div className="rounded-[28px] transition-shadow duration-1000" style={{ boxShadow: `0 40px 90px -34px rgb(${pal ? pal.primary.join(" ") : "var(--accent)"} / 0.65), 0 30px 60px -30px rgba(0,0,0,0.9)` }}>
+            <div className="frame !rounded-[34px] !p-3">
               <Artwork src={t.artwork} title={t.album ?? t.title} size="100%" rounded="rounded-[28px]" className="aspect-square" />
             </div>
             {t.source === "jamendo" && p.info?.sourceUrl && (
@@ -100,7 +100,7 @@ export function NowPlayingPage() {
               </div>
               <div className="flex items-center gap-3">
                 <button className="icon-btn h-11 w-11" aria-label="Previous" onClick={p.previous}><SkipBack className="h-5 w-5" fill="currentColor" /></button>
-                <button className="grid h-14 w-14 place-items-center rounded-full bg-gradient-to-br from-accent to-accent2 shadow-glow transition hover:scale-105 active:scale-95" aria-label={playing ? "Pause" : "Play"} onClick={p.toggle}>
+                <button className="play-btn h-[62px] w-[62px]" aria-label={playing ? "Pause" : "Play"} onClick={p.toggle}>
                   {playing ? <Pause className="h-6 w-6" fill="currentColor" /> : <Play className="ml-1 h-6 w-6" fill="currentColor" />}
                 </button>
                 <button className="icon-btn h-11 w-11" aria-label="Next" onClick={() => p.next()}><SkipForward className="h-5 w-5" fill="currentColor" /></button>

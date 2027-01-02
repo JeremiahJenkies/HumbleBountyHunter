@@ -8,7 +8,7 @@ import { api, on, type BackupInfo, type RemoteInfo, type ProviderInfo, type Audi
 import { count, fmtAgo, fmtSpeed, SPEED_PRESETS } from "../lib/format";
 import { forgetAllSounds } from "../lib/songSound";
 import { audioEventLog, usePlayer } from "../store/player";
-import { artBackgroundOn, coverAccentOn, toast, useUi, type Settings } from "../store/ui";
+import { artBackgroundOn, coverAccentOn, orbsOn, toast, useUi, type Settings } from "../store/ui";
 import { noteLines, useUpdates } from "../store/updates";
 import { Logo } from "../components/Chrome";
 import { Artwork, PageHeader, Slider, Toggle } from "../components/ui";
@@ -466,9 +466,9 @@ function AppearanceSettings() {
         </div>
       </Line>
       <Line label="Background" desc="Behind every page.">
-        <div className="flex gap-1.5">{(["aurora", "mesh", "solid", "artwork"] as const).map((b) => <button key={b} className={`chip capitalize ${mine("background") && s.background === b ? "chip-on" : ""}`} onClick={() => setSetting("background", b)}>{b === "artwork" ? "Album art" : b}</button>)}</div>
+        <div className="flex gap-1.5">{(["orbs", "aurora", "mesh", "solid", "artwork"] as const).map((b) => <button key={b} className={`chip capitalize ${mine("background") && s.background === b ? "chip-on" : ""}`} onClick={() => setSetting("background", b)}>{b === "artwork" ? "Album art" : b}</button>)}</div>
       </Line>
-      {artBackgroundOn(s) && <Line label="Colours from the cover" desc="Buttons and highlights take the colours of the playing album."><Toggle label="Colours from the cover" on={s.coverAccent} onChange={(v) => setSetting("coverAccent", v)} /></Line>}
+      {(artBackgroundOn(s) || orbsOn(s)) && <Line label="Colours from the cover" desc="Buttons and highlights take the colours of the playing album."><Toggle label="Colours from the cover" on={s.coverAccent} onChange={(v) => setSetting("coverAccent", v)} /></Line>}
       </div>
     </ThemeGallery>
     <Card title="Glass & layout">

@@ -15,9 +15,9 @@ import { Artwork, Empty, PageHeader, ScrollRow } from "../components/ui";
 export function TrackCard({ t, note, onPlay }: { t: Track; note?: string; onPlay: () => void }) {
   return (
     <button onClick={onPlay} className="card group flex w-[170px] shrink-0 flex-col text-left">
-      <div className="relative w-full">
-        <Artwork src={t.artwork} title={t.album ?? t.title} size="100%" rounded="rounded-xl" className="shadow-lg" />
-        <span className="absolute bottom-2 right-2 play-btn h-10 w-10 opacity-0 !transition-opacity group-hover:opacity-100 group-focus-visible:opacity-100">
+      <div className="frame small w-full">
+        <Artwork src={t.artwork} title={t.album ?? t.title} size="100%" rounded="rounded-[13px]" />
+        <span className="!absolute bottom-3 right-3 play-btn h-10 w-10 opacity-0 !transition-opacity group-hover:opacity-100 group-focus-visible:opacity-100">
           <Play className="ml-0.5 h-4 w-4" fill="currentColor" />
         </span>
       </div>
@@ -76,9 +76,8 @@ function Continue({ t }: { t: Track }) {
     <section className="hero glass edge mb-8 rounded-[28px]" aria-label="Continue listening">
       <Glow src={light} className="hero-light" />
       <div className="relative flex items-center gap-8 p-7">
-      <button className="relative shrink-0" onClick={() => go({ name: "nowplaying" })} aria-label="Open Now Playing">
-        <Artwork src={t.artwork} title={t.album ?? t.title} size={184} rounded="rounded-[20px]" className="relative shadow-[0_24px_60px_-18px_rgb(0_0_0/0.9)] ring-1 ring-white/20" />
-        <span className="mirror" aria-hidden><Artwork src={t.artwork} title={t.album ?? t.title} size={184} rounded="rounded-[20px]" /></span>
+      <button className="frame shrink-0" onClick={() => go({ name: "nowplaying" })} aria-label="Open Now Playing">
+        <Artwork src={t.artwork} title={t.album ?? t.title} size={178} rounded="rounded-[20px]" />
       </button>
       <div className="min-w-0 flex-1">
         <div className="flex items-start gap-5">

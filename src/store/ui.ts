@@ -80,7 +80,7 @@ export interface Settings {
   customAccent2: string | null;
   glassBlur: number;
   panelOpacity: number;
-  background: "aurora" | "mesh" | "solid" | "artwork";
+  background: "orbs" | "aurora" | "mesh" | "solid" | "artwork";
   corners: "round" | "soft" | "sharp";
   fontScale: number;
   // Performance
@@ -123,6 +123,8 @@ export interface Settings {
   mix: import("../lib/mix").MixProject | null;
   /** How see-through the mini player is (0.3 to 1). */
   miniOpacity: number;
+  /** The 0.8 look (orbs behind frosted glass) has been put on once. */
+  tuned08: boolean;
   /** The one-time 0.7 set-up (lighter glass, normalisation) has run. */
   tuned07: boolean;
 }
@@ -164,7 +166,7 @@ const DEFAULTS: Settings = {
   customAccent2: null,
   glassBlur: 16,
   panelOpacity: 1,
-  background: "aurora",
+  background: "orbs",
   corners: "round",
   fontScale: 1,
   liteMode: false,
@@ -188,6 +190,7 @@ const DEFAULTS: Settings = {
   targetBpm: 0,
   mix: null,
   miniOpacity: 0.92,
+  tuned08: false,
   tuned07: false,
 };
 
@@ -293,9 +296,13 @@ export function activeLoader(s: Settings): LoaderSpec {
 export function artBackgroundOn(s: Settings): boolean {
   return s.background === "artwork" && !s.liteMode && (!activeTheme(s) || s.themeTweaks.includes("background"));
 }
+/** Orbs behind frosted glass (a theme's own background wins unless you chose this). */
+export function orbsOn(s: Settings): boolean {
+  return s.background === "orbs" && !s.liteMode && (!activeTheme(s)?.css?.includes(".app-bg") || s.themeTweaks.includes("background"));
+}
 /** Cover colours drive the accents, unless an accent was picked by hand on top of a theme. */
 export function coverAccentOn(s: Settings): boolean {
-  return s.coverAccent && artBackgroundOn(s);
+  return s.coverAccent && (artBackgroundOn(s) || orbsOn(s));
 }
 
 export function applyAppearance(s: Settings) {

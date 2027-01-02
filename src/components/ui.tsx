@@ -39,10 +39,10 @@ export function Toggle({ on, onChange, label }: { on: boolean; onChange: (v: boo
       aria-label={label}
       onClick={() => onChange(!on)}
       className={`relative h-6 w-11 shrink-0 rounded-full transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/60 ${
-        on ? "bg-gradient-to-r from-accent to-accent2" : "bg-white/12 bg-white/[0.12]"
+        on ? "switch-on" : "switch-off"
       }`}
     >
-      <span className={`absolute top-0.5 h-5 w-5 rounded-full bg-white shadow transition-all ${on ? "left-[22px]" : "left-0.5"}`} />
+      <span className={`absolute top-0.5 h-5 w-5 switch-knob rounded-full transition-[left] ${on ? "left-[22px]" : "left-0.5"}`} />
     </button>
   );
 }
@@ -80,7 +80,7 @@ export function hashHue(s: string): number {
 export function Toasts() {
   const toasts = useUi((s) => s.toasts);
   return createPortal(
-    <div className="pointer-events-none fixed right-7 top-[68px] z-[100] flex w-[360px] flex-col gap-2">
+    <div className="pointer-events-none fixed right-7 top-[82px] z-[100] flex w-[360px] flex-col gap-2">
       <AnimatePresence>
         {toasts.map((t) => (
           <motion.div

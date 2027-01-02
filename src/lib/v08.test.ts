@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { EMPTY_MIX, mixLength, place, toRender, type MixPart, type MixProject } from "./mix";
 import { ramp, speedFor } from "./tempo";
+import { contrastOn, veilFor } from "./veil";
 
 const part = (key: string, secs: number, bpm: number | null = null, x: Partial<MixPart> = {}): MixPart =>
   ({ key, trackId: key.charCodeAt(0), title: key, artist: null, artwork: null, duration: 200, bpm, from: 10, to: 10 + secs, onTop: false, gain: 0, ...x });
@@ -46,5 +47,19 @@ describe("mixer", () => {
   it("sends the backend what the timeline shows", () => {
     const m = mix([part("a", 20, null, { gain: -3 })]);
     expect(toRender(m)[0]).toMatchObject({ from: 10, to: 30, at: 0, speed: 1, gainDb: -3 });
+  });
+});
+
+describe("frost", () => {
+  const scene = (...c: number[][]) => c.flatMap((x) => Array.from({ length: 50 }, () => [...x, 255]).flat());
+  it("keeps text readable on any colours", () => {
+    for (const c of [[255, 240, 90], [255, 255, 255], [90, 255, 220], [255, 120, 200], [40, 60, 220]]) {
+      const v = veilFor(scene([20, 10, 50], c));
+      expect(contrastOn(c as [number, number, number], v)).toBeGreaterThanOrEqual(4.45);
+    }
+  });
+  it("stays light when the scene is dark", () => {
+    expect(veilFor(scene([20, 10, 50], [40, 30, 90]))).toBe(0.36);
+    expect(veilFor(scene([255, 240, 90]))).toBeGreaterThan(0.5);
   });
 });

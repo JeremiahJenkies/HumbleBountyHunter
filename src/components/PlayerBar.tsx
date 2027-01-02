@@ -141,7 +141,7 @@ export function PlayerBar() {
   const VolIcon = vol === 0 ? VolumeX : vol < 0.5 ? Volume1 : Volume2;
 
   return (
-    <footer className="app-sheet app-bar mx-3 my-3 grid h-[94px] shrink-0 grid-cols-[minmax(190px,1fr)_minmax(290px,1.3fr)_312px] items-center gap-6 px-5">
+    <footer className="app-sheet app-bar mx-3.5 my-3.5 grid h-[94px] shrink-0 grid-cols-[minmax(190px,1fr)_minmax(290px,1.3fr)_312px] items-center gap-6 px-5">
       <div className="flex min-w-0 items-center gap-3.5">
         {t ? (
           <>

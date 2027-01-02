@@ -212,7 +212,7 @@ export function SpotifyBar() {
   const [pos, setPos] = useState(0);
   useEffect(() => { setPos(spotifyPosition()); if (!playing) return; const id = window.setInterval(() => setPos(spotifyPosition()), 500); return () => window.clearInterval(id); }, [playing, s.playback]);
   return (
-    <footer className="glass relative z-20 mx-3 mb-3 grid h-[84px] shrink-0 grid-cols-[minmax(0,1fr)_minmax(0,1.3fr)_minmax(0,1fr)] items-center gap-6 rounded-[26px] px-5" aria-label="Spotify player">
+    <footer className="app-sheet app-bar mx-3.5 my-3.5 grid h-[94px] shrink-0 grid-cols-[minmax(0,1fr)_minmax(0,1.3fr)_minmax(0,1fr)] items-center gap-6 px-5" aria-label="Spotify player">
       <div className="flex min-w-0 items-center gap-3">
         <Artwork src={t?.image} title={t?.name} size={52} rounded="rounded" />
         <div className="min-w-0"><div className="truncate text-[13.5px] font-semibold">{t?.name ?? "Spotify"}</div><div className="truncate text-[12px] text-white/70">{t?.artists}</div>{t && <OnSpotify url={t.url} label="Playing from Spotify" />}</div>
