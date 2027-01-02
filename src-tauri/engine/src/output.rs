@@ -189,10 +189,32 @@ where
                 }
             },
             move |err| {
-                log::error!("audio stream error: {err}");
-                let _ = lost.try_send(());
+                if must_reopen(err.kind()) {
+                    log::error!("audio stream error: {err}");
+                    let _ = lost.try_send(());
+                } else {
+                    log::debug!("audio stream: {err}");
+                }
             },
             None,
         )
         .map_err(|e| EngineError::Device(e.to_string()))
+}
+
+/// Whether the sound device has to be opened again. After a hiccup the stream simply carries on, and
+/// reopening it would turn a tiny gap into one you can hear.
+fn must_reopen(kind: cpal::ErrorKind) -> bool {
+    !matches!(kind, cpal::ErrorKind::Xrun | cpal::ErrorKind::RealtimeDenied)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::must_reopen;
+    use cpal::ErrorKind::*;
+
+    #[test]
+    fn a_hiccup_does_not_reopen_the_device() {
+        assert!(!must_reopen(Xrun) && !must_reopen(RealtimeDenied));
+        assert!(must_reopen(DeviceNotAvailable) && must_reopen(StreamInvalidated) && must_reopen(DeviceChanged));
+    }
 }
