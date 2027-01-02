@@ -12,7 +12,7 @@ jobs:
     steps:
       - name: Get the built app
         env: { GH_TOKEN: "${{ github.token }}" }
-        run: gh run download 53317403734 -R ${{ github.repository }} -n HumbleBountyHunter-mac -D dl
+        run: gh run download 53326395901 -R ${{ github.repository }} -n HumbleBountyHunter-mac -D dl
       - name: Look
         run: |
           hdiutil attach dl/*.dmg -nobrowse -mountpoint /tmp/hbh >/dev/null
@@ -22,10 +22,5 @@ jobs:
           brew install -q cliclick >/dev/null 2>&1
           win() { osascript -e 'tell application "System Events" to tell process "HumbleBountyHunter" to get {position, size} of window 1' || true; }
           key() { osascript -e "tell application \"System Events\" to $1"; }
-          cliclick c:763,611; sleep 7
-          key 'keystroke "k" using command down'; sleep 2; show k-first
-          key 'key code 53'; cliclick c:900,200; sleep 1
-          cliclick kd:cmd t:k ku:cmd; sleep 2; show k-after-click
-          key 'key code 53'; sleep 1
-          cliclick c:375,307; sleep 3; show library
-          cliclick dc:760,480; sleep 6; show playing
+          cliclick c:763,611; sleep 6
+          cliclick c:375,307; sleep 3; cliclick dc:760,480; sleep 20; show final
