@@ -1,0 +1,20 @@
+name: diag
+on: { push: { branches: [diag-musicbrainz] } }
+jobs:
+  d:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+      - name: curl matrix
+        run: |
+          APP="HumbleBountyHunter/0.7.0 ( https://github.com/JeremiahJenkies/HumbleBountyHunter )"
+          CI="HumbleBountyHunter-CI ( https://github.com/JeremiahJenkies/HumbleBountyHunter )"
+          REAL='recording:"High Hopes" AND artist:"Panic! At The Disco"'
+          for round in 1 2 3; do for ua in "$APP" "$CI"; do for q in "$REAL" 'recording:hopes'; do
+            printf 'RESULT curl | %s | %s | ' "${ua%% *}" "$q"
+            curl -sS -m 20 -o /tmp/b -w '%{http_code} %{time_total}s\n' -G -A "$ua" --data-urlencode "query=$q" -d limit=15 -d fmt=json https://musicbrainz.org/ws/2/recording
+            grep -q recordings /tmp/b || head -c 300 /tmp/b; sleep 2
+          done; done; done
+      - name: reqwest
+        run: cd diag && cargo run -q
