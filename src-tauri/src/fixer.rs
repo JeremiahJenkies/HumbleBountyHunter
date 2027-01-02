@@ -91,11 +91,21 @@ fn http() -> &'static reqwest::Client {
     })
 }
 
+/// Tries per request. When MusicBrainz is overloaded it turns away searches at random (about 7 in
+/// 10 when measured), so a few tries aren't enough.
+const TRIES: u32 = 8;
+
+/// How long to wait after being turned away: what the server asks for, and a little longer each time.
+fn busy_wait(retry_after: Option<&str>, attempt: u32) -> Duration {
+    let asked = retry_after.and_then(|v| v.trim().parse::<u64>().ok()).unwrap_or(1).clamp(1, 10);
+    Duration::from_secs(asked) + Duration::from_millis(500) * attempt
+}
+
 /// MusicBrainz asks for at most one request a second from each app.
 async fn musicbrainz(path: &str, query: &[(&str, &str)]) -> AppResult<Value> {
     static LAST: tokio::sync::Mutex<Option<tokio::time::Instant>> = tokio::sync::Mutex::const_new(None);
     let mut last = LAST.lock().await;
-    for attempt in 0..3 {
+    for attempt in 0..TRIES {
         if let Some(t) = *last {
             tokio::time::sleep_until(t + Duration::from_millis(1100)).await;
         }
@@ -103,8 +113,8 @@ async fn musicbrainz(path: &str, query: &[(&str, &str)]) -> AppResult<Value> {
         *last = Some(tokio::time::Instant::now());
         let r = r.map_err(|e| AppError::msg(format!("MusicBrainz can't be reached: {e}")))?;
         if r.status().as_u16() == 503 {
-            if attempt < 2 {
-                tokio::time::sleep(Duration::from_secs(2 << attempt)).await;
+            if attempt + 1 < TRIES {
+                tokio::time::sleep(busy_wait(r.headers().get("retry-after").and_then(|v| v.to_str().ok()), attempt)).await;
             }
             continue;
         }
@@ -285,6 +295,14 @@ mod tests {
         assert!(best_match(&answer(), "Hex (slowed)", Some("80purppp"), 150.0).is_none());
         assert!(best_match(&answer(), "Hex", Some("80purppp"), 200.0).unwrap().confidence < 60);
         assert!(best_match(&answer(), "Hex", Some("Nobody"), 122.0).is_none());
+    }
+
+    #[test]
+    fn waits_as_long_as_the_server_asks() {
+        assert_eq!(busy_wait(Some("3"), 0), Duration::from_secs(3));
+        assert_eq!(busy_wait(None, 2), Duration::from_secs(2));
+        assert_eq!(busy_wait(Some("86400"), 0), Duration::from_secs(10));
+        assert_eq!(busy_wait(Some("0"), 0), Duration::from_secs(1));
     }
 
     #[test]
