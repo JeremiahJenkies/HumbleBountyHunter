@@ -2,7 +2,7 @@
 import { Clock3, Disc3, Flame, Gauge, Headphones, Play, Sparkles, Trophy } from "lucide-react";
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { api, type ListeningSummary } from "../lib/api";
-import { fmtSpeed } from "../lib/format";
+import { count, fmtSpeed } from "../lib/format";
 import { BUILTIN_PACKS, type AudioPack } from "../lib/packs";
 import { period, toUnix, tzOffsetMin, type PeriodKind } from "../lib/periods";
 import { usePlayer } from "../store/player";
@@ -34,9 +34,9 @@ function recommendPacks(s: ListeningSummary, all: AudioPack[]): AudioPack[] {
 function Stat({ icon, label, value, sub }: { icon: ReactNode; label: string; value: ReactNode; sub?: ReactNode }) {
   return (
     <div className="glass rounded-3xl p-5">
-      <div className="flex items-center gap-2 text-[12px] uppercase tracking-wider text-white/45">{icon}{label}</div>
+      <div className="flex items-center gap-2 text-[12px] uppercase tracking-wider text-white/65">{icon}{label}</div>
       <div className="mt-2 font-display text-[30px] font-semibold leading-tight grad-text">{value}</div>
-      {sub && <div className="mt-1 text-[12.5px] text-white/50">{sub}</div>}
+      {sub && <div className="mt-1 text-[12.5px] text-white/70">{sub}</div>}
     </div>
   );
 }
@@ -83,18 +83,18 @@ export function WrappedPage() {
               <div>
                 <div className="text-[13px] font-semibold uppercase tracking-[0.2em] text-white/70">Your {p.kind} in music</div>
                 <div className="mt-2 font-display text-[64px] font-bold leading-none">{mins(s.minutes)}</div>
-                <div className="mt-1 text-[16px] text-white/80">minutes listened · {s.tracks} songs · {s.artists} artists</div>
+                <div className="mt-1 text-[16px] text-white/80">minutes listened · {count(s.tracks, "song")} · {count(s.artists, "artist")}</div>
                 <div className="mt-4 flex flex-wrap gap-2 text-[12.5px]">
                   <span className="rounded-full bg-black/25 px-3 py-1">{s.daysListened} day{s.daysListened === 1 ? "" : "s"} listening</span>
                   {s.longestStreak > 1 && <span className="rounded-full bg-black/25 px-3 py-1">{s.longestStreak}-day streak</span>}
-                  {s.newDiscoveries > 0 && <span className="rounded-full bg-black/25 px-3 py-1">{s.newDiscoveries} new discoveries</span>}
+                  {s.newDiscoveries > 0 && <span className="rounded-full bg-black/25 px-3 py-1">{count(s.newDiscoveries, "new discovery", "new discoveries")}</span>}
                 </div>
               </div>
               {top && (
                 <button className="group w-[220px] text-left" onClick={() => play([top.item.id], 0)}>
                   <div className="relative"><Artwork src={top.item.artwork} title={top.item.title} size={220} rounded="rounded-3xl" className="shadow-2xl" />
                     <span className="absolute bottom-3 right-3 grid h-11 w-11 place-items-center rounded-full bg-white text-ink-900 opacity-0 transition group-hover:opacity-100"><Play className="ml-0.5 h-5 w-5" fill="currentColor" /></span></div>
-                  <div className="mt-3 text-[11px] uppercase tracking-wider text-white/60">Top song</div>
+                  <div className="mt-3 text-[11.5px] uppercase tracking-wider text-white/60">Top song</div>
                   <div className="truncate font-display text-[17px] font-semibold">{top.item.title}</div>
                   <div className="truncate text-[13px] text-white/70">{top.item.artist ?? top.item.scUser ?? "Unknown artist"} · {mins(top.minutes)} min</div>
                 </button>
@@ -114,10 +114,10 @@ export function WrappedPage() {
               <h2 className="section-title mb-3">Top songs</h2>
               {s.topTracks.slice(0, 5).map((t, i) => (
                 <button key={t.item.id} className="flex w-full items-center gap-3 rounded-xl px-2 py-1.5 text-left hover:bg-white/[0.04]" onClick={() => play(s.topTracks.map((x) => x.item.id), i)}>
-                  <span className="w-5 text-right font-display text-[15px] font-semibold text-white/40">{i + 1}</span>
+                  <span className="w-5 text-right font-display text-[15px] font-semibold text-white/65">{i + 1}</span>
                   <Artwork src={t.item.artwork} title={t.item.title} size={40} rounded="rounded-lg" />
-                  <span className="min-w-0 flex-1"><span className="block truncate text-[13.5px] font-medium">{t.item.title}</span><span className="block truncate text-[12px] text-white/45">{t.item.artist ?? t.item.scUser ?? "Unknown artist"}</span></span>
-                  <span className="text-[12px] tabular-nums text-white/45">{mins(t.minutes)} min · {t.plays}×</span>
+                  <span className="min-w-0 flex-1"><span className="block truncate text-[13.5px] font-medium">{t.item.title}</span><span className="block truncate text-[12px] text-white/65">{t.item.artist ?? t.item.scUser ?? "Unknown artist"}</span></span>
+                  <span className="text-[12px] tabular-nums text-white/65">{mins(t.minutes)} min · {t.plays}×</span>
                 </button>
               ))}
             </div>
@@ -125,11 +125,11 @@ export function WrappedPage() {
               <h2 className="section-title mb-3">Top artists</h2>
               {s.topArtists.slice(0, 5).map((a, i) => (
                 <div key={a.item.name} className="flex items-center gap-3 px-2 py-1.5">
-                  <span className="w-5 text-right font-display text-[15px] font-semibold text-white/40">{i + 1}</span>
+                  <span className="w-5 text-right font-display text-[15px] font-semibold text-white/65">{i + 1}</span>
                   <Artwork src={a.item.artwork} title={a.item.name} size={40} rounded="rounded-full" />
                   <span className="min-w-0 flex-1 truncate text-[13.5px] font-medium">{a.item.name}</span>
-                  <div className="h-1.5 w-24 overflow-hidden rounded-full bg-white/[0.06]"><div className="h-full bg-gradient-to-r from-accent to-accent2" style={{ width: `${Math.max(4, a.item.share * 100)}%` }} /></div>
-                  <span className="w-16 text-right text-[12px] tabular-nums text-white/45">{mins(a.minutes)} min</span>
+                  <div className="h-1.5 w-24 overflow-hidden rounded-full bg-white/[0.06]"><div className="h-full bg-gradient-to-r from-accent to-accent2" style={{ width: `${Math.max(4, (a.minutes / Math.max(0.1, s.topArtists[0].minutes)) * 100)}%` }} /></div>
+                  <span className="w-16 text-right text-[12px] tabular-nums text-white/65">{mins(a.minutes)} min</span>
                 </div>
               ))}
             </div>
@@ -145,33 +145,33 @@ export function WrappedPage() {
                   </div>
                 ))}
               </div>
-              <div className="mt-1.5 flex justify-between text-[10.5px] text-white/35"><span>12am</span><span>6am</span><span>12pm</span><span>6pm</span><span>11pm</span></div>
+              <div className="mt-1.5 flex justify-between text-[11.5px] text-white/60"><span>12am</span><span>6am</span><span>12pm</span><span>6pm</span><span>11pm</span></div>
             </div>
             <div className="glass rounded-3xl p-6">
               <h2 className="section-title mb-3">Your sound</h2>
               {s.topPacks.length ? s.topPacks.map((pk) => (
-                <div key={pk.item} className="flex items-center justify-between py-1.5 text-[13px]"><span className="flex items-center gap-2"><Disc3 className="h-3.5 w-3.5 text-accent2" />{packName(pk.item)}</span><span className="text-white/45">{mins(pk.minutes)} min</span></div>
-              )) : <div className="text-[12.5px] text-white/45">No Audio Packs this {p.kind}.</div>}
-              <div className="mt-4 text-[12px] font-semibold uppercase tracking-wider text-white/40">Packs to try next</div>
+                <div key={pk.item} className="flex items-center justify-between py-1.5 text-[13px]"><span className="flex items-center gap-2"><Disc3 className="h-3.5 w-3.5 text-accent2" />{packName(pk.item)}</span><span className="text-white/65">{mins(pk.minutes)} min</span></div>
+              )) : <div className="text-[12.5px] text-white/65">No Audio Packs this {p.kind}.</div>}
+              <div className="mt-4 text-[12px] font-semibold uppercase tracking-wider text-white/65">Packs to try next</div>
               <div className="mt-2 flex flex-wrap gap-1.5">{recPacks.map((pk) => <button key={pk.id} className="chip" title={pk.desc} onClick={() => applyPack(pk)}>{pk.name}</button>)}</div>
             </div>
           </div>
 
           {s.recommended.length > 0 && (
             <div className="glass mb-6 rounded-3xl p-6">
-              <div className="mb-3 flex items-baseline gap-3"><h2 className="section-title">Recommended songs</h2><span className="text-[12px] text-white/40">From your top genres, that you didn't play this {p.kind}</span></div>
+              <div className="mb-3 flex items-baseline gap-3"><h2 className="section-title">Recommended songs</h2><span className="text-[12px] text-white/65">Like what you played, but not heard this {p.kind}</span></div>
               <div className="grid grid-cols-[repeat(auto-fill,minmax(150px,1fr))] gap-3">
-                {s.recommended.slice(0, 12).map((t, i) => (
-                  <button key={t.id} className="group text-left" onClick={() => play(s.recommended.map((x) => x.id), i)}>
-                    <Artwork src={t.artwork} title={t.title} size="100%" rounded="rounded-2xl" className="aspect-square" />
+                {s.recommended.slice(0, 12).map(({ track: t, reason }, i) => (
+                  <button key={t.id} className="group min-w-0 text-left" title={reason} onClick={() => play(s.recommended.map((x) => x.track.id), i)}>
+                    <Artwork src={t.artwork} title={t.title} size="100%" rounded="rounded-2xl" className="transition-opacity group-hover:opacity-85" />
                     <div className="mt-2 truncate text-[13px] font-medium">{t.title}</div>
-                    <div className="truncate text-[11.5px] text-white/45">{t.artist ?? "Unknown artist"}</div>
+                    <div className="truncate text-[11.5px] text-white/65">{t.artist ?? "Unknown artist"}</div>
                   </button>
                 ))}
               </div>
             </div>
           )}
-          <div className="mb-4 flex items-center gap-2 text-[11.5px] text-white/30"><Flame className="h-3.5 w-3.5" /> Built only from your own plays on this device. Rankings against other listeners need online accounts, which HumbleBountyHunter doesn't have yet.</div>
+          <div className="mb-4 flex items-center gap-2 text-[11.5px] text-white/60"><Flame className="h-3.5 w-3.5" /> Made from your own plays. Nothing leaves this computer.</div>
         </>
       )}
     </div>

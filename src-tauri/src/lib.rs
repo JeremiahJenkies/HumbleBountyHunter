@@ -22,6 +22,10 @@ mod resources;
 mod media;
 mod backup;
 mod loudness;
+mod names;
+mod recommend;
+mod fixer;
+mod clip;
 mod tray;
 
 use std::path::PathBuf;
@@ -388,6 +392,19 @@ pub fn run() {
             commands::library_remove_tracks,
             commands::library_duplicates,
             commands::library_missing,
+            commands::library_merge,
+            commands::library_hidden,
+            commands::library_unhide,
+            commands::library_record_skip,
+            commands::library_fix_candidates,
+            commands::library_fix_lookup,
+            commands::library_fix_apply,
+            commands::library_analysis,
+            commands::song_sound_get,
+            commands::song_sound_set,
+            commands::song_sounds_clear,
+            commands::player_set_loop,
+            commands::clip_export,
             commands::library_folders,
             commands::library_add_folders,
             commands::library_remove_folder,

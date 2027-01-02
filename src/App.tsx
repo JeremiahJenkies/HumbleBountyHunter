@@ -1,4 +1,4 @@
-import { AnimatePresence, motion } from "framer-motion";
+import { motion } from "framer-motion";
 import { lazy, Suspense, useEffect, useState } from "react";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { api, isTauri, thumbSrc, on } from "./lib/api";
@@ -7,11 +7,14 @@ import { BUILTIN_PACKS, usePackUi } from "./lib/packs";
 import { EQ_PRESETS, fmtSpeed } from "./lib/format";
 import { usePlayer } from "./store/player";
 import { useUpdates } from "./store/updates";
-import { useUi } from "./store/ui";
-import { Sidebar, TitleBar } from "./components/Chrome";
+import { applyAppearance, artBackgroundOn, coverAccentOn, useUi, type Route } from "./store/ui";
+import { accentsFrom } from "./lib/colour";
+import { soundChosen } from "./lib/songSound";
+import { HubTabs, Sidebar, TitleBar } from "./components/Chrome";
 import { PlayerBar } from "./components/PlayerBar";
 import { Dialogs, MiniPlayer, QueuePanel } from "./components/Overlays";
 import { Toasts } from "./components/ui";
+import { markLoop } from "./components/LoopClip";
 import { Loader } from "./components/Loader";
 import { Welcome } from "./components/Welcome";
 import { savedLoader } from "./lib/theme";
@@ -31,6 +34,7 @@ const WrappedPage = lazy(() => import("./pages/Wrapped").then((m) => ({ default:
 const SettingsPage = lazy(() => import("./pages/Settings").then((m) => ({ default: m.SettingsPage })));
 const SpotifyPage = lazy(() => import("./pages/Spotify").then((m) => ({ default: m.SpotifyPage })));
 const SpotifyBar = lazy(() => import("./pages/Spotify").then((m) => ({ default: m.SpotifyBar })));
+const TidyPage = lazy(() => import("./pages/Tidy").then((m) => ({ default: m.TidyPage })));
 const GetMusicPage = lazy(() => import("./pages/GetMusic").then((m) => ({ default: m.GetMusicPage })));
 const SoundCloudPage = lazy(() => import("./pages/SoundCloud").then((m) => ({ default: m.SoundCloudPage })));
 import { registerPackHooks } from "./lib/packs";
@@ -51,7 +55,7 @@ function useKeyboard() {
         case "seek": p.seek(Number(c.value) || 0); break;
         case "playTracks": { const v = c.value as { ids: number[]; start: number }; if (v?.ids?.length) p.playTracks(v.ids, v.start ?? 0); break; }
         case "favourite": if (p.current) p.toggleFavourite(p.current.id); break;
-        case "packApplied": usePackUi.setState({ packId: String(c.value), intensity: 1 }); break;
+        case "packApplied": usePackUi.setState({ packId: String(c.value), intensity: 1 }); soundChosen(); break;
       }
     });
     const unUp = on<{ name: string }>("remote-upload", (u) => toast(`Received “${u.name}” from your phone`, "success", 3500));
@@ -83,6 +87,7 @@ function useKeyboard() {
         return { pack, eq, speed: tweak.speed, label };
       },
       notify: (m) => toast(m, "info", 2500),
+      onLinked: (on) => { api.setSetting("playlistSoundOn", on).catch(() => {}); },
     });
     return () => { un.then((f) => f()); unRemote.then((f) => f()); unUp.then((f) => f()); unPair.then((f) => f()); unRec.then((f) => f()); };
   }, []);
@@ -117,6 +122,7 @@ function useKeyboard() {
         case "m": case "M": p.setParams({ muted: !p.params.muted }); break;
         case "s": case "S": p.toggleShuffle(); break;
         case "r": case "R": p.cycleRepeat(); break;
+        case "l": case "L": markLoop(); break;
         case "q": case "Q": useUi.setState((s) => ({ queueOpen: !s.queueOpen })); break;
         case "Escape": useUi.setState({ queueOpen: false }); break;
         case "Backspace": useUi.getState().back(); break;
@@ -127,8 +133,8 @@ function useKeyboard() {
   }, []);
 }
 
-function Page() {
-  const route = useUi((s) => s.route);
+/** Takes its route as a prop: a page must never turn into the next one while it is on screen. */
+function Page({ route }: { route: Route }) {
   switch (route.name) {
     case "home": return <HomePage />;
     case "discover": return <DiscoverPage />;
@@ -137,6 +143,7 @@ function Page() {
     case "spotify": return <SpotifyPage />;
     case "getmusic": return <GetMusicPage />;
     case "playlists": return <PlaylistsPage />;
+    case "tidy": return <TidyPage />;
     case "playlist": return <PlaylistPage id={route.id} />;
     case "favourites": return <FavouritesPage />;
     case "recent": return <RecentPage />;
@@ -151,6 +158,37 @@ function Page() {
   }
 }
 
+/** Once after updating to 0.7, and small notes worth showing once. */
+function settleIn() {
+  const ui = useUi.getState();
+  const { settings: s, setSetting } = ui;
+  if (!s.tuned07) {
+    setSetting("tuned07", true);
+    // Lighter glass and a smoother level, for people who already had the app set up.
+    const done: string[] = [];
+    if (s.glassBlur > 16) {
+      setSetting("glassBlur", 16);
+      done.push("lighter glass");
+    }
+    if (s.visualiserFps > 60) { setSetting("visualiserFps", 60); done.push("visualiser at 60 fps"); }
+    if (!s.trayUnload && s.closeToTray) { setSetting("trayUnload", true); done.push("less memory in the tray"); }
+    const p = usePlayer.getState();
+    if (!p.params.normalize) { p.setParams({ normalize: true }); done.push("even volume between songs"); }
+    // Album art behind a theme was chosen on purpose: keep it there.
+    if (s.themeName && s.background === "artwork" && !s.themeTweaks.includes("background")) setSetting("themeTweaks", [...useUi.getState().settings.themeTweaks, "background"]);
+    if (done.length && s.appMode) toast(`New in 0.7: ${done.join(", ")}. You can change any of it in Settings.`, "info", 9000);
+  }
+  // Shortcuts another program holds can't work here: say so once instead of failing silently.
+  api.shortcuts().then((c) => {
+    const taken = c.enabled ? Object.keys(c.errors ?? {}) : [];
+    const note = taken.map((a) => c.bindings[a]).sort().join(", ");
+    if (note && note !== useUi.getState().settings.shortcutNote) {
+      toast(`${note.replace(/Digit|Key/g, "")} ${taken.length > 1 ? "are" : "is"} used by another app. Pick other keys in Settings → Gaming & shortcuts.`, "info", 9000);
+    }
+    if (note !== useUi.getState().settings.shortcutNote) setSetting("shortcutNote", note);
+  }).catch(() => {});
+}
+
 function MainApp() {
   const route = useUi((s) => s.route);
   // A page that was just left is garbage: collect it once things settle, instead of letting the
@@ -159,7 +197,7 @@ function MainApp() {
     const id = window.setTimeout(() => (window as { gc?: () => void }).gc?.(), 2500);
     return () => window.clearTimeout(id);
   }, [route]);
-  const fullHeight = ["library", "playlist", "favourites", "settings", "recent", "equalizer", "soundcloud", "viral", "search", "discover", "tiktok", "wrapped", "profile", "spotify", "getmusic"].includes(route.name);
+  const fullHeight = ["library", "playlist", "favourites", "settings", "recent", "equalizer", "soundcloud", "viral", "search", "discover", "tiktok", "wrapped", "profile", "spotify", "getmusic", "tidy"].includes(route.name);
   useKeyboard();
   useEffect(() => {
     (async () => {
@@ -170,6 +208,8 @@ function MainApp() {
         if (!ui.settings.appMode && (await api.folders()).some((f) => !/[\\/]Starter Collection$/.test(f.path))) ui.setSetting("appMode", "files");
         else if (ui.settings.appMode === "spotify") ui.go({ name: "spotify" });
         await usePlayer.getState().init();
+        api.scStatus().then((x) => useUi.setState({ soundcloud: x.hasCredentials })).catch(() => {});
+        settleIn();
       } finally {
         useUi.setState({ ready: true });
       }
@@ -190,26 +230,24 @@ function MainApp() {
   // Nothing is drawn behind the loading screen: a see-through one really floats on the desktop.
   if (!revealed) return null;
   return (
-    <div className="app-bg relative flex h-full flex-col overflow-hidden">
+    <div className="app-bg relative flex h-full flex-col overflow-clip">
       {!asked && <Welcome />}
       <ArtBackground />
       <DiscordBridge />
       <TitleBar />
       <div className="relative flex min-h-0 flex-1">
         <Sidebar />
-        <main className="glass relative mb-3 mr-3 min-w-0 flex-1 overflow-hidden rounded-[26px]">
-          <AnimatePresence mode="wait">
-            <motion.div
-              key={JSON.stringify(route)}
-              initial={{ opacity: 0, y: 8 }}
-              animate={{ opacity: 1, y: 0 }}
-              exit={{ opacity: 0 }}
-              transition={{ duration: 0.16, ease: "easeOut" }}
-              className={`h-full px-8 pt-7 ${fullHeight ? "flex flex-col pb-4" : "overflow-y-auto pb-10"}`}
-            >
-              <Suspense fallback={null}><Page /></Suspense>
-            </motion.div>
-          </AnimatePresence>
+        <main className="glass app-main relative mb-3 mr-3 flex min-w-0 flex-1 flex-col overflow-hidden rounded-[26px]">
+          <HubTabs />
+          <motion.div
+            key={JSON.stringify(route)}
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            transition={{ duration: 0.12, ease: "easeOut" }}
+            className={`min-h-0 flex-1 px-8 pt-5 ${fullHeight ? "flex flex-col pb-4" : "overflow-y-auto pb-10"}`}
+          >
+            <Suspense fallback={null}><Page route={route} /></Suspense>
+          </motion.div>
           <QueuePanel />
         </main>
       </div>
@@ -223,12 +261,20 @@ function MainApp() {
 
 /** "Album art" background: the playing track's artwork, heavily blurred. */
 function ArtBackground() {
-  const bg = useUi((s) => s.settings.background);
-  const lite = useUi((s) => s.settings.liteMode);
+  const on = useUi((s) => artBackgroundOn(s.settings));
+  const accents = useUi((s) => coverAccentOn(s.settings));
   const art = usePlayer((s) => s.current?.artwork ?? null);
+  // The accents follow the cover as well, so buttons never fight the glow behind them.
+  useEffect(() => {
+    let live = true;
+    const use = (cover: [string, string] | null) => { if (live) { useUi.setState({ cover }); applyAppearance(useUi.getState().settings); } };
+    if (!accents || !art || /^(https?:|data:)/.test(art)) use(null);
+    else api.artworkPalette(art).then((p) => { const a = p && accentsFrom(p.primary, p.secondary); use(a ? [a[0].join(" "), a[1].join(" ")] : null); }).catch(() => use(null));
+    return () => { live = false; };
+  }, [accents, art]);
   // Heavily blurred anyway: a small thumbnail looks the same and costs a fraction of the memory.
   const src = thumbSrc(art, 96);
-  if (bg !== "artwork" || lite || !src) return null;
+  if (!on || !src) return null;
   return <div className="app-art-bg" style={{ backgroundImage: `url("${src}")` }} />;
 }
 

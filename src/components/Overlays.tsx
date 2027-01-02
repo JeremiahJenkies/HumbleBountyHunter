@@ -60,7 +60,7 @@ function OpenQueue() {
                 <Artwork src={current.artwork} title={current.title} size={44} />
                 <div className="min-w-0">
                   <div className="truncate text-[13px] font-semibold text-accent2">{current.title}</div>
-                  <div className="truncate text-[12px] text-white/45">{current.artist ?? current.scUser}</div>
+                  <div className="truncate text-[12px] text-white/65">{current.artist ?? current.scUser}</div>
                 </div>
               </div>
             </>
@@ -76,12 +76,12 @@ function OpenQueue() {
                   <Artwork src={h.track.artwork} title={h.track.title} size={34} rounded="rounded-md" />
                   <div className="min-w-0 flex-1">
                     <div className="truncate text-[12.5px] font-medium">{h.track.title}</div>
-                    <div className="truncate text-[11.5px] text-white/40">{h.track.artist ?? h.track.scUser}</div>
+                    <div className="truncate text-[11.5px] text-white/65">{h.track.artist ?? h.track.scUser}</div>
                   </div>
                   <button className="icon-btn hidden h-7 w-7 group-hover:inline-flex" aria-label="Play next" title="Play next" onClick={() => usePlayer.getState().enqueue([h.track.id], true)}><Plus className="h-3.5 w-3.5" /></button>
                 </div>
               ))}
-              {!history.length && <p className="px-2 py-6 text-center text-[12.5px] text-white/35">Nothing played yet.</p>}
+              {!history.length && <p className="px-2 py-6 text-center text-[12.5px] text-white/60">Nothing played yet.</p>}
             </div>
           ) : (
           <div className="-mx-1 flex-1 space-y-0.5 overflow-y-auto px-1">
@@ -96,18 +96,18 @@ function OpenQueue() {
                   onDoubleClick={() => jumpTo(oi)}
                   className="group flex items-center gap-2.5 rounded-xl px-1.5 py-1.5 hover:bg-white/[0.05]"
                 >
-                  <GripVertical className="h-4 w-4 shrink-0 cursor-grab text-white/20 group-hover:text-white/50" />
+                  <GripVertical className="h-4 w-4 shrink-0 cursor-grab text-white/45 group-hover:text-white/70" />
                   <Artwork src={t.artwork} title={t.title} size={34} rounded="rounded-md" />
                   <div className="min-w-0 flex-1">
                     <div className="truncate text-[12.5px] font-medium">{t.title}</div>
-                    <div className="truncate text-[11.5px] text-white/40">{t.artist ?? t.scUser}</div>
+                    <div className="truncate text-[11.5px] text-white/65">{t.artist ?? t.scUser}</div>
                   </div>
-                  <span className="text-[11px] tabular-nums text-white/35 group-hover:hidden">{fmtTime(t.duration)}</span>
+                  <span className="text-[11.5px] tabular-nums text-white/60 group-hover:hidden">{fmtTime(t.duration)}</span>
                   <button className="icon-btn hidden h-7 w-7 group-hover:inline-flex" aria-label="Remove from queue" onClick={() => removeAt(oi)}><X className="h-3.5 w-3.5" /></button>
                 </div>
               ) : null,
             )}
-            {!upcoming.length && <p className="px-2 py-6 text-center text-[12.5px] text-white/35">Nothing queued. Right-click any track and choose “Add to queue”.</p>}
+            {!upcoming.length && <p className="px-2 py-6 text-center text-[12.5px] text-white/60">Nothing queued. Right-click any track and choose “Add to queue”.</p>}
           </div>
           )}
         </motion.aside>
@@ -198,7 +198,7 @@ function AddToPlaylist({ open, ids, onClose }: { open: boolean; ids: number[]; o
         {art}
         <span className="min-w-0 flex-1">
           <span className="block truncate text-[13.5px] font-medium">{title}</span>
-          <span className="block truncate text-[11.5px] text-white/40">{sub}</span>
+          <span className="block truncate text-[11.5px] text-white/65">{sub}</span>
         </span>
         <span className={`grid h-5 w-5 shrink-0 place-items-center rounded-full border transition ${st === "none" ? "border-white/30" : "border-transparent bg-gradient-to-br from-accent to-accent2 shadow-glow"}`}>
           {st === "all" && <Check className="h-3 w-3 text-white" strokeWidth={3} />}
@@ -212,7 +212,7 @@ function AddToPlaylist({ open, ids, onClose }: { open: boolean; ids: number[]; o
     <Modal open={open} onClose={onClose} title="Add to playlist" width={340}>
       <div className="-mt-1">
         <div className="relative mb-2">
-          <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-white/35" />
+          <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-white/60" />
           <input autoFocus className="input h-9 pl-9 text-[13px]" placeholder="Find a playlist" value={q} onChange={(e) => setQ(e.target.value)} aria-label="Find a playlist" />
         </div>
         {creating == null ? (
@@ -227,13 +227,13 @@ function AddToPlaylist({ open, ids, onClose }: { open: boolean; ids: number[]; o
         )}
         <div className="my-2 h-px bg-white/[0.07]" />
         <div className="max-h-[340px] overflow-y-auto pr-1">
-          {(favRow && initial.fav !== "none") || saved.length ? <div className="px-2 pb-1 pt-1 text-[12px] font-semibold text-white/55">Saved in</div> : null}
+          {(favRow && initial.fav !== "none") || saved.length ? <div className="px-2 pb-1 pt-1 text-[12px] font-semibold text-white/[0.72]">Saved in</div> : null}
           {favRow && initial.fav !== "none" && <Row k="fav" title="Favourites" sub={`${ids.length > 1 ? `${ids.length} selected` : "Liked"}`} art={<FavArt />} />}
           {saved.map((p) => <Row key={p.id} k={String(p.id)} title={p.name} sub={`${p.trackCount} song${p.trackCount === 1 ? "" : "s"}`} art={<Artwork src={p.artworks[0]} title={p.name} size={40} rounded="rounded-lg" />} />)}
-          {(favRow && initial.fav === "none") || others.length ? <div className="px-2 pb-1 pt-3 text-[12px] font-semibold text-white/55">Recently updated</div> : null}
+          {(favRow && initial.fav === "none") || others.length ? <div className="px-2 pb-1 pt-3 text-[12px] font-semibold text-white/[0.72]">Recently updated</div> : null}
           {favRow && initial.fav === "none" && <Row k="fav" title="Favourites" sub="Liked" art={<FavArt />} />}
           {others.map((p) => <Row key={p.id} k={String(p.id)} title={p.name} sub={`${p.trackCount} song${p.trackCount === 1 ? "" : "s"}`} art={<Artwork src={p.artworks[0]} title={p.name} size={40} rounded="rounded-lg" />} />)}
-          {!saved.length && !others.length && q && <div className="px-2 py-4 text-center text-[12.5px] text-white/40">No playlist called “{q}”</div>}
+          {!saved.length && !others.length && q && <div className="px-2 py-4 text-center text-[12.5px] text-white/65">No playlist called “{q}”</div>}
         </div>
         <div className="mt-3 flex justify-end gap-2">
           <button className="btn" onClick={onClose}>Cancel</button>
@@ -307,13 +307,13 @@ function EditTrack({ open, id, onClose }: { open: boolean; id: number | null; on
         <div className="space-y-3">
           <div className="flex items-center gap-3 rounded-2xl bg-white/[0.04] p-3">
             <Artwork src={t.artwork} title={t.title} size={48} />
-            <div className="min-w-0 text-[12px] text-white/45"><div className="truncate">{t.path}</div><div>{t.bitrate ? `${t.bitrate} kbps · ` : ""}{fmtTime(t.duration)}</div></div>
+            <div className="min-w-0 text-[12px] text-white/65"><div className="truncate">{t.path}</div><div>{t.bitrate ? `${t.bitrate} kbps · ` : ""}{fmtTime(t.duration)}</div></div>
           </div>
           {field("title", "Title")}
           <div className="grid grid-cols-2 gap-3">{field("artist", "Artist")}{field("album", "Album")}</div>
           <div className="grid grid-cols-3 gap-3">{field("genre", "Genre")}{field("year", "Year")}{field("trackNo", "Track #")}</div>
           <div className="flex items-center justify-between rounded-2xl bg-white/[0.04] p-3">
-            <div><div className="text-[13px] font-medium">Also write tags into the file</div><div className="text-[11.5px] text-white/45">Off: only HumbleBountyHunter's library changes</div></div>
+            <div><div className="text-[13px] font-medium">Also write tags into the file</div><div className="text-[11.5px] text-white/65">Off: only HumbleBountyHunter's library changes</div></div>
             <Toggle label="Write tags to file" on={write} onChange={setWrite} />
           </div>
           <div className="flex justify-end gap-2 pt-1"><button className="btn" onClick={onClose}>Cancel</button><button className="btn-primary" onClick={save}>Save</button></div>
@@ -348,7 +348,7 @@ export function MiniPlayer() {
       <Artwork src={track?.artwork} title={track?.title} size={72} rounded="rounded-xl" className="shadow-lg" />
       <div className="min-w-0 flex-1">
         <div className="truncate text-[13.5px] font-semibold">{track?.title ?? "HumbleBountyHunter"}</div>
-        <div className="truncate text-[12px] text-white/50">{track ? track.artist ?? track.scUser ?? "Unknown artist" : "Nothing playing"}</div>
+        <div className="truncate text-[12px] text-white/70">{track ? track.artist ?? track.scUser ?? "Unknown artist" : "Nothing playing"}</div>
         <div className="no-drag mt-2 flex items-center gap-1">
           <button className="icon-btn h-8 w-8" aria-label="Previous" onClick={() => emit("mini-action", "previous")}><SkipBack className="h-4 w-4" fill="currentColor" /></button>
           <button className="grid h-9 w-9 place-items-center rounded-full bg-white text-ink-900" aria-label={playing ? "Pause" : "Play"} onClick={() => emit("mini-action", "toggle")}>
@@ -357,7 +357,7 @@ export function MiniPlayer() {
           <button className="icon-btn h-8 w-8" aria-label="Next" onClick={() => emit("mini-action", "next")}><SkipForward className="h-4 w-4" fill="currentColor" /></button>
           <span className="ml-1 rounded-full bg-accent/20 px-2 py-0.5 font-display text-[11.5px] font-semibold tabular-nums text-accent2" title="Playback speed">{fmtSpeed(params?.speed ?? 1)}</span>
           <div className="ml-2 flex min-w-[70px] flex-1 items-center gap-1.5">
-            <Volume2 className="h-3.5 w-3.5 shrink-0 text-white/45" />
+            <Volume2 className="h-3.5 w-3.5 shrink-0 text-white/65" />
             <Slider label="Volume" min={0} max={1} value={params?.volume ?? 0.8} onChange={(v) => { setParams((p) => (p ? { ...p, volume: v } : p)); api.setParams({ volume: v, muted: false }); }} />
           </div>
         </div>

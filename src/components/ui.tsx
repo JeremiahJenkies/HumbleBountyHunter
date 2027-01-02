@@ -1,7 +1,7 @@
 // Shared building blocks.
 import { AnimatePresence, motion } from "framer-motion";
 import { AlertCircle, CheckCircle2, ChevronLeft, ChevronRight, Info, Music2, X } from "lucide-react";
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { artSrc, thumbSrc } from "../lib/api";
 import { useUi } from "../store/ui";
@@ -55,13 +55,16 @@ export function Artwork({ src, title, size = 48, className = "", rounded = "roun
   const url = stage === 0 ? thumbSrc(src, typeof size === "number" ? size : 768) : stage === 1 ? artSrc(src) : null;
   const setFailed = () => setStage((s) => s + 1);
   const hue = hashHue(title ?? "");
-  const style = typeof size === "number" ? { width: size, height: size } : { width: size, height: size };
+  // Fluid covers take their height from the width: a percentage height would stretch them to
+  // whatever box they sit in.
+  const style: CSSProperties = typeof size === "number" ? { width: size, height: size } : { width: size, aspectRatio: "1" };
+  const tint = `linear-gradient(135deg, hsl(${hue} 60% 42%), hsl(${(hue + 60) % 360} 65% 28%))`;
   return url ? (
-    <img src={url} alt="" draggable={false} loading="lazy" decoding="async" onError={setFailed} className={`${rounded} object-cover shrink-0 bg-white/5 ${className}`} style={style} />
+    <img src={url} alt="" draggable={false} loading="lazy" decoding="async" onError={setFailed} onLoad={(e) => { e.currentTarget.style.backgroundImage = ""; }} className={`${rounded} object-cover shrink-0 bg-white/5 ${className}`} style={{ ...style, backgroundImage: tint }} />
   ) : (
     <div
       className={`${rounded} shrink-0 grid place-items-center ${className}`}
-      style={{ ...style, background: `linear-gradient(135deg, hsl(${hue} 70% 45%), hsl(${(hue + 60) % 360} 75% 30%))` }}
+      style={{ ...style, background: tint }}
     >
       <Music2 className="text-white/70" style={{ width: "36%", height: "36%" }} />
     </div>
@@ -180,7 +183,7 @@ export function ContextMenu({ at, items, onClose }: { at: { x: number; y: number
               it.onClick?.();
             }}
           >
-            <span className="grid w-4 place-items-center text-white/55">{it.icon}</span>
+            <span className="grid w-4 place-items-center text-white/[0.72]">{it.icon}</span>
             {it.label}
           </button>
         ),
@@ -195,7 +198,7 @@ export function Empty({ icon, title, body, action }: { icon: ReactNode; title: s
     <div className="grid place-items-center py-20 text-center">
       <div className="mb-4 grid h-16 w-16 place-items-center rounded-2xl bg-gradient-to-br from-accent/25 to-accent2/15 text-accent2">{icon}</div>
       <h3 className="font-display text-[17px] font-semibold">{title}</h3>
-      {body && <p className="mt-1.5 max-w-sm text-[13px] text-white/50">{body}</p>}
+      {body && <p className="mt-1.5 max-w-sm text-[13px] text-white/70">{body}</p>}
       {action && <div className="mt-5">{action}</div>}
     </div>
   );
@@ -206,7 +209,7 @@ export function PageHeader({ title, subtitle, children }: { title: string; subti
     <div className="mb-6 flex flex-wrap items-end justify-between gap-4">
       <div>
         <h1 className="font-display text-[30px] font-semibold leading-tight tracking-tight">{title}</h1>
-        {subtitle && <div className="mt-1 text-[13px] text-white/50">{subtitle}</div>}
+        {subtitle && <div className="mt-1 text-[13px] text-white/70">{subtitle}</div>}
       </div>
       <div className="flex flex-wrap items-center gap-2">{children}</div>
     </div>
@@ -223,7 +226,13 @@ export function Badge({ children, tone = "neutral", title }: { children: ReactNo
     bad: "bg-rose-500/10 text-rose-300 border-rose-500/20",
     sc: "bg-orange-500/10 text-orange-300 border-orange-500/25",
   };
-  return <span title={title} className={`inline-flex items-center gap-1 rounded-md border px-1.5 py-px text-[10.5px] font-semibold uppercase tracking-wide ${tones[tone]}`}>{children}</span>;
+  return <span title={title} className={`inline-flex items-center gap-1 rounded-md border px-1.5 py-px text-[11.5px] font-semibold uppercase tracking-wide ${tones[tone]}`}>{children}</span>;
+}
+
+/** How good a file is, in one word (details on hover). */
+export function QualityBadge({ q }: { q: import("../lib/quality").Quality }) {
+  const c = { good: "text-emerald-300", neutral: "text-white/70", warn: "text-amber-300", bad: "text-rose-300" }[q.tone];
+  return <span title={q.title} className={`text-[12px] font-medium ${c}`}>{q.label}</span>;
 }
 
 /** A horizontal shelf with arrow buttons that appear on hover when there is more to see. */

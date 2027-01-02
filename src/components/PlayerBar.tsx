@@ -1,9 +1,12 @@
 // Bottom transport bar with progress, volume, speed and queue.
-import { AudioLines, Heart, ListOrdered, Loader2, Maximize2, Pause, Play, Repeat, Repeat1, Shuffle, SkipBack, SkipForward, Volume1, Volume2, VolumeX } from "lucide-react";
+import { AudioLines, ChevronUp, Heart, ListOrdered, Loader2, Lock, Maximize2, Music, Pause, Play, Repeat, Repeat1, Shuffle, SkipBack, SkipForward, Volume1, Volume2, VolumeX } from "lucide-react";
 import { lazy, Suspense, useEffect, useRef, useState } from "react";
 import { fmtSpeed, fmtTime } from "../lib/format";
-import { livePosition, usePlayer } from "../store/player";
+import { forgetSound, hasOwnSound, onSongSound } from "../lib/songSound";
+import { fromPos, snap, SNAPS, toPos } from "../lib/speed";
+import { heardSpeed, livePosition, usePlayer } from "../store/player";
 import { useUi } from "../store/ui";
+import { LoopClip } from "./LoopClip";
 import { Artwork, Badge, Slider, Toggle } from "./ui";
 const SoundPresets = lazy(() => import("../pages/NowPlaying").then((m) => ({ default: m.SoundPresets })));
 
@@ -36,6 +39,9 @@ export function ProgressBar() {
   const pos = useLivePosition(60);
   const dur = usePlayer((s) => s.status.duration ?? s.current?.duration ?? 0);
   const seek = usePlayer((s) => s.seek);
+  const loop = usePlayer((s) => s.loop);
+  // Times are what you hear: a 1:50 song lasts 2:10 at 0.85x.
+  const speed = usePlayer(heardSpeed);
   const [drag, setDrag] = useState<number | null>(null);
   const ref = useRef<HTMLDivElement>(null);
   const frac = drag ?? (dur ? pos / dur : 0);
@@ -44,16 +50,16 @@ export function ProgressBar() {
     return Math.min(1, Math.max(0, (x - r.left) / r.width));
   };
   return (
-    <div className="flex w-full items-center gap-3 text-[11.5px] tabular-nums text-white/45">
-      <span className="w-11 text-right">{fmtTime(drag != null ? drag * dur : pos)}</span>
+    <div className="flex w-full items-center gap-3 text-[11.5px] tabular-nums text-white/70">
+      <span className="w-11 text-right">{fmtTime((drag != null ? drag * dur : pos) / speed)}</span>
       <div
         ref={ref}
         className="group relative h-4 flex-1 cursor-pointer"
         role="slider"
         aria-label="Seek"
         aria-valuemin={0}
-        aria-valuemax={Math.round(dur)}
-        aria-valuenow={Math.round(pos)}
+        aria-valuemax={Math.round(dur / speed)}
+        aria-valuenow={Math.round(pos / speed)}
         tabIndex={0}
         onPointerDown={(e) => {
           (e.target as HTMLElement).setPointerCapture(e.pointerId);
@@ -72,12 +78,16 @@ export function ProgressBar() {
         <div className="absolute inset-x-0 top-1/2 h-1 -translate-y-1/2 rounded-full bg-white/[0.1] transition-all group-hover:h-1.5">
           <div className="h-full rounded-full bg-gradient-to-r from-accent to-accent2" style={{ width: `${frac * 100}%` }} />
         </div>
+        {loop.a != null && dur > 0 && (
+          <div className="pointer-events-none absolute top-1/2 h-3 -translate-y-1/2 rounded-[3px] border-x-2 border-white/90 bg-white/15" aria-hidden
+            style={{ left: `${(loop.a / dur) * 100}%`, width: loop.b != null ? `${((loop.b - loop.a) / dur) * 100}%` : 0 }} />
+        )}
         <div
           className="absolute top-1/2 h-3 w-3 -translate-x-1/2 -translate-y-1/2 rounded-full bg-white opacity-0 shadow transition-opacity group-hover:opacity-100"
           style={{ left: `${frac * 100}%` }}
         />
       </div>
-      <span className="w-11">{fmtTime(dur)}</span>
+      <span className="w-11" title={speed !== 1 ? `${fmtTime(dur)} at normal speed` : undefined}>{fmtTime(dur / speed)}</span>
     </div>
   );
 }
@@ -91,7 +101,7 @@ export function PlayerBar() {
   const VolIcon = vol === 0 ? VolumeX : vol < 0.5 ? Volume1 : Volume2;
 
   return (
-    <footer className="glass-strong relative z-20 grid h-[92px] shrink-0 grid-cols-[minmax(240px,1fr)_minmax(420px,1.4fr)_minmax(240px,1fr)] items-center gap-6 border-t border-white/[0.06] px-5">
+    <footer className="glass-strong relative z-20 grid h-[96px] shrink-0 grid-cols-[minmax(200px,1fr)_minmax(300px,1.3fr)_300px] items-center gap-6 border-t border-white/[0.06] px-5">
       <div className="flex min-w-0 items-center gap-3.5">
         {t ? (
           <>
@@ -105,14 +115,14 @@ export function PlayerBar() {
                 {t.source === "jamendo" && <Badge tone="accent" title={p.info?.attribution ?? undefined}>Jamendo</Badge>}
                 {p.info?.preview && <Badge tone="warn">Preview</Badge>}
               </div>
-              <div className="truncate text-[12.5px] text-white/50">{t.artist ?? t.scUser ?? "Unknown artist"}</div>
+              <div className="truncate text-[12.5px] text-white/70">{t.artist ?? t.scUser ?? "Unknown artist"}</div>
             </div>
             <button className={`icon-btn shrink-0 ${t.favourite ? "text-rose-400" : ""}`} aria-label="Favourite" onClick={() => p.toggleFavourite(t.id)}>
               <Heart className="h-4 w-4" fill={t.favourite ? "currentColor" : "none"} />
             </button>
           </>
         ) : (
-          <span className="text-[13px] text-white/35">Pick something to play</span>
+          <span className="text-[13px] text-white/60">Pick something to play</span>
         )}
       </div>
 
@@ -135,42 +145,55 @@ export function PlayerBar() {
         <ProgressBar />
       </div>
 
-      <div className="flex items-center justify-end gap-3">
-        <button
-          className={`chip gap-1.5 ${p.params.bypass ? "chip-on" : ""}`}
-          aria-pressed={p.params.bypass}
-          title={p.params.bypass ? "Hearing the original audio. Click to hear your preset again." : "Compare with the original audio (A/B)"}
-          onClick={() => p.setParams({ bypass: !p.params.bypass })}
-        >
-          <AudioLines className="h-3.5 w-3.5" />{p.params.bypass ? "Original" : "A/B"}
-        </button>
-        <SpeedPill />
-        <button className={`icon-btn ${useUi.getState().queueOpen ? "text-accent2" : ""}`} aria-label="Queue" onClick={() => useUi.setState((s) => ({ queueOpen: !s.queueOpen }))}>
-          <ListOrdered className="h-4 w-4" />
-        </button>
-        <div className="flex w-[150px] items-center gap-2">
-          <button className="icon-btn h-8 w-8" aria-label={p.params.muted ? "Unmute" : "Mute"} onClick={() => p.setParams({ muted: !p.params.muted })}>
-            <VolIcon className="h-4 w-4" />
-          </button>
-          <Slider label="Volume" min={0} max={1} step={0.01} value={vol} onChange={(v) => p.setParams({ volume: v, muted: false })} />
+      <div className="flex flex-col gap-1.5">
+        <SpeedStrip />
+        <div className="flex items-center justify-between">
+          <div className="flex items-center gap-0.5">
+            <button
+              className={`chip h-7 gap-1.5 ${p.params.bypass ? "chip-on" : ""}`}
+              aria-pressed={p.params.bypass}
+              title={p.params.bypass ? "Hearing the original audio. Click to hear your sound again." : "Compare with the original audio"}
+              onClick={() => p.setParams({ bypass: !p.params.bypass })}
+            >
+              <AudioLines className="h-3.5 w-3.5" />{p.params.bypass ? "Original" : "A/B"}
+            </button>
+            <LoopClip />
+            <QueueButton />
+          </div>
+          <div className="flex w-[108px] items-center gap-1">
+            <button className="icon-btn h-8 w-8 shrink-0" aria-label={p.params.muted ? "Unmute" : "Mute"} onClick={() => p.setParams({ muted: !p.params.muted })}>
+              <VolIcon className="h-4 w-4" />
+            </button>
+            <Slider label="Volume" min={0} max={1} step={0.01} value={vol} onChange={(v) => p.setParams({ volume: v, muted: false })} />
+          </div>
+          <button className="icon-btn h-8 w-8" aria-label="Now Playing" onClick={() => go({ name: "nowplaying" })}><Maximize2 className="h-4 w-4" /></button>
         </div>
-        <button className="icon-btn" aria-label="Now Playing" onClick={() => go({ name: "nowplaying" })}><Maximize2 className="h-4 w-4" /></button>
       </div>
     </footer>
   );
 }
 
-/** Speed pill in the player bar. Click opens a quick panel: speed slider, Preserve Pitch, 1x reset. */
-function SpeedPill() {
+function QueueButton() {
+  const open = useUi((s) => s.queueOpen);
+  return <button className={`icon-btn ${open ? "text-accent2" : ""}`} aria-pressed={open} aria-label="Queue" title="Queue (Q)" onClick={() => useUi.setState((s) => ({ queueOpen: !s.queueOpen }))}><ListOrdered className="h-4 w-4" /></button>;
+}
+
+/** Speed, always at hand: slider with snap points, pitch lock, and a panel for the rest. */
+function SpeedStrip() {
   const speed = usePlayer((s) => s.params.speed);
   const preserve = usePlayer((s) => s.params.preservePitch);
   const locked = usePlayer((s) => !!s.info?.locked);
   const lockReason = usePlayer((s) => s.info?.lockReason);
   const setParams = usePlayer((s) => s.setParams);
-  const step = usePlayer((s) => s.speedStep);
+  const id = usePlayer((s) => s.current?.id);
+  const title = usePlayer((s) => s.current?.title);
+  const remember = useUi((s) => s.settings.rememberSongSound);
   const go = useUi((s) => s.go);
   const [open, setOpen] = useState(false);
+  const [own, setOwn] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
+  const free = useRef(false);
+  useEffect(() => { setOwn(hasOwnSound(id)); return onSongSound(() => setOwn(hasOwnSound(id))); }, [id]);
 
   useEffect(() => {
     if (!open) return;
@@ -181,50 +204,57 @@ function SpeedPill() {
     return () => { window.removeEventListener("mousedown", close); window.removeEventListener("keydown", esc); };
   }, [open]);
 
+  const shown = locked ? 1 : speed;
+  const pct = (v: number) => ((toPos(v) + 1) / 2) * 100;
+  const at = pct(shown);
   return (
-    <div ref={ref} className="relative">
+    <div ref={ref} className="relative flex h-9 items-center gap-2" title={locked ? lockReason ?? undefined : undefined}>
       <button
-        onClick={() => setOpen((o) => !o)}
-        onWheel={(e) => !locked && step(e.deltaY < 0)}
-        aria-expanded={open}
-        title={locked ? "Speed locked for this SoundCloud track" : "Playback speed: click for options, scroll to adjust"}
-        className={`flex h-8 items-center gap-1.5 rounded-full border px-3 font-display text-[12.5px] font-semibold tabular-nums transition ${
-          locked ? "border-white/10 text-white/35" : speed !== 1 ? "border-accent/40 bg-accent/15 text-white shadow-glow" : "border-white/10 text-white/70 hover:text-white"
-        }`}
+        className={`icon-btn h-8 w-8 shrink-0 ${preserve ? "text-accent2" : "text-white/70"}`}
+        disabled={locked} aria-pressed={preserve} aria-label="Keep the pitch when the speed changes"
+        title={preserve ? "Pitch is locked: the key stays the same at any speed" : "Pitch follows speed, like a record. Click to lock it."}
+        onClick={() => setParams({ preservePitch: !preserve })}
       >
-        {locked ? "1.00x" : fmtSpeed(speed)}
-        {!locked && !preserve && <span className="h-1.5 w-1.5 rounded-full bg-amber-300" title="Pitch follows speed" />}
+        {preserve ? <Lock className="h-3.5 w-3.5" /> : <Music className="h-3.5 w-3.5" />}
+      </button>
+      <div className="relative flex-1" onPointerDown={(e) => { free.current = e.shiftKey; }} onPointerMove={(e) => { free.current = e.shiftKey; }}
+        onDoubleClick={() => !locked && setParams({ speed: 1 })} onWheel={(e) => !locked && setParams({ speed: speed + (e.deltaY < 0 ? 0.01 : -0.01) })}>
+        <input type="range" className="slider centred" aria-label="Playback speed" aria-valuetext={fmtSpeed(shown)} disabled={locked}
+          min={-1} max={1} step={0.001} value={toPos(shown)}
+          style={{ ["--from" as string]: `${Math.min(50, at)}%`, ["--to" as string]: `${Math.max(50, at)}%` }}
+          onChange={(e) => setParams({ speed: snap(fromPos(parseFloat(e.target.value)), free.current) })}
+          onKeyDown={(e) => {
+            const d = e.key === "ArrowRight" || e.key === "ArrowUp" ? 0.01 : e.key === "ArrowLeft" || e.key === "ArrowDown" ? -0.01 : 0;
+            if (d) { e.preventDefault(); setParams({ speed: speed + d }); }
+          }} />
+        <div className="speed-ticks" aria-hidden>{SNAPS.map((s) => <i key={s} className={Math.abs(s - shown) < 0.004 ? "now" : ""} style={{ left: `${pct(s)}%` }} />)}</div>
+      </div>
+      <button onClick={() => setOpen((o) => !o)} aria-expanded={open} title="Packs, pitch and what this song remembers"
+        className={`flex h-8 w-[76px] shrink-0 items-center justify-center gap-1 rounded-full border font-display text-[13px] font-semibold tabular-nums transition-colors ${shown !== 1 ? "border-accent/50 bg-accent/20 text-white" : "border-white/10 text-white/80 hover:text-white"}`}>
+        {fmtSpeed(shown)}<ChevronUp className={`h-3 w-3 transition-transform ${open ? "rotate-180" : ""}`} />
       </button>
       {open && (
-        <div className="glass-strong absolute bottom-12 right-0 z-50 w-[340px] rounded-2xl p-4 shadow-glass" role="dialog" aria-label="Playback speed">
-          <div className="mb-3 flex items-center justify-between">
-            <span className="font-display text-[14px] font-semibold">Playback Speed</span>
-            <button className="rounded-md bg-white/[0.08] px-2 py-1 text-[10.5px] font-semibold uppercase tracking-wide text-white/70 hover:text-white"
-              onClick={() => { setOpen(false); go({ name: "nowplaying" }); }}>Settings</button>
-          </div>
+        <div className="popover absolute bottom-11 right-0 z-50 w-[340px] rounded-2xl p-4 shadow-glass" role="dialog" aria-label="Speed and sound">
           {locked ? (
-            <p className="text-[12px] leading-relaxed text-white/55">{lockReason}</p>
+            <p className="text-[12.5px] leading-relaxed text-white/70">{lockReason}</p>
           ) : (
             <>
-              <div className="flex items-center gap-3">
-                <span className="text-[12px] tabular-nums text-white/50">0.5x</span>
-                <Slider label="Playback speed" min={0.5} max={2} step={0.05} value={speed} onChange={(v) => setParams({ speed: v })} />
-                <span className="text-[12px] tabular-nums text-white/50">2x</span>
-              </div>
-              <div className="mt-1 text-center font-display text-[20px] font-semibold tabular-nums grad-text">{fmtSpeed(speed)}</div>
-              <div className="mt-3 flex items-center justify-between border-t border-white/[0.07] pt-3">
-                <label className="flex cursor-pointer items-center gap-2.5 text-[13px] text-white/80">
-                  <Toggle label="Preserve Pitch" on={preserve} onChange={(v) => setParams({ preservePitch: v })} />
-                  Preserve Pitch
-                </label>
-                <button className="rounded-md bg-white/[0.08] px-2 py-1 text-[11px] font-semibold text-white/70 hover:text-white disabled:opacity-40"
-                  disabled={speed === 1} onClick={() => setParams({ speed: 1 })} title="Reset to 1x">1x</button>
-              </div>
-              <p className="mt-2 text-[11px] text-white/40">{preserve ? "Key stays the same at any speed." : "Off: pitch rises and falls with speed, like a record."}</p>
-              <div className="mt-3 border-t border-white/[0.07] pt-3">
-                <div className="label mb-2">Presets</div>
+              <div className="flex flex-wrap gap-1.5">{SNAPS.map((s) => <button key={s} className={`chip ${Math.abs(speed - s) < 0.004 ? "chip-on" : ""}`} onClick={() => setParams({ speed: s })}>{fmtSpeed(s)}</button>)}</div>
+              <label className="mt-3 flex cursor-pointer items-center justify-between border-t border-white/[0.08] pt-3 text-[13px]">
+                <span>Keep the pitch<span className="block text-[12px] text-white/65">{preserve ? "Same key at any speed" : "Pitch follows speed, like a record"}</span></span>
+                <Toggle label="Keep the pitch" on={preserve} onChange={(v) => setParams({ preservePitch: v })} />
+              </label>
+              <div className="mt-3 border-t border-white/[0.08] pt-3">
+                <div className="label mb-2">Packs</div>
                 <Suspense fallback={null}><SoundPresets compact /></Suspense>
               </div>
+              {remember && id != null && (
+                <div className="mt-3 flex items-center gap-3 border-t border-white/[0.08] pt-3 text-[12.5px] text-white/70">
+                  <span className="min-w-0 flex-1">{own ? <>Remembered for <span className="text-white">{title}</span></> : "Change the speed or pack and this song remembers it."}</span>
+                  {own && <button className="chip h-6 px-2" onClick={() => forgetSound(id)}>Forget</button>}
+                </div>
+              )}
+              <button className="mt-3 text-[12.5px] font-medium text-accent2 hover:underline" onClick={() => { setOpen(false); go({ name: "viral" }); }}>All sound settings</button>
             </>
           )}
         </div>

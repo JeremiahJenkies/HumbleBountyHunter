@@ -52,7 +52,7 @@ fn clean(s: Option<std::borrow::Cow<'_, str>>) -> Option<String> {
 }
 
 /// Save embedded cover art into the artwork cache (deduplicated by content hash).
-fn cache_artwork(art_dir: &Path, data: &[u8], mime: Option<&str>) -> Option<String> {
+pub fn cache_artwork(art_dir: &Path, data: &[u8], mime: Option<&str>) -> Option<String> {
     if data.len() < 64 {
         return None;
     }
@@ -134,9 +134,9 @@ pub fn read_track(path: &Path, art_dir: &Path, folder_id: Option<i64>) -> AppRes
                 if let Some(v) = clean(tag.title()) {
                     t.title = v;
                 }
-                t.artist = clean(tag.artist());
+                t.artist = clean(tag.artist()).map(|a| if a == "SONORA Originals" { "HumbleBountyHunter Originals".into() } else { a });
                 t.album = clean(tag.album());
-                t.genre = clean(tag.genre());
+                t.genre = crate::names::real_genre(clean(tag.genre()));
                 t.year = tag.year().map(|y| y as i64);
                 t.track_no = tag.track().map(|v| v as i64);
                 t.disc_no = tag.disk().map(|v| v as i64);
@@ -248,6 +248,12 @@ pub fn run_scan(job: ScanJob, cancel: Arc<AtomicBool>, progress: impl Fn(&ScanPr
             let ps = path.to_string_lossy();
             if let Some(f) = fid {
                 *per_folder.entry(*f).or_default() += 1;
+            }
+            // A copy that was merged into another song stays out (unless opened by hand).
+            if fid.is_some() && db::is_hidden(&tx, &ps) {
+                prog.skipped += 1;
+                prog.processed += 1;
+                continue;
             }
             if !job.force {
                 if let (Ok(meta), Ok(Some((size, mtime)))) = (fs::metadata(path), db::file_stamp(&tx, &ps)) {

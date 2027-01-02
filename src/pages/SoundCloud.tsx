@@ -45,13 +45,13 @@ export function ScTrackRow({ t, i, list }: { t: ScTrack; i: number; list: ScTrac
         <Artwork src={t.artwork} title={t.title} size={42} rounded="rounded-md" />
         <div className="min-w-0">
           <div className="truncate font-medium">{t.title}</div>
-          <button className="truncate text-[12px] text-white/45 hover:text-white hover:underline" onClick={() => t.userUrl && openUrl(t.userUrl)}>{t.user}</button>
+          <button className="truncate text-[12px] text-white/65 hover:text-white hover:underline" onClick={() => t.userUrl && openUrl(t.userUrl)}>{t.user}</button>
         </div>
       </div>
-      <span className="truncate text-white/40">{t.genre || "—"}</span>
+      <span className="truncate text-white/65">{t.genre || "—"}</span>
       <Availability t={t} />
-      <span className="text-[12px] tabular-nums text-white/35">{fmtCount(t.plays)} plays</span>
-      <span className="tabular-nums text-white/45">{fmtTime(t.duration)}</span>
+      <span className="text-[12px] tabular-nums text-white/60">{fmtCount(t.plays)} plays</span>
+      <span className="tabular-nums text-white/65">{fmtTime(t.duration)}</span>
       <button className="icon-btn h-8 w-8 opacity-60 group-hover:opacity-100" aria-label="Open on SoundCloud" title="Open on SoundCloud" onClick={() => t.permalink && openUrl(t.permalink)}><ExternalLink className="h-3.5 w-3.5" /></button>
       <ContextMenu at={menu} items={items} onClose={() => setMenu(null)} />
     </div>
@@ -120,7 +120,7 @@ export function SoundCloudPage() {
       <div className="glass mb-5 rounded-3xl p-4">
         <form className="flex gap-2" onSubmit={(e) => { e.preventDefault(); setGenre(undefined); run(); }}>
           <div className="relative flex-1">
-            <Search className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-white/35" />
+            <Search className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-white/60" />
             <input className="input pl-10" value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search SoundCloud tracks, artists or playlists" aria-label="Search SoundCloud" />
           </div>
           <button className="btn-primary h-10 px-5" disabled={loading}>{loading ? <Loader2 className="h-4 w-4 animate-spin" /> : "Search"}</button>
@@ -132,7 +132,7 @@ export function SoundCloudPage() {
         </div>
       </div>
 
-      <div className="mb-4 flex items-start gap-2 rounded-2xl bg-white/[0.03] p-3 text-[12px] leading-relaxed text-white/50">
+      <div className="mb-4 flex items-start gap-2 rounded-2xl bg-white/[0.03] p-3 text-[12px] leading-relaxed text-white/70">
         <Sparkles className="mt-0.5 h-4 w-4 shrink-0 text-accent2" />
         <span>HumbleBountyHunter's speed and pitch engine works on SoundCloud tracks whose uploader chose a Creative Commons licence that allows adaptations (<b className="text-white/70">Speed OK</b>). Everything else plays exactly as published at 1.00x, because SoundCloud's API terms don't permit modifying uploads without the creator's consent.</span>
       </div>
@@ -153,7 +153,7 @@ export function SoundCloudPage() {
             <button key={u.urn} className="rounded-2xl p-3 text-center transition hover:bg-white/[0.05]" onClick={async () => setDetail({ title: `Tracks by ${u.username}`, tracks: await api.scUserTracks(u.urn) })}>
               <Artwork src={u.avatar} title={u.username} size="100%" rounded="rounded-full" className="aspect-square" />
               <div className="mt-2 truncate font-semibold">{u.username}</div>
-              <div className="text-[11.5px] text-white/40">{fmtCount(u.followers)} followers · {u.tracks ?? 0} tracks</div>
+              <div className="text-[11.5px] text-white/65">{fmtCount(u.followers)} followers · {u.tracks ?? 0} tracks</div>
             </button>
           ))}
         </div>
@@ -163,7 +163,7 @@ export function SoundCloudPage() {
             <button key={pl.urn} className="rounded-2xl p-3 text-left transition hover:bg-white/[0.05]" onClick={async () => setDetail({ title: pl.title, tracks: await api.scPlaylistTracks(pl.urn) })}>
               <Artwork src={pl.artwork} title={pl.title} size="100%" rounded="rounded-xl" className="aspect-square" />
               <div className="mt-2 truncate font-semibold">{pl.title}</div>
-              <div className="truncate text-[11.5px] text-white/40">{pl.user} · {pl.trackCount ?? 0} tracks</div>
+              <div className="truncate text-[11.5px] text-white/65">{pl.user} · {pl.trackCount ?? 0} tracks</div>
             </button>
           ))}
         </div>

@@ -1,6 +1,6 @@
 // Discover: Jamendo's independent catalogue (its own popularity ordering), your listening-based
 // recommendations and recently discovered streams. No invented trends or play counts.
-import { Compass, KeyRound, RefreshCw } from "lucide-react";
+import { Compass, RefreshCw } from "lucide-react";
 import { useEffect, useState } from "react";
 import { api, type DiscoverSection } from "../lib/api";
 import { useUi } from "../store/ui";
@@ -23,23 +23,9 @@ export function DiscoverPage() {
   const errors = data?.sections.filter((s) => s.error) ?? [];
   return (
     <div className="h-full overflow-y-auto">
-      <PageHeader title="Discover" subtitle="Independent music and picks based on what you actually listen to. Every track shows where it comes from and its licence.">
+      <PageHeader title="Discover" subtitle={data?.jamendoReady ? "Picks from your library and independent music from Jamendo." : "Picks from your library, by how songs sound."}>
         <button className="btn" onClick={load} disabled={loading}><RefreshCw className={`h-4 w-4 ${loading ? "animate-spin" : ""}`} /> Refresh</button>
       </PageHeader>
-
-      {data && !data.jamendoReady && (
-        <div className="glass relative mb-6 overflow-hidden rounded-3xl p-6">
-          <div className="pointer-events-none absolute -right-16 -top-20 h-56 w-56 rounded-full bg-accent2/20 blur-3xl" />
-          <div className="relative flex flex-wrap items-center gap-5">
-            <div className="grid h-12 w-12 place-items-center rounded-2xl bg-gradient-to-br from-accent to-accent2"><KeyRound className="h-5 w-5" /></div>
-            <div className="min-w-[240px] flex-1">
-              <div className="font-display text-[17px] font-semibold">Connect Jamendo to fill Discover</div>
-              <div className="text-[12.5px] text-white/50">Trending independent music and the genre shelves come from Jamendo's catalogue of 600,000+ Creative Commons tracks. It needs a free API client ID for non-commercial apps.</div>
-            </div>
-            <button className="btn-primary" onClick={() => go({ name: "settings", section: "sources" })}>Set up in Settings</button>
-          </div>
-        </div>
-      )}
 
       {error && <div className="mb-4 rounded-2xl bg-rose-500/10 p-4 text-[13px] text-rose-200">{error}</div>}
       {loading && !data && (
@@ -53,7 +39,7 @@ export function DiscoverPage() {
         <section key={s.id} className="mb-8">
           <div className="mb-3 flex items-baseline gap-3">
             <h2 className="section-title">{s.title}</h2>
-            <span className="text-[12px] text-white/40">{s.subtitle}</span>
+            <span className="text-[12px] text-white/65">{s.subtitle}</span>
           </div>
           <TrackShelf tracks={s.tracks} />
         </section>
@@ -61,13 +47,16 @@ export function DiscoverPage() {
 
       {data && !filled.length && !loading && (
         <Empty icon={<Compass className="h-7 w-7" />} title="Nothing to discover yet"
-          body={data.jamendoReady ? "Jamendo returned no tracks right now. Try Refresh in a moment." : "Connect Jamendo, or play some music so HumbleBountyHunter can learn what you like."} />
+          body={data.jamendoReady ? "Jamendo returned no tracks right now. Try Refresh in a moment." : "Play some songs first: picks get better with every one."} />
+      )}
+      {data && !data.jamendoReady && (
+        <p className="mt-2 text-[12.5px] text-white/65">Want new music here too? <button className="text-accent2 hover:underline" onClick={() => go({ name: "settings", section: "sources" })}>Connect Jamendo</button> for free, independent songs.</p>
       )}
       {errors.length > 0 && (
-        <div className="mt-2 text-[11.5px] text-white/35">Some shelves couldn't load: {Array.from(new Set(errors.map((e) => e.error))).join(" · ")}</div>
+        <div className="mt-2 text-[11.5px] text-white/60">Some shelves couldn't load: {Array.from(new Set(errors.map((e) => e.error))).join(" · ")}</div>
       )}
       {data?.jamendoReady && (
-        <div className="mt-6 text-[11px] text-white/30">Catalogue and popularity order from Jamendo (jamendo.com). Music by its creators under Creative Commons licences; open any track to visit its page.</div>
+        <div className="mt-6 text-[11.5px] text-white/60">Catalogue and popularity order from Jamendo (jamendo.com). Music by its creators under Creative Commons licences; open any track to visit its page.</div>
       )}
     </div>
   );

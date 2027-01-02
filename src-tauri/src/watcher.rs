@@ -163,6 +163,9 @@ pub fn apply(db_path: &Path, art_dir: &Path, watched: &[(i64, PathBuf)], paths: 
     let tx = conn.unchecked_transaction()?;
     for p in &present {
         let ps = p.to_string_lossy().to_string();
+        if db::is_hidden(&tx, &ps) {
+            continue;
+        }
         let known: Option<i64> = tx.query_row("SELECT id FROM tracks WHERE path = ?", [&ps], |r| r.get(0)).optional()?;
         let size = std::fs::metadata(p).map(|m| m.len()).unwrap_or(0);
         // Rename / move inside the library: same content under a new path keeps its entry.

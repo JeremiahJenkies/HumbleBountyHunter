@@ -619,9 +619,9 @@ impl Renderer {
                 let _ = self.recycle_tx.try_send(c.data);
                 continue;
             }
-            if self.waiting_first_chunk || c.track != self.fed_track {
+            if self.waiting_first_chunk || c.track != self.fed_track || c.jumped_to.is_some() {
                 // A new track (or the first audio after a load/seek) starts at the next frame.
-                let start = if self.waiting_first_chunk { self.start_secs } else { 0.0 };
+                let start = if self.waiting_first_chunk { self.start_secs } else { c.jumped_to.unwrap_or(0.0) };
                 self.rs.begin_segment(c.track, c.rate.max(1), start, c.loudness);
                 self.known[self.known_idx] = (c.track, c.loudness);
                 self.known_idx = (self.known_idx + 1) % self.known.len();

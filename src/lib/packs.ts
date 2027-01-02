@@ -25,6 +25,16 @@ export const PACK_CATEGORIES: string[] = data.categories;
 export const usePackUi = create<{ packId: string | null; intensity: number }>(() => ({ packId: null, intensity: 1 }));
 export const BUILTIN_PACKS: AudioPack[] = data.packs as AudioPack[];
 
+/** Packs that are the same idea at different strengths: one card with a strength slider. */
+export const PACK_FAMILIES: { name: string; desc: string; steps: [string, string][] }[] = [
+  { name: "Slowed + Reverb", desc: "The classic slowed edit, from gentle to barely moving", steps: [["slowed-reverb", "0.80x"], ["super-slowed", "0.62x"], ["extra-slowed", "0.55x"]] },
+  { name: "Sped Up", desc: "Pitch rises with the speed: sped up, Nightcore and beyond", steps: [["sped-up", "1.20x"], ["nightcore", "1.30x"], ["hyper-nightcore", "1.45x"], ["super-sped", "1.50x"]] },
+  { name: "Slowed + Bass", desc: "Slowed with a heavy low end", steps: [["slowed-bass", "Bass"], ["slowed-reverb-bass", "+ Reverb"], ["slowed-8d-bass", "+ 8D"]] },
+  { name: "Bass Boost", desc: "Deeper and louder low end, kept clean by the limiter", steps: [["deep-bass", "Deep"], ["bass-boosted", "Boosted"]] },
+  { name: "Deep Voice", desc: "Same speed, lower pitch", steps: [["deep-voice", "Deep"], ["demon-voice", "Demon"]] },
+  { name: "High Voice", desc: "Same speed, higher pitch", steps: [["high-voice", "High"], ["chipmunk", "Chipmunk"]] },
+];
+
 /** Creative-effect defaults (everything off). Mirrors `FX` in engine/src/params.rs. */
 export const FX_DEFAULTS = {
   delayMs: 350, delayFeedback: 0.35, delayMix: 0, delayPingPong: 0, satDrive: 0, satMix: 1, width: 1,
@@ -146,10 +156,15 @@ type Hooks = {
   setParams: (p: Partial<AudioParams>) => void;
   linkFor: (playlistId: number) => PlaylistLink | null;
   notify: (msg: string) => void;
+  /** A playlist's own sound came on or went off. */
+  onLinked?: (on: boolean) => void;
 };
 type PackChoice = { packId: string | null; intensity: number };
 let hooks: Hooks | null = null;
 const linked = kept<{ playlistId: number; saved: Partial<AudioParams>; pack: PackChoice }>("hbh.playlistSound");
+
+/** Is a playlist's linked sound on right now? */
+export const playlistSoundOn = () => linked.get() != null;
 
 export function registerPackHooks(h: Hooks) {
   hooks = h;
@@ -170,6 +185,7 @@ export function onPlayContext(ctx: PlayContext | null) {
   const choice = was?.pack ?? { ...usePackUi.getState() };
   if (!link) {
     linked.set(null);
+    hooks.onLinked?.(false);
     hooks.setParams(undo);
     usePackUi.setState(choice);
     return;
@@ -183,6 +199,7 @@ export function onPlayContext(ctx: PlayContext | null) {
   if (eq) Object.assign(change, graphicEq(eq));
   const saved = Object.fromEntries([...PACK_KEYS, ...(eq ? EQ_KEYS : [])].map((k) => [k, base[k]]));
   linked.set({ playlistId: ctx!.playlistId!, saved, pack: choice });
+  hooks.onLinked?.(true);
   hooks.setParams(change);
   usePackUi.setState(link.pack ? { packId: link.pack.id, intensity: 1 } : choice);
   hooks.notify(`Playlist sound: ${link.label}`);

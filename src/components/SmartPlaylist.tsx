@@ -119,7 +119,7 @@ export function SmartPlaylistDialog({ open, id, initial, onClose }: { open: bool
                     <div className="flex flex-1 items-center gap-2">
                       <input className="input h-9" type={f.kind === "text" || f.kind === "genre" ? "text" : "number"} min={0} value={String(c.value ?? "")} aria-label="Rule value"
                         onChange={(e) => setCond(i, { value: f.kind === "text" || f.kind === "genre" ? e.target.value : Number(e.target.value) })} />
-                      {f.kind === "days" && <span className="text-[12.5px] text-white/50">days</span>}
+                      {f.kind === "days" && <span className="text-[12.5px] text-white/70">days</span>}
                     </div>
                   )
                 )}
@@ -140,7 +140,7 @@ export function SmartPlaylistDialog({ open, id, initial, onClose }: { open: bool
           songs
         </div>
         <div className="flex items-center justify-between border-t border-white/[0.06] pt-3">
-          <span className={`text-[12.5px] ${err ? "text-amber-300" : "text-white/50"}`}>{err ? "Finish the rules to see matches" : count == null ? "…" : `${count} song${count === 1 ? "" : "s"} match right now — the list updates itself`}</span>
+          <span className={`text-[12.5px] ${err ? "text-amber-300" : "text-white/70"}`}>{err ? "Finish the rules to see matches" : count == null ? "…" : `${count} song${count === 1 ? "" : "s"} match right now — the list updates itself`}</span>
           <div className="flex gap-2"><button className="btn" onClick={onClose}>Cancel</button><button className="btn-primary" disabled={!!err} onClick={save}>{id ? "Save" : "Create"}</button></div>
         </div>
       </div>

@@ -14,12 +14,13 @@ const PAGES: [string, Route, string?][] = [
   ["Home", { name: "home" }],
   ["Now Playing", { name: "nowplaying" }, "lyrics visualiser"],
   ["Discover", { name: "discover" }, "jamendo new"],
-  ["Local Library", { name: "library", tab: "tracks" }, "songs tracks"],
+  ["Songs", { name: "library", tab: "tracks" }, "songs tracks"],
   ["Artists", { name: "library", tab: "artists" }],
   ["Albums", { name: "library", tab: "albums" }],
   ["Playlists", { name: "playlists" }],
   ["Favourites", { name: "favourites" }, "liked hearts"],
-  ["Recently Played", { name: "recent" }, "history"],
+  ["History", { name: "recent" }, "recently played"],
+  ["Tidy up", { name: "tidy" }, "duplicates copies merge fix names genre cover library"],
   ["Viral Audio", { name: "viral" }, "audio packs presets tiktok slowed reverb"],
   ["Get Music", { name: "getmusic" }, "download convert organise flac mp3 free"],
   ["Spotify", { name: "spotify" }, "premium connect"],
@@ -153,27 +154,27 @@ export function CommandPalette() {
         <motion.div className="fixed inset-0 z-[80] flex items-start justify-center bg-black/45 pt-[12vh] backdrop-blur-[2px]" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} transition={{ duration: 0.12 }} onMouseDown={(e) => e.target === e.currentTarget && setOpen(false)}>
           <motion.div role="dialog" aria-label="Command palette" className="glass-strong w-[640px] overflow-hidden rounded-2xl border border-white/10 shadow-[0_40px_120px_-30px_rgba(0,0,0,0.9)]" initial={{ y: -10, scale: 0.98 }} animate={{ y: 0, scale: 1 }} exit={{ y: -8, scale: 0.98 }} transition={{ type: "spring", stiffness: 500, damping: 36 }}>
             <div className="flex items-center gap-3 border-b border-white/[0.07] px-4">
-              <Search className="h-4 w-4 text-white/40" />
-              <input ref={input} value={q} onChange={(e) => setQ(e.target.value)} onKeyDown={onKey} placeholder="Search songs, pages and actions…" className="h-14 w-full bg-transparent text-[15px] outline-none placeholder:text-white/30" aria-label="Command" />
-              <kbd className="rounded-md border border-white/10 px-1.5 py-0.5 text-[10.5px] text-white/40">Esc</kbd>
+              <Search className="h-4 w-4 text-white/65" />
+              <input ref={input} value={q} onChange={(e) => setQ(e.target.value)} onKeyDown={onKey} placeholder="Search songs, pages and actions…" className="h-14 w-full bg-transparent text-[15px] outline-none placeholder:text-white/60" aria-label="Command" />
+              <kbd className="rounded-md border border-white/10 px-1.5 py-0.5 text-[11.5px] text-white/65">Esc</kbd>
             </div>
             <div ref={listRef} className="max-h-[56vh] overflow-y-auto p-2" role="listbox">
-              {!items.length && <div className="px-3 py-8 text-center text-[13px] text-white/40">Nothing matches “{q}”.</div>}
+              {!items.length && <div className="px-3 py-8 text-center text-[13px] text-white/65">Nothing matches “{q}”.</div>}
               {items.map((it, i) => {
                 const header = it.group !== lastGroup ? (lastGroup = it.group) : null;
                 return (
                   <div key={it.id}>
-                    {header && <div className="px-3 pb-1 pt-2.5 text-[10.5px] font-semibold uppercase tracking-wider text-white/35">{header}</div>}
+                    {header && <div className="px-3 pb-1 pt-2.5 text-[11.5px] font-semibold uppercase tracking-wider text-white/60">{header}</div>}
                     <button data-k={i} role="option" aria-selected={i === sel} onMouseMove={() => setSel(i)} onClick={it.run} className={`flex w-full items-center gap-3 rounded-xl px-3 py-2 text-left text-[13.5px] ${i === sel ? "bg-white/[0.08] text-white" : "text-white/75"}`}>
-                      <span className="grid h-7 w-7 shrink-0 place-items-center text-white/50">{it.icon ?? <Command className="h-4 w-4" />}</span>
+                      <span className="grid h-7 w-7 shrink-0 place-items-center text-white/70">{it.icon ?? <Command className="h-4 w-4" />}</span>
                       <span className="min-w-0 flex-1 truncate">{it.label}</span>
-                      {it.hint && <span className="shrink-0 truncate text-[11.5px] text-white/35">{it.hint}</span>}
+                      {it.hint && <span className="shrink-0 truncate text-[11.5px] text-white/60">{it.hint}</span>}
                     </button>
                   </div>
                 );
               })}
             </div>
-            <div className="flex items-center gap-4 border-t border-white/[0.07] px-4 py-2 text-[11px] text-white/35">
+            <div className="flex items-center gap-4 border-t border-white/[0.07] px-4 py-2 text-[11.5px] text-white/60">
               <span><kbd className="font-sans">↑ ↓</kbd> move</span><span><kbd className="font-sans">↵</kbd> run</span><span className="ml-auto">Ctrl K</span>
             </div>
           </motion.div>

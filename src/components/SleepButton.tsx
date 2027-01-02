@@ -29,7 +29,7 @@ export function SleepButton() {
       </button>
       {open && (
         <div role="menu" className="glass-strong absolute right-0 top-full z-50 mt-2 w-52 rounded-2xl border border-white/10 p-1.5 shadow-2xl">
-          <div className="px-3 pb-1 pt-1.5 text-[10.5px] font-semibold uppercase tracking-wider text-white/35">Sleep timer · fades out</div>
+          <div className="px-3 pb-1 pt-1.5 text-[11.5px] font-semibold uppercase tracking-wider text-white/60">Sleep timer · fades out</div>
           {[15, 30, 45, 60, 90].map((m) => (
             <button key={m} role="menuitem" className="flex w-full items-center rounded-xl px-3 py-2 text-left text-[13px] text-white/80 hover:bg-white/[0.07]" onClick={() => pick(m)}>{m} minutes</button>
           ))}

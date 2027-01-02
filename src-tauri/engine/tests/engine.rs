@@ -1158,3 +1158,49 @@ fn starting_mid_song_on_the_stretcher_has_no_click() {
         assert!(rms(&x[24_000..]) > 0.15, "start {start}: too quiet");
     }
 }
+
+/// A–B loop: the section repeats at its exact length, with no click at the join, and carries on
+/// normally once it is switched off.
+#[test]
+fn ab_loop_repeats_exactly_and_without_clicks() {
+    let f = sine_file(440.0, 48_000, 6.0);
+    let mut p = OfflinePlayer::new(OUT_RATE);
+    p.params.set_volume(1.0);
+    p.set_loop(Some((1, 1.0, 2.5)));
+    p.load(LoadRequest { path: f, track: 1, start_secs: 1.0, locked: false, autoplay: true, loudness: None });
+    let mut pos = vec![];
+    let mut out = vec![];
+    let mut buf = vec![0f32; 480 * 2];
+    for _ in 0..800 {
+        p.render(&mut buf);
+        out.extend(buf.chunks_exact(2).map(|f| f[0]));
+        pos.push(p.status().position);
+    }
+    assert!(p.events().iter().all(|e| !matches!(e, EngineEvent::Ended { .. })), "a loop never ends");
+    assert!(pos.iter().skip(5).all(|s| (0.97..=2.53).contains(s)), "stays inside A–B: {:?}", pos.iter().cloned().fold((9.0f64, 0.0f64), |a, s| (a.0.min(s), a.1.max(s))));
+    let jumps: Vec<usize> = pos.windows(2).enumerate().filter(|(_, w)| w[1] < w[0] - 1.0).map(|(i, _)| i).collect();
+    assert!(jumps.len() >= 4, "{jumps:?}");
+    for w in jumps.windows(2) {
+        assert!((w[1] - w[0]).abs_diff(150) <= 1, "each pass is 1.5 s (150 blocks): {jumps:?}");
+    }
+    let step = out.iter().skip(2000).zip(out.iter().skip(2001)).map(|(a, b)| (a - b).abs()).fold(0f32, f32::max);
+    assert!(step < 0.05, "no click at the join: {step}");
+    // Off again: the song plays on to its end.
+    p.set_loop(None);
+    p.seek(2.0);
+    let (_, ended) = render_all(&mut p, 8.0);
+    assert!(ended);
+}
+
+/// Setting a loop past the end of the song repeats from the end.
+#[test]
+fn ab_loop_works_up_to_the_end_of_the_file_and_at_other_speeds() {
+    let f = sine_file(440.0, 44_100, 2.0);
+    let mut p = OfflinePlayer::new(OUT_RATE);
+    p.params.set_preserve_pitch(false);
+    p.params.set_speed(0.85);
+    p.set_loop(Some((1, 1.0, 9.0)));
+    p.load(LoadRequest { path: f, track: 1, start_secs: 0.0, locked: false, autoplay: true, loudness: None });
+    let (x, ended) = render_all(&mut p, 10.0);
+    assert!(!ended && rms(&x[x.len() - 48_000..]) > 0.05);
+}

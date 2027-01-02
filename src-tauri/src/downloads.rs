@@ -324,26 +324,40 @@ fn open_licence(url: &str) -> bool {
 }
 
 /// Words only: no one types Lucene operators into a music search.
-fn archive_query(q: &str) -> String {
+fn archive_query(q: &str, genre: Option<&str>) -> String {
     let words: Vec<String> = q.split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty() && !matches!(*w, "AND" | "OR" | "NOT" | "TO")).take(12).map(String::from).collect();
     let base = "mediatype:audio AND licenseurl:*creativecommons.org* AND NOT collection:(podcasts OR librivoxaudio)";
-    if words.is_empty() {
+    // Genres are searched as subjects, e.g. "lo-fi" also as "lofi".
+    let subject = genre.map(|g| g.chars().filter(|c| c.is_alphanumeric() || " -&".contains(*c)).take(40).collect::<String>()).filter(|g| !g.trim().is_empty()).map(|g| {
+        let joined: String = g.chars().filter(|c| c.is_alphanumeric()).collect();
+        format!("subject:(\"{}\" OR {joined}) AND ", g.trim())
+    });
+    let base = format!("{}{base}", subject.as_deref().unwrap_or(""));
+    if words.is_empty() && subject.is_some() {
+        base
+    } else if words.is_empty() {
         format!("collection:netlabels AND {base}")
     } else {
         format!("({}) AND {base}", words.join(" AND "))
     }
 }
 
-pub async fn archive_search(q: &str, page: u32) -> AppResult<Value> {
+/// Titles that are sexual in nature (left out unless the listener asks for them).
+fn adult(s: &str) -> bool {
+    const WORDS: [&str; 16] = ["porn", "porno", "pornographic", "xxx", "sex", "sexual", "erotic", "erotica", "hentai", "nsfw", "orgasm", "nude", "naked", "blowjob", "anal", "hardsex"];
+    s.to_lowercase().split(|c: char| !c.is_alphanumeric()).any(|w| WORDS.contains(&w))
+}
+
+pub async fn archive_search(q: &str, page: u32, genre: Option<&str>, explicit: bool) -> AppResult<Value> {
     let page = page.clamp(1, 100).to_string();
-    let query = archive_query(q);
+    let query = archive_query(q, genre);
     let params = [("q", query.as_str()), ("fl[]", "identifier,title,creator,licenseurl,year,downloads"), ("sort[]", "downloads desc"), ("rows", "24"), ("page", &page), ("output", "json")];
     let r = http().get("https://archive.org/advancedsearch.php").query(&params).send().await.map_err(|e| AppError::msg(format!("The Internet Archive can't be reached: {e}")))?;
     let v: Value = r.json().await.map_err(|_| AppError::msg("The Internet Archive didn't send a usable answer. Try again in a moment."))?;
-    Ok(map_search(&v))
+    Ok(map_search(&v, explicit))
 }
 
-fn map_search(v: &Value) -> Value {
+fn map_search(v: &Value, explicit: bool) -> Value {
     let items: Vec<Value> = v["response"]["docs"]
         .as_array()
         .into_iter()
@@ -351,8 +365,13 @@ fn map_search(v: &Value) -> Value {
         .filter_map(|d| {
             let id = text(&d["identifier"])?;
             let lic = text(&d["licenseurl"]).filter(|l| open_licence(l))?;
+            let title = text(&d["title"]).map(|t| crate::names::unscramble(&t)).unwrap_or_else(|| id.clone());
+            let artist = text(&d["creator"]).map(|t| crate::names::unscramble(&t));
+            if !explicit && (adult(&title) || artist.as_deref().is_some_and(adult)) {
+                return None;
+            }
             Some(json!({
-                "id": id, "title": text(&d["title"]).unwrap_or_else(|| id.clone()), "artist": text(&d["creator"]), "year": text(&d["year"]),
+                "id": id, "title": title, "artist": artist, "year": text(&d["year"]),
                 "licence": crate::providers::licence_from_cc_url(Some(&lic)).label, "licenceUrl": lic,
                 "image": format!("https://archive.org/services/img/{id}"), "page": format!("https://archive.org/details/{id}"),
             }))
@@ -484,9 +503,11 @@ mod tests {
 
     #[test]
     fn archive_queries_hold_words_only() {
-        let q = archive_query("dark ) OR mediatype:(movies AND \"x\"");
+        let q = archive_query("dark ) OR mediatype:(movies AND \"x\"", None);
         assert!(q.starts_with("(dark AND mediatype AND movies AND x) AND mediatype:audio"), "{q}");
-        assert!(archive_query("  ").starts_with("collection:netlabels"));
+        assert!(archive_query("  ", None).starts_with("collection:netlabels"));
+        assert!(archive_query("", Some("lo-fi")).starts_with("subject:(\"lo-fi\" OR lofi) AND mediatype:audio"));
+        assert!(archive_query("rain", Some("x\") OR (")).starts_with("(rain) AND subject:(\"x OR\" OR xOR) AND"), "{}", archive_query("rain", Some("x\") OR (")));
     }
 
     #[test]
@@ -495,9 +516,15 @@ mod tests {
             {"identifier": "a", "title": "A", "creator": ["X", "Y"], "licenseurl": "http://creativecommons.org/licenses/by-nc/3.0/"},
             {"identifier": "b", "title": "B"},
             {"identifier": "c", "title": "C", "licenseurl": "https://evil.example/creativecommons.org/licenses/by/3.0/"}]}});
-        let r = map_search(&v);
+        let r = map_search(&v, false);
         assert_eq!(r["items"].as_array().unwrap().len(), 1);
         assert_eq!(r["items"][0]["artist"], "X");
+        let v = json!({"response": {"docs": [
+            {"identifier": "a", "title": "Porn Music For The Masses", "licenseurl": "http://creativecommons.org/licenses/by-nc/3.0/"},
+            {"identifier": "b", "title": "Essex Sextet", "creator": "IrÃ²i", "licenseurl": "http://creativecommons.org/licenses/by-nc/3.0/"}]}});
+        assert_eq!(map_search(&v, false)["items"][0]["artist"], "Iròi");
+        assert_eq!(map_search(&v, false)["items"].as_array().unwrap().len(), 1);
+        assert_eq!(map_search(&v, true)["items"].as_array().unwrap().len(), 2);
     }
 
     #[test]

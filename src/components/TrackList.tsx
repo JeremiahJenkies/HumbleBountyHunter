@@ -5,9 +5,10 @@ import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { type Track } from "../lib/api";
 import { fmtAgo, fmtTime } from "../lib/format";
+import { quality } from "../lib/quality";
 import { usePlayer } from "../store/player";
 import { useUi } from "../store/ui";
-import { Artwork, Badge, ContextMenu, type MenuItem } from "./ui";
+import { Artwork, Badge, ContextMenu, QualityBadge, type MenuItem } from "./ui";
 
 export interface Column { key: string; label: string; width: string; render: (t: Track, i: number) => ReactNode; sort?: string }
 
@@ -32,6 +33,15 @@ export function TrackList(props: TrackListProps) {
   const compact = useUi((s) => s.settings.compact);
   const rowH = props.rowHeight ?? (compact ? 44 : 56);
   const parentRef = useRef<HTMLDivElement>(null);
+  // Narrow windows drop the less important columns, so the time and heart always fit.
+  const [width, setWidth] = useState(1200);
+  useEffect(() => {
+    if (!parentRef.current) return;
+    const ro = new ResizeObserver(([e]) => setWidth(e.contentRect.width));
+    ro.observe(parentRef.current);
+    return () => ro.disconnect();
+  }, []);
+  const room = width > 820 ? 2 : width > 640 ? 1 : 0;
   const [selected, setSelected] = useState<Set<number>>(new Set());
   const [anchor, setAnchor] = useState<number | null>(null);
   const [menu, setMenu] = useState<{ x: number; y: number; t: Track; i: number } | null>(null);
@@ -62,7 +72,7 @@ export function TrackList(props: TrackListProps) {
 
   const columns: Column[] = useMemo(
     () => [
-      { key: "#", label: "#", width: "48px", render: (_t, i) => <span className="text-white/35 tabular-nums">{i + 1}</span> },
+      { key: "#", label: "#", width: "48px", render: (_t, i) => <span className="text-white/60 tabular-nums">{i + 1}</span> },
       {
         key: "title", label: "Title", width: "minmax(220px, 2.2fr)", sort: "title",
         render: (t) => (
@@ -74,15 +84,16 @@ export function TrackList(props: TrackListProps) {
                 <span className="truncate">{t.title}</span>
                 {t.source === "soundcloud" && <Badge tone="sc">SC</Badge>}
               </div>
-              {!compact && <div className="truncate text-[12px] text-white/45">{t.artist ?? t.scUser ?? "Unknown artist"}</div>}
+              {!compact && <div className="truncate text-[12px] text-white/65">{t.artist ?? t.scUser ?? "Unknown artist"}</div>}
             </div>
           </div>
         ),
       },
-      ...(compact ? [{ key: "artist", label: "Artist", width: "minmax(120px,1fr)", sort: "artist", render: (t: Track) => <span className="truncate text-white/55">{t.artist ?? t.scUser ?? "—"}</span> }] : []),
-      ...(props.showAlbum !== false ? [{ key: "album", label: "Album", width: "minmax(140px, 1.3fr)", sort: "album", render: (t: Track) => <span className="truncate text-white/50">{t.album ?? (t.source === "soundcloud" ? "SoundCloud" : "—")}</span> }] : []),
-      { key: "genre", label: "Genre", width: "minmax(90px, 0.7fr)", sort: "genre", render: (t) => <span className="truncate text-white/40">{t.genre ?? ""}</span> },
-      ...(props.showAdded ? [{ key: "added", label: "Added", width: "100px", sort: "added", render: (t: Track) => <span className="text-white/40">{fmtAgo(t.addedAt)}</span> }] : []),
+      ...(compact ? [{ key: "artist", label: "Artist", width: "minmax(120px,1fr)", sort: "artist", render: (t: Track) => <span className="truncate text-white/[0.72]">{t.artist ?? t.scUser ?? "—"}</span> }] : []),
+      ...(props.showAlbum !== false && room > 1 ? [{ key: "album", label: "Album", width: "minmax(140px, 1.3fr)", sort: "album", render: (t: Track) => <span className="truncate text-white/70">{t.album ?? (t.source === "soundcloud" ? "SoundCloud" : "—")}</span> }] : []),
+      ...(room > 0 ? [{ key: "genre", label: "Genre", width: "minmax(90px, 0.7fr)", sort: "genre", render: (t: Track) => <span className="truncate text-white/65">{t.genre ?? ""}</span> }] : []),
+      { key: "quality", label: "Quality", width: "88px", render: (t) => { const q = quality(t); return q && <QualityBadge q={q} />; } },
+      ...(props.showAdded ? [{ key: "added", label: "Added", width: "100px", sort: "added", render: (t: Track) => <span className="text-white/65">{fmtAgo(t.addedAt)}</span> }] : []),
       {
         key: "fav", label: "", width: "40px",
         render: (t) => (
@@ -91,7 +102,7 @@ export function TrackList(props: TrackListProps) {
           </button>
         ),
       },
-      { key: "duration", label: "Time", width: "64px", sort: "duration", render: (t) => <span className="tabular-nums text-white/45">{fmtTime(t.duration)}</span> },
+      { key: "duration", label: "Time", width: "64px", sort: "duration", render: (t) => <span className="tabular-nums text-white/65">{t.duration > 0 ? fmtTime(t.duration) : <span title="Length not known yet: it is being measured in the background">—</span>}</span> },
       {
         key: "more", label: "", width: "40px",
         render: (t, i) => (
@@ -101,7 +112,7 @@ export function TrackList(props: TrackListProps) {
         ),
       },
     ],
-    [compact, rowH, currentId, playing, props.showAlbum, props.showAdded],
+    [compact, rowH, currentId, playing, props.showAlbum, props.showAdded, room],
   );
   const grid = columns.map((c) => c.width).join(" ");
 
@@ -146,12 +157,13 @@ export function TrackList(props: TrackListProps) {
       if (e.key === "a" && (e.ctrlKey || e.metaKey) && props.getAllIds) { e.preventDefault(); props.getAllIds().then((ids) => setSelected(new Set(ids))); }
       if (e.key === "Escape") setSelected(new Set());
     }} tabIndex={-1}>
-      <div className="grid shrink-0 items-center gap-3 border-b border-white/[0.06] px-3 pb-2 text-[11px] font-medium uppercase tracking-wider text-white/35" style={{ gridTemplateColumns: grid }}>
-        {columns.map((c) => (
-          <button key={c.key} disabled={!c.sort || !props.onSort} onClick={() => c.sort && props.onSort?.(c.sort)} className={`truncate text-left ${c.sort && props.onSort ? "hover:text-white/80" : "cursor-default"} ${props.sort?.key === c.sort ? "text-accent2" : ""}`}>
-            {c.label}{props.sort?.key === c.sort ? (props.sort?.desc ? " ↓" : " ↑") : ""}
-          </button>
-        ))}
+      <div className="grid shrink-0 items-center gap-3 border-b border-white/[0.06] px-3 pb-2 text-[11.5px] font-medium uppercase tracking-wider text-white/60" style={{ gridTemplateColumns: grid }}>
+        {columns.map((c) => {
+          const sorted = !!c.sort && props.sort?.key === c.sort;
+          return (<button key={c.key} disabled={!c.sort || !props.onSort} onClick={() => c.sort && props.onSort?.(c.sort)} className={`truncate text-left ${c.sort && props.onSort ? "hover:text-white/80" : "cursor-default"} ${sorted ? "text-accent2" : ""}`}>
+            {c.label}{sorted ? (props.sort?.desc ? " ↓" : " ↑") : ""}
+          </button>);
+        })}
       </div>
       {selected.size > 1 && (
         <div className="mt-2 flex items-center gap-2 rounded-xl bg-accent/10 px-3 py-2 text-[12.5px]">

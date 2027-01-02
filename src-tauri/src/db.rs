@@ -155,6 +155,39 @@ pub const MIGRATIONS: &[&str] = &[
         measured_at  INTEGER NOT NULL
     );
     "#,
+    // v6 (0.7.0): what songs sound like, a sound remembered per song, skips, hidden duplicate
+    // files, and protection for details you corrected. Genres that say nothing ("Music") go.
+    r#"
+    CREATE TABLE track_features (
+        track_id     INTEGER PRIMARY KEY REFERENCES tracks(id) ON DELETE CASCADE,
+        hash         TEXT,
+        bpm          REAL,
+        key          INTEGER,
+        energy       REAL,
+        brightness   REAL,
+        cutoff       REAL,
+        analysed_at  INTEGER NOT NULL
+    );
+    CREATE TABLE song_sound (
+        track_id    INTEGER PRIMARY KEY REFERENCES tracks(id) ON DELETE CASCADE,
+        sound       TEXT NOT NULL,
+        updated_at  INTEGER NOT NULL
+    );
+    CREATE TABLE hidden_files (
+        path       TEXT PRIMARY KEY,
+        kept_id    INTEGER,
+        hidden_at  INTEGER NOT NULL
+    );
+    ALTER TABLE tracks ADD COLUMN skips INTEGER NOT NULL DEFAULT 0;
+    ALTER TABLE tracks ADD COLUMN edited INTEGER NOT NULL DEFAULT 0;
+    UPDATE tracks_fts SET genre = '' WHERE rowid IN (SELECT id FROM tracks WHERE LOWER(TRIM(genre)) IN
+        ('music','other','others','unknown','unknown genre','misc','miscellaneous','genre','none','n/a','undefined','default','people & blogs','entertainment'));
+    UPDATE tracks SET genre = NULL WHERE LOWER(TRIM(genre)) IN
+        ('music','other','others','unknown','unknown genre','misc','miscellaneous','genre','none','n/a','undefined','default','people & blogs','entertainment');
+    UPDATE OR IGNORE artists SET name = 'HumbleBountyHunter Originals' WHERE name = 'SONORA Originals';
+    UPDATE tracks_fts SET artist = 'HumbleBountyHunter Originals' WHERE rowid IN
+        (SELECT t.id FROM tracks t JOIN artists a ON a.id = t.artist_id WHERE a.name = 'HumbleBountyHunter Originals');
+    "#,
 ];
 
 pub fn now() -> i64 {
@@ -231,43 +264,54 @@ pub struct TrackRow {
     pub sc_access: Option<String>,
     pub sc_user: Option<String>,
     pub sc_user_url: Option<String>,
+    pub bpm: Option<f64>,
+    /// Highest frequency with real content (Hz), once analysed.
+    pub cutoff: Option<f64>,
 }
 
 pub const TRACK_COLS: &str = "t.id, t.source, t.path, t.title, ar.name, t.artist_id, al.title, t.album_id, t.genre, t.year,
     t.track_no, t.duration, t.bitrate, COALESCE(t.artwork, al.artwork), t.added_at, t.play_count, t.last_played,
-    (f.track_id IS NOT NULL), t.sc_urn, t.sc_permalink, t.sc_license, t.sc_access, t.sc_user, t.sc_user_url";
+    (f.track_id IS NOT NULL), t.sc_urn, t.sc_permalink, t.sc_license, t.sc_access, t.sc_user, t.sc_user_url, tf.bpm, tf.cutoff";
 
 pub const TRACK_FROM: &str = "FROM tracks t
     LEFT JOIN artists ar ON ar.id = t.artist_id
     LEFT JOIN albums al ON al.id = t.album_id
+    LEFT JOIN track_features tf ON tf.track_id = t.id
     LEFT JOIN favourites f ON f.track_id = t.id";
 
 pub fn track_from_row(r: &Row) -> rusqlite::Result<TrackRow> {
+    track_at(r, 0)
+}
+
+/// A track whose [`TRACK_COLS`] start at column `o`.
+fn track_at(r: &Row, o: usize) -> rusqlite::Result<TrackRow> {
     Ok(TrackRow {
-        id: r.get(0)?,
-        source: r.get(1)?,
-        path: r.get(2)?,
-        title: r.get(3)?,
-        artist: r.get(4)?,
-        artist_id: r.get(5)?,
-        album: r.get(6)?,
-        album_id: r.get(7)?,
-        genre: r.get(8)?,
-        year: r.get(9)?,
-        track_no: r.get(10)?,
-        duration: r.get(11)?,
-        bitrate: r.get(12)?,
-        artwork: r.get(13)?,
-        added_at: r.get(14)?,
-        play_count: r.get(15)?,
-        last_played: r.get(16)?,
-        favourite: r.get(17)?,
-        sc_urn: r.get(18)?,
-        sc_permalink: r.get(19)?,
-        sc_license: r.get(20)?,
-        sc_access: r.get(21)?,
-        sc_user: r.get(22)?,
-        sc_user_url: r.get(23)?,
+        id: r.get(o + 0)?,
+        source: r.get(o + 1)?,
+        path: r.get(o + 2)?,
+        title: r.get(o + 3)?,
+        artist: r.get(o + 4)?,
+        artist_id: r.get(o + 5)?,
+        album: r.get(o + 6)?,
+        album_id: r.get(o + 7)?,
+        genre: r.get(o + 8)?,
+        year: r.get(o + 9)?,
+        track_no: r.get(o + 10)?,
+        duration: r.get(o + 11)?,
+        bitrate: r.get(o + 12)?,
+        artwork: r.get(o + 13)?,
+        added_at: r.get(o + 14)?,
+        play_count: r.get(o + 15)?,
+        last_played: r.get(o + 16)?,
+        favourite: r.get(o + 17)?,
+        sc_urn: r.get(o + 18)?,
+        sc_permalink: r.get(o + 19)?,
+        sc_license: r.get(o + 20)?,
+        sc_access: r.get(o + 21)?,
+        sc_user: r.get(o + 22)?,
+        sc_user_url: r.get(o + 23)?,
+        bpm: r.get(o + 24)?,
+        cutoff: r.get(o + 25)?,
     })
 }
 
@@ -425,17 +469,6 @@ pub fn most_played(c: &Connection, limit: i64) -> AppResult<Vec<TrackRow>> {
 pub fn recently_added(c: &Connection, limit: i64) -> AppResult<Vec<TrackRow>> {
     list(c, "WHERE t.source = 'local' ORDER BY t.added_at DESC, t.id DESC", limit)
 }
-/// Local tracks not played recently, favouring favourite artists — simple, explainable picks.
-pub fn recommended(c: &Connection, limit: i64) -> AppResult<Vec<TrackRow>> {
-    list(
-        c,
-        "WHERE t.source = 'local' AND (t.last_played IS NULL OR t.last_played < strftime('%s','now') - 86400*3)
-         ORDER BY (SELECT COUNT(*) FROM favourites f2 JOIN tracks t2 ON t2.id = f2.track_id WHERE t2.artist_id = t.artist_id) DESC,
-                  (t.id * 2654435761) % 1000",
-        limit,
-    )
-}
-
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct HistoryEntry {
@@ -452,38 +485,14 @@ pub fn history(c: &Connection, limit: i64, offset: i64) -> AppResult<Vec<History
          JOIN tracks t ON t.id = h.track_id
          LEFT JOIN artists ar ON ar.id = t.artist_id
          LEFT JOIN albums al ON al.id = t.album_id
+         LEFT JOIN track_features tf ON tf.track_id = t.id
          LEFT JOIN favourites f ON f.track_id = t.id
          ORDER BY h.played_at DESC, h.id DESC LIMIT ? OFFSET ?"
     );
     let mut st = c.prepare_cached(&sql)?;
     let rows = st
         .query_map(params![limit.clamp(1, 1000), offset.max(0)], |r| {
-            let track = TrackRow {
-                id: r.get(4)?,
-                source: r.get(5)?,
-                path: r.get(6)?,
-                title: r.get(7)?,
-                artist: r.get(8)?,
-                artist_id: r.get(9)?,
-                album: r.get(10)?,
-                album_id: r.get(11)?,
-                genre: r.get(12)?,
-                year: r.get(13)?,
-                track_no: r.get(14)?,
-                duration: r.get(15)?,
-                bitrate: r.get(16)?,
-                artwork: r.get(17)?,
-                added_at: r.get(18)?,
-                play_count: r.get(19)?,
-                last_played: r.get(20)?,
-                favourite: r.get(21)?,
-                sc_urn: r.get(22)?,
-                sc_permalink: r.get(23)?,
-                sc_license: r.get(24)?,
-                sc_access: r.get(25)?,
-                sc_user: r.get(26)?,
-                sc_user_url: r.get(27)?,
-            };
+            let track = track_at(r, 4)?;
             Ok(HistoryEntry { id: r.get(0)?, played_at: r.get(1)?, seconds: r.get(2)?, speed: r.get(3)?, track })
         })?
         .collect::<Result<Vec<_>, _>>()?;
@@ -984,8 +993,17 @@ pub fn upsert_local(c: &Connection, t: &NewTrack) -> AppResult<(i64, bool)> {
         _ => artist,
     };
     let album = album_id(c, t.album.as_deref(), album_artist, t.year, t.artwork.as_deref())?;
-    let existing: Option<i64> = c.query_row("SELECT id FROM tracks WHERE path = ?", [&t.path], |r| r.get(0)).optional()?;
-    let id = if let Some(id) = existing {
+    let found: Option<(i64, bool)> = c.query_row("SELECT id, edited FROM tracks WHERE path = ?", [&t.path], |r| Ok((r.get(0)?, r.get(1)?))).optional()?;
+    let existing = found.map(|(id, _)| id);
+    let id = if let Some((id, true)) = found {
+        // Names, genre and cover corrected in the app win over what the file says.
+        c.execute(
+            "UPDATE tracks SET duration = CASE WHEN ?1 > 0 THEN ?1 ELSE duration END, bitrate=?2, sample_rate=?3, channels=?4, size=?5, mtime=?6, hash=?7,
+             artwork=COALESCE(artwork, ?8), folder_id=COALESCE(?9, folder_id) WHERE id=?10",
+            params![t.duration, t.bitrate, t.sample_rate, t.channels, t.size, t.mtime, t.hash, t.artwork, t.folder_id, id],
+        )?;
+        id
+    } else if let Some(id) = existing {
         c.execute(
             "UPDATE tracks SET title=?, artist_id=?, album_id=?, album_artist=?, genre=?, year=?, track_no=?, disc_no=?,
              duration=?, bitrate=?, sample_rate=?, channels=?, size=?, mtime=?, hash=?, artwork=?, folder_id=COALESCE(?, folder_id)
@@ -1048,7 +1066,7 @@ pub fn upsert_soundcloud(c: &Connection, s: &ScTrack) -> AppResult<i64> {
     Ok(id)
 }
 
-#[derive(Deserialize, Default)]
+#[derive(Deserialize, Default, Clone, Debug)]
 #[serde(rename_all = "camelCase", default)]
 pub struct TrackEdit {
     pub title: Option<String>,
@@ -1082,8 +1100,14 @@ pub fn edit_track(c: &Connection, id: i64, e: &TrackEdit) -> AppResult<()> {
     if e.track_no.is_some() {
         tx.execute("UPDATE tracks SET track_no = ? WHERE id = ?", params![e.track_no, id])?;
     }
+    tx.execute("UPDATE tracks SET edited = 1 WHERE id = ?", [id])?;
     fts_sync(&tx, id)?;
     tx.commit()?;
+    Ok(())
+}
+
+pub fn set_artwork(c: &Connection, id: i64, path: &str) -> AppResult<()> {
+    c.execute("UPDATE tracks SET artwork = ?, edited = 1 WHERE id = ?", params![path, id])?;
     Ok(())
 }
 
@@ -1091,6 +1115,8 @@ pub fn remove_tracks(c: &Connection, ids: &[i64]) -> AppResult<()> {
     let tx = c.unchecked_transaction()?;
     for id in ids {
         tx.execute("DELETE FROM tracks_fts WHERE rowid = ?", [id])?;
+        // Its merged copies may take its place at the next scan.
+        tx.execute("DELETE FROM hidden_files WHERE kept_id = ?", [id])?;
         tx.execute("DELETE FROM tracks WHERE id = ?", [id])?;
     }
     tx.execute_batch(
@@ -1105,20 +1131,179 @@ pub fn remove_tracks(c: &Connection, ids: &[i64]) -> AppResult<()> {
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DuplicateGroup {
-    pub hash: String,
+    /// Byte-for-byte copies, rather than the same song in different files.
+    pub identical: bool,
+    /// The copy worth keeping comes first.
     pub tracks: Vec<TrackRow>,
 }
 
+/// How good a copy is: lossless before lossy, then bitrate, then real treble.
+fn copy_rank(t: &TrackRow) -> (bool, i64, i64, bool, std::cmp::Reverse<i64>) {
+    let ext = t.path.as_deref().and_then(|p| p.rsplit('.').next()).unwrap_or("").to_ascii_lowercase();
+    let lossless = matches!(ext.as_str(), "flac" | "wav" | "aiff" | "aif" | "alac");
+    (lossless, if lossless { 0 } else { t.bitrate.unwrap_or(0) / 32 }, t.cutoff.unwrap_or(0.0) as i64 / 1000, t.artwork.is_some(), std::cmp::Reverse(t.added_at))
+}
+
+/// Copies of the same song: identical files, or the same title and artist at the same length.
 pub fn duplicates(c: &Connection) -> AppResult<Vec<DuplicateGroup>> {
-    let mut st = c.prepare("SELECT hash FROM tracks WHERE hash IS NOT NULL GROUP BY hash HAVING COUNT(*) > 1 LIMIT 500")?;
-    let hashes = st.query_map([], |r| r.get::<_, String>(0))?.collect::<Result<Vec<_>, _>>()?;
-    let mut one = c.prepare(&format!("SELECT {TRACK_COLS} {TRACK_FROM} WHERE t.hash = ? ORDER BY t.added_at"))?;
-    let mut out = vec![];
-    for h in hashes {
-        let tracks = one.query_map([&h], track_from_row)?.collect::<Result<Vec<_>, _>>()?;
-        out.push(DuplicateGroup { hash: h, tracks });
+    let mut st = c.prepare(&format!("SELECT {TRACK_COLS}, t.hash {TRACK_FROM} WHERE t.source = 'local' ORDER BY t.id"))?;
+    let rows = st.query_map([], |r| Ok((track_at(r, 0)?, r.get::<_, Option<String>>(26)?)))?.collect::<Result<Vec<_>, _>>()?;
+    let mut groups: Vec<Vec<(TrackRow, Option<String>)>> = vec![];
+    let mut by_hash: std::collections::HashMap<String, usize> = Default::default();
+    let mut by_name: std::collections::HashMap<(String, String), Vec<usize>> = Default::default();
+    for (t, hash) in rows {
+        let name = crate::names::identity(&t.title, t.artist.as_deref());
+        // Without an artist only a distinctive title at exactly the same length counts.
+        let slack = if name.1.is_empty() { 0.3 } else { 2.0 };
+        let named = (name.0.chars().count() > if name.1.is_empty() { 5 } else { 0 }).then_some(());
+        let at = hash.as_ref().and_then(|h| by_hash.get(h).copied()).or_else(|| {
+            named?;
+            by_name.get(&name)?.iter().copied().find(|g| t.duration > 0.0 && (groups[*g][0].0.duration - t.duration).abs() <= slack)
+        });
+        let g = at.unwrap_or_else(|| {
+            groups.push(vec![]);
+            groups.len() - 1
+        });
+        if let Some(h) = &hash {
+            by_hash.entry(h.clone()).or_insert(g);
+        }
+        let same = by_name.entry(name).or_default();
+        if !same.contains(&g) {
+            same.push(g);
+        }
+        groups[g].push((t, hash));
     }
-    Ok(out)
+    Ok(groups
+        .into_iter()
+        .filter(|g| g.len() > 1)
+        .map(|mut g| {
+            let identical = g[0].1.is_some() && g.iter().all(|x| x.1 == g[0].1);
+            g.sort_by(|a, b| copy_rank(&b.0).cmp(&copy_rank(&a.0)));
+            DuplicateGroup { identical, tracks: g.into_iter().map(|x| x.0).collect() }
+        })
+        .collect())
+}
+
+/// Fold copies into one entry: plays, history, playlists, favourite and remembered sound move to
+/// `keep`. The other files stay on disk but no longer show up in the library.
+pub fn merge_tracks(c: &Connection, keep: i64, others: &[i64]) -> AppResult<usize> {
+    let tx = c.unchecked_transaction()?;
+    let mut done = vec![];
+    for &id in others.iter().filter(|i| **i != keep) {
+        let Some((plays, skips, last, path, art)) = tx
+            .query_row("SELECT play_count, skips, last_played, path, artwork FROM tracks WHERE id = ? AND source = 'local'", [id], |r| {
+                Ok((r.get::<_, i64>(0)?, r.get::<_, i64>(1)?, r.get::<_, Option<i64>>(2)?, r.get::<_, Option<String>>(3)?, r.get::<_, Option<String>>(4)?))
+            })
+            .optional()?
+        else {
+            continue;
+        };
+        tx.execute(
+            "UPDATE tracks SET play_count = play_count + ?, skips = skips + ?, last_played = NULLIF(MAX(COALESCE(last_played, 0), COALESCE(?, 0)), 0),
+             artwork = COALESCE(artwork, ?) WHERE id = ?",
+            params![plays, skips, last, art, keep],
+        )?;
+        tx.execute("UPDATE playback_history SET track_id = ? WHERE track_id = ?", params![keep, id])?;
+        // A playlist holding both keeps one of them.
+        tx.execute("DELETE FROM playlist_tracks WHERE track_id = ?1 AND playlist_id IN (SELECT playlist_id FROM playlist_tracks WHERE track_id = ?2)", params![id, keep])?;
+        tx.execute("UPDATE playlist_tracks SET track_id = ? WHERE track_id = ?", params![keep, id])?;
+        tx.execute("UPDATE OR IGNORE favourites SET track_id = ? WHERE track_id = ?", params![keep, id])?;
+        tx.execute("UPDATE hidden_files SET kept_id = ? WHERE kept_id = ?", params![keep, id])?;
+        tx.execute("UPDATE OR IGNORE song_sound SET track_id = ? WHERE track_id = ?", params![keep, id])?;
+        if let Some(p) = path {
+            tx.execute("INSERT OR REPLACE INTO hidden_files(path, kept_id, hidden_at) VALUES (?,?,?)", params![p, keep, now()])?;
+        }
+        done.push(id);
+    }
+    let lists: Vec<i64> = {
+        let mut st = tx.prepare("SELECT DISTINCT playlist_id FROM playlist_tracks WHERE track_id = ?")?;
+        let v = st.query_map([keep], |r| r.get(0))?.collect::<Result<_, _>>()?;
+        v
+    };
+    for p in lists {
+        let order = entry_ids(&tx, p)?;
+        renumber(&tx, p, &order)?;
+    }
+    tx.commit()?;
+    remove_tracks(c, &done)?;
+    Ok(done.len())
+}
+
+/// Is this file a merged copy that should stay out of the library?
+pub fn is_hidden(c: &Connection, path: &str) -> bool {
+    c.query_row("SELECT 1 FROM hidden_files WHERE path = ?", [path], |_| Ok(())).optional().ok().flatten().is_some()
+}
+
+pub fn hidden_count(c: &Connection) -> AppResult<i64> {
+    Ok(c.query_row("SELECT COUNT(*) FROM hidden_files", [], |r| r.get(0))?)
+}
+
+/// Let merged copies back in (the next scan finds them).
+pub fn unhide_all(c: &Connection) -> AppResult<usize> {
+    Ok(c.execute("DELETE FROM hidden_files", [])?)
+}
+
+// --------------------------------------------------------- skips, sounds, features
+
+/// The listener moved on within the first part of the song.
+pub fn record_skip(c: &Connection, id: i64) -> AppResult<()> {
+    c.execute("UPDATE tracks SET skips = skips + 1 WHERE id = ?", [id])?;
+    Ok(())
+}
+
+pub fn song_sound(c: &Connection, id: i64) -> AppResult<Option<serde_json::Value>> {
+    let v: Option<String> = c.query_row("SELECT sound FROM song_sound WHERE track_id = ?", [id], |r| r.get(0)).optional()?;
+    Ok(v.and_then(|s| serde_json::from_str(&s).ok()))
+}
+
+pub fn set_song_sound(c: &Connection, id: i64, sound: Option<&serde_json::Value>) -> AppResult<()> {
+    match sound {
+        Some(v) => c.execute(
+            "INSERT INTO song_sound(track_id, sound, updated_at) VALUES (?,?,?) ON CONFLICT(track_id) DO UPDATE SET sound = excluded.sound, updated_at = excluded.updated_at",
+            params![id, v.to_string(), now()],
+        )?,
+        None => c.execute("DELETE FROM song_sound WHERE track_id = ?", [id])?,
+    };
+    Ok(())
+}
+
+pub fn clear_song_sounds(c: &Connection) -> AppResult<usize> {
+    Ok(c.execute("DELETE FROM song_sound", [])?)
+}
+
+/// Local songs whose sound hasn't been analysed (or whose file changed since), newest plays first.
+pub fn features_pending(c: &Connection, limit: i64) -> AppResult<Vec<(i64, String, Option<String>)>> {
+    let mut st = c.prepare_cached(
+        "SELECT t.id, t.path, t.hash FROM tracks t LEFT JOIN track_features f ON f.track_id = t.id
+         WHERE t.source = 'local' AND t.path IS NOT NULL AND (f.track_id IS NULL OR f.hash IS NOT t.hash)
+         ORDER BY t.last_played DESC NULLS LAST, t.id LIMIT ?",
+    )?;
+    let rows = st.query_map([limit], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?.collect::<Result<_, _>>()?;
+    Ok(rows)
+}
+
+pub fn features_store(c: &Connection, id: i64, hash: Option<&str>, f: Option<&sonora_engine::features::Features>) -> AppResult<()> {
+    c.execute(
+        "INSERT INTO track_features(track_id, hash, bpm, key, energy, brightness, cutoff, analysed_at) VALUES (?,?,?,?,?,?,?,?)
+         ON CONFLICT(track_id) DO UPDATE SET hash=excluded.hash, bpm=excluded.bpm, key=excluded.key, energy=excluded.energy,
+            brightness=excluded.brightness, cutoff=excluded.cutoff, analysed_at=excluded.analysed_at",
+        params![id, hash, f.and_then(|f| f.bpm), f.and_then(|f| f.key), f.map(|f| f.energy), f.map(|f| f.brightness), f.map(|f| f.cutoff_hz), now()],
+    )?;
+    // Some files don't state their length: now it is known.
+    if let Some(f) = f {
+        c.execute("UPDATE tracks SET duration = ? WHERE id = ? AND duration < 0.5", params![f.duration, id])?;
+    }
+    Ok(())
+}
+
+/// (analysed, all) local songs.
+pub fn features_progress(c: &Connection) -> AppResult<(i64, i64)> {
+    Ok(c.query_row(
+        "SELECT (SELECT COUNT(*) FROM tracks t JOIN track_features f ON f.track_id = t.id AND f.hash IS t.hash WHERE t.source = 'local'),
+                (SELECT COUNT(*) FROM tracks WHERE source = 'local' AND path IS NOT NULL)",
+        [],
+        |r| Ok((r.get(0)?, r.get(1)?)),
+    )?)
 }
 
 // ---------------------------------------------------------------- folders
@@ -1274,6 +1459,75 @@ mod tests {
         c.execute("UPDATE tracks SET hash = 'new' WHERE id = ?", [a]).unwrap();
         assert_eq!(track_loudness(&c, a).unwrap(), None);
         assert_eq!(loudness_pending(&c, 10).unwrap().len(), 1);
+    }
+
+    #[test]
+    fn merging_copies_keeps_plays_playlists_and_favourites() {
+        let c = open_memory().unwrap();
+        let mut mp3 = track("/a/Hex.mp3", "Hex", "80purppp", "Hex", "Pop", 122.0);
+        mp3.bitrate = Some(128);
+        let flac = track("/b/Hex.flac", "Hex (Official Audio)", "80purppp", "Hex", "Pop", 122.4);
+        let slow = track("/b/Hex slowed.mp3", "Hex (slowed)", "80purppp", "Hex", "Pop", 150.0);
+        let long = track("/b/Hex long.mp3", "Hex", "80purppp", "Hex", "Pop", 300.0);
+        let ids: Vec<i64> = [&mp3, &flac, &slow, &long].iter().map(|t| upsert_local(&c, t).unwrap().0).collect();
+        let d = duplicates(&c).unwrap();
+        assert_eq!(d.len(), 1);
+        assert!(!d[0].identical);
+        assert_eq!(d[0].tracks.iter().map(|t| t.id).collect::<Vec<_>>(), vec![ids[1], ids[0]], "the FLAC is worth keeping");
+
+        record_play(&c, ids[0], 100.0, 0.85).unwrap();
+        record_play(&c, ids[1], 100.0, 1.0).unwrap();
+        set_favourite(&c, ids[0], true).unwrap();
+        set_song_sound(&c, ids[0], Some(&serde_json::json!({"params": {"speed": 0.85}}))).unwrap();
+        let both = create_playlist(&c, "Both", None).unwrap();
+        add_to_playlist(&c, both, &[ids[0], ids[2], ids[1]]).unwrap();
+        let one = create_playlist(&c, "One", None).unwrap();
+        add_to_playlist(&c, one, &[ids[0]]).unwrap();
+
+        assert_eq!(merge_tracks(&c, ids[1], &[ids[0], ids[1]]).unwrap(), 1);
+        let kept = get_track(&c, ids[1]).unwrap().unwrap();
+        assert_eq!((kept.play_count, kept.favourite), (2, true));
+        assert!(get_track(&c, ids[0]).unwrap().is_none());
+        assert_eq!(history(&c, 10, 0).unwrap().len(), 2);
+        assert_eq!(playlist_tracks(&c, both).unwrap().iter().map(|e| (e.position, e.track.id)).collect::<Vec<_>>(), vec![(0, ids[2]), (1, ids[1])]);
+        assert_eq!(playlist_tracks(&c, one).unwrap()[0].track.id, ids[1]);
+        assert!(song_sound(&c, ids[1]).unwrap().is_some());
+        assert!(is_hidden(&c, "/a/Hex.mp3") && !is_hidden(&c, "/b/Hex.flac"));
+        assert!(duplicates(&c).unwrap().is_empty());
+        // Removing the song lets its copy back in.
+        remove_tracks(&c, &[ids[1]]).unwrap();
+        assert_eq!(hidden_count(&c).unwrap(), 0);
+    }
+
+    #[test]
+    fn corrected_details_survive_a_rescan() {
+        let c = open_memory().unwrap();
+        let t = track("/a.mp3", "messy_KLICKAUD", "Kai", "X", "Pop", 0.0);
+        let (id, _) = upsert_local(&c, &t).unwrap();
+        edit_track(&c, id, &TrackEdit { title: Some("Messy".into()), genre: Some("Phonk".into()), ..Default::default() }).unwrap();
+        features_store(&c, id, Some("h-/a.mp3"), Some(&sonora_engine::features::Features { duration: 95.5, bpm: Some(120.0), key: None, energy: 0.5, brightness: 0.5, cutoff_hz: 16_000.0 })).unwrap();
+        upsert_local(&c, &t).unwrap();
+        let r = get_track(&c, id).unwrap().unwrap();
+        assert_eq!((r.title.as_str(), r.genre.as_deref(), r.duration, r.bpm, r.cutoff), ("Messy", Some("Phonk"), 95.5, Some(120.0), Some(16_000.0)));
+        assert!(features_pending(&c, 5).unwrap().is_empty());
+        assert_eq!(features_progress(&c).unwrap(), (1, 1));
+    }
+
+    #[test]
+    fn upgrading_clears_empty_genres_and_the_old_name() {
+        let c = Connection::open_in_memory().unwrap();
+        for m in &MIGRATIONS[..5] {
+            c.execute_batch(m).unwrap();
+        }
+        c.execute_batch("PRAGMA user_version = 5; INSERT INTO artists(id, name) VALUES (1, 'SONORA Originals');
+            INSERT INTO tracks(id, title, artist_id, genre, added_at) VALUES (1, 'A', 1, 'Lo-fi', 0), (2, 'B', NULL, 'Music', 0);
+            INSERT INTO tracks_fts(rowid, title, artist, album, genre) VALUES (1, 'A', 'SONORA Originals', '', 'Lo-fi'), (2, 'B', '', '', 'Music');").unwrap();
+        migrate(&c).unwrap();
+        assert_eq!(get_track(&c, 2).unwrap().unwrap().genre, None);
+        let a = get_track(&c, 1).unwrap().unwrap();
+        assert_eq!((a.genre.as_deref(), a.artist.as_deref()), (Some("Lo-fi"), Some("HumbleBountyHunter Originals")));
+        let q = |s: &str| query_tracks(&c, &TrackQuery { search: Some(s.into()), ..Default::default() }).unwrap().total;
+        assert_eq!((q("music"), q("humblebounty")), (0, 1));
     }
 
     #[test]

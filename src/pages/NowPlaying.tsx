@@ -7,7 +7,8 @@ import { SleepButton } from "../components/SleepButton";
 import { EQ_LABELS, EQ_PRESETS, fmtTime, PRESET_BASE } from "../lib/format";
 import { BUILTIN_PACKS, matchPack, usePackUi, type AudioPack } from "../lib/packs";
 import { applyPack } from "../lib/applyPack";
-import { DEFAULT_PEQ, usePlayer } from "../store/player";
+import { DEFAULT_PEQ, heardSpeed, usePlayer } from "../store/player";
+import { quality } from "../lib/quality";
 import { BAND_COLORS, EqGraph, fmtHz, usesGain } from "../components/EqGraph";
 import type { PeqBand, PeqKind } from "../lib/api";
 import { useEffect, useState, type CSSProperties } from "react";
@@ -63,7 +64,7 @@ export function NowPlayingPage() {
                 <button className="mt-1 text-[15px] text-white/60 hover:text-white hover:underline" onClick={() => (t.artistId ? go({ name: "library", tab: "tracks", artistId: t.artistId }) : t.scUserUrl && openUrl(t.scUserUrl))}>
                   {t.artist ?? t.scUser ?? "Unknown artist"}
                 </button>
-                {t.album && <div className="mt-0.5 text-[13px] text-white/40">{t.album}{t.year ? ` · ${t.year}` : ""}</div>}
+                {t.album && <div className="mt-0.5 text-[13px] text-white/65">{t.album}{t.year ? ` · ${t.year}` : ""}</div>}
               </div>
               <button className={`icon-btn h-11 w-11 ${t.favourite ? "text-rose-400" : ""}`} aria-label="Favourite" onClick={() => p.toggleFavourite(t.id)}><Heart className="h-5 w-5" fill={t.favourite ? "currentColor" : "none"} /></button>
             </div>
@@ -71,6 +72,7 @@ export function NowPlayingPage() {
               {t.source === "soundcloud" ? <Badge tone="sc">SoundCloud · {t.scUser}</Badge> : t.source === "jamendo" ? <Badge tone="accent">Jamendo</Badge> : <Badge>Local file</Badge>}
               {p.info?.licence && <Badge tone={p.info.locked ? "neutral" : "accent"}>{p.info.licence}</Badge>}
               {p.info?.preview && <Badge tone="warn">30-second preview</Badge>}
+              {quality(t)?.tone === "warn" && <Badge tone="warn" title={quality(t)!.title}>Converted from a low bitrate</Badge>}
               <QualityBadges trackId={t.id} local={t.source === "local"} kbps={t.bitrate} />
               {t.genre && <Badge>{t.genre}</Badge>}
             </div>
@@ -80,7 +82,7 @@ export function NowPlayingPage() {
         <div className="min-w-0 space-y-5">
           <div className="glass rounded-3xl p-5">
             <WaveSeek trackId={t.id} height={84} />
-            <div className="mt-2 flex justify-between text-[12px] tabular-nums text-white/45"><span>{fmtTime(pos)}</span><span>{fmtTime(dur)}</span></div>
+            <div className="mt-2 flex justify-between text-[12px] tabular-nums text-white/65"><span>{fmtTime(pos / heardSpeed(p))}</span><span>{fmtTime(dur / heardSpeed(p))}</span></div>
             <div className="mt-3 flex items-center justify-between">
               <div className="flex items-center gap-1">
                 <button className={`icon-btn ${p.shuffle ? "text-accent2" : ""}`} aria-label="Shuffle" onClick={p.toggleShuffle}><Shuffle className="h-4 w-4" /></button>
@@ -100,9 +102,9 @@ export function NowPlayingPage() {
               </div>
             </div>
             <div className="mt-3 flex items-center gap-3">
-              <Volume2 className="h-4 w-4 text-white/45" />
+              <Volume2 className="h-4 w-4 text-white/65" />
               <Slider label="Volume" min={0} max={1} value={p.params.muted ? 0 : p.params.volume} onChange={(v) => p.setParams({ volume: v, muted: false })} />
-              <span className="w-10 text-right text-[12px] tabular-nums text-white/45">{Math.round((p.params.muted ? 0 : p.params.volume) * 100)}%</span>
+              <span className="w-10 text-right text-[12px] tabular-nums text-white/65">{Math.round((p.params.muted ? 0 : p.params.volume) * 100)}%</span>
             </div>
           </div>
 
@@ -124,13 +126,13 @@ export function NowPlayingPage() {
                   ))}
                 </div>
               )}
-              {view === "lyrics" && lyrics && <span className="text-[11px] text-white/35">{lyrics.synced ? "Synced · click a line to jump" : "Not synced"} · {lyrics.source === "lrc" ? ".lrc file" : "from tags"}</span>}
+              {view === "lyrics" && lyrics && <span className="text-[11.5px] text-white/60">{lyrics.synced ? "Synced · click a line to jump" : "Not synced"} · {lyrics.source === "lrc" ? ".lrc file" : "from tags"}</span>}
             </div>
             {view === "lyrics" ? (
               <LyricsView lyrics={lyrics} height={300} />
             ) : (
               <div className="grid grid-cols-[minmax(0,1fr)_200px] items-center gap-6">
-                {settings.visualiserEnabled ? <Visualiser mode={settings.visualiserMode} height={170} /> : <div className="grid h-[170px] place-items-center text-[12.5px] text-white/35">Visualiser off (Settings → Appearance)</div>}
+                {settings.visualiserEnabled ? <Visualiser mode={settings.visualiserMode} height={170} /> : <div className="grid h-[170px] place-items-center text-[12.5px] text-white/60">Visualiser off (Settings → Appearance)</div>}
                 <BandMeters />
               </div>
             )}
@@ -164,7 +166,7 @@ export function EqualizerPage() {
           <Toggle label="Enable equalizer" on={params.eqEnabled} onChange={(v) => p.setParams({ eqEnabled: v })} />
         </div>
       </PageHeader>
-      {locked && <div className="mb-4 rounded-2xl bg-white/[0.04] p-3 text-[12.5px] text-white/55">{p.info?.lockReason} Effects are bypassed for this track.</div>}
+      {locked && <div className="mb-4 rounded-2xl bg-white/[0.04] p-3 text-[12.5px] text-white/[0.72]">{p.info?.lockReason} Effects are bypassed for this track.</div>}
       <SoundPresets />
       <div className="glass mb-5 rounded-3xl p-6">
         <div className="mb-4 flex items-center justify-between gap-3">
@@ -172,7 +174,7 @@ export function EqualizerPage() {
             <button role="tab" aria-selected={!params.eqParametric} className={`chip ${!params.eqParametric ? "chip-on" : ""}`} onClick={() => p.setParams({ eqParametric: false })}>Graphic · 10 band</button>
             <button role="tab" aria-selected={params.eqParametric} className={`chip ${params.eqParametric ? "chip-on" : ""}`} onClick={() => p.setParams({ eqParametric: true, eqEnabled: true })}>Parametric · 8 band</button>
           </div>
-          <span className="text-[11.5px] text-white/40">{params.eqParametric ? "Drag a point to move it · scroll for width (Q) · double-click to flatten" : "Curve includes bass, treble, filters and headroom"}</span>
+          <span className="text-[11.5px] text-white/65">{params.eqParametric ? "Drag a point to move it · scroll for width (Q) · double-click to flatten" : "Curve includes bass, treble, filters and headroom"}</span>
         </div>
         <EqGraph params={params} onBand={setPeq} selected={sel} onSelect={setSel} />
         {params.eqParametric ? (
@@ -186,14 +188,14 @@ export function EqualizerPage() {
         <div className={`grid grid-cols-10 gap-2 ${params.eqEnabled ? "" : "opacity-40"}`}>
           {params.eq.map((v, i) => (
             <div key={i} className="flex flex-col items-center gap-2">
-              <span className={`text-[12px] font-semibold tabular-nums ${v ? "text-accent2" : "text-white/40"}`}>{v > 0 ? "+" : ""}{v.toFixed(1)}</span>
+              <span className={`text-[12px] font-semibold tabular-nums ${v ? "text-accent2" : "text-white/65"}`}>{v > 0 ? "+" : ""}{v.toFixed(1)}</span>
               <div className="relative h-[220px] w-9 rounded-full bg-white/[0.03]">
                 <div className="absolute left-1/2 top-1/2 h-px w-5 -translate-x-1/2 bg-white/15" />
                 <div className="absolute left-1/2 top-1/2 w-[196px] -translate-x-1/2 -translate-y-1/2 -rotate-90">
                   <Slider label={`${EQ_LABELS[i]} Hz`} min={-12} max={12} step={0.5} value={v} onChange={(x) => setBand(i, x)} />
                 </div>
               </div>
-              <span className="text-[11.5px] text-white/45">{EQ_LABELS[i]}</span>
+              <span className="text-[11.5px] text-white/65">{EQ_LABELS[i]}</span>
             </div>
           ))}
         </div>
@@ -212,15 +214,15 @@ export function EqualizerPage() {
           <Row label="Reverb" value={`${Math.round(params.reverbMix * 100)}%`}><Slider label="Reverb amount" min={0} max={1} step={0.01} value={params.reverbMix} onChange={(v) => p.setParams({ reverbMix: v })} /></Row>
           <Row label="Room size" value={`${Math.round(params.reverbSize * 100)}%`}><Slider label="Room size" min={0} max={1} step={0.01} value={params.reverbSize} onChange={(v) => p.setParams({ reverbSize: v })} /></Row>
           <div className="flex items-center justify-between">
-            <div><div className="text-[13px] font-medium">Original Audio</div><div className="text-[11.5px] text-white/45">Bypass speed, pitch and every effect to compare. Your settings stay as they are.</div></div>
+            <div><div className="text-[13px] font-medium">Original Audio</div><div className="text-[11.5px] text-white/65">Bypass speed, pitch and every effect to compare. Your settings stay as they are.</div></div>
             <Toggle label="Original Audio" on={params.bypass} onChange={(v) => p.setParams({ bypass: v })} />
           </div>
           <div className="flex items-center justify-between">
-            <div><div className="text-[13px] font-medium">Volume normalisation</div><div className="text-[11.5px] text-white/45">Matches every track to −14 LUFS (measured loudness)</div></div>
+            <div><div className="text-[13px] font-medium">Volume normalisation</div><div className="text-[11.5px] text-white/65">Matches every track to −14 LUFS (measured loudness)</div></div>
             <Toggle label="Normalisation" on={params.normalize} onChange={(v) => p.setParams({ normalize: v })} />
           </div>
           <div className="flex items-center justify-between">
-            <div><div className="text-[13px] font-medium">“Slowed + reverb” preset</div><div className="text-[11.5px] text-white/45">0.80x, pitch follows speed, 35% reverb</div></div>
+            <div><div className="text-[13px] font-medium">“Slowed + reverb” preset</div><div className="text-[11.5px] text-white/65">0.80x, pitch follows speed, 35% reverb</div></div>
             <button className="btn" onClick={() => p.setParams({ speed: 0.8, preservePitch: false, reverbMix: 0.35, reverbSize: 0.75 })}>Apply</button>
           </div>
           <button className="btn w-full" onClick={() => p.setParams({ ...PRESET_BASE, speed: params.speed, preservePitch: params.preservePitch, semitones: params.semitones, eq: EQ_PRESETS.Flat, gainDb: 0, balance: 0, normalize: false, bypass: false })}>Reset all effects</button>
@@ -240,7 +242,7 @@ export function EqualizerPage() {
 function Row({ label, value, children }: { label: string; value: string; children: React.ReactNode }) {
   return (
     <div>
-      <div className="mb-1 flex justify-between text-[13px]"><span className="font-medium">{label}</span><span className="tabular-nums text-white/50">{value}</span></div>
+      <div className="mb-1 flex justify-between text-[13px]"><span className="font-medium">{label}</span><span className="tabular-nums text-white/70">{value}</span></div>
       {children}
     </div>
   );
@@ -296,22 +298,22 @@ function ParametricBands({ bands, selected, onSelect, onBand, onReset, dim }: {
             className={`space-y-2.5 rounded-2xl border bg-white/[0.03] p-3 transition ${selected === i ? "border-white/25 bg-white/[0.06]" : "border-white/[0.06]"} ${b.enabled ? "" : "opacity-50"}`}
           >
             <div className="flex items-center justify-between">
-              <span className="grid h-5 w-5 place-items-center rounded-full text-[10px] font-bold" style={{ background: `${BAND_COLORS[i]}cc` }}>{i + 1}</span>
+              <span className="grid h-5 w-5 place-items-center rounded-full text-[11.5px] font-bold" style={{ background: `${BAND_COLORS[i]}cc` }}>{i + 1}</span>
               <Toggle label={`Band ${i + 1} on`} on={b.enabled} onChange={(v) => onBand(i, { enabled: v })} />
             </div>
             <select className="input h-8 w-full text-[12px]" value={b.kind} aria-label={`Band ${i + 1} type`} onChange={(e) => onBand(i, { kind: e.target.value as PeqKind })}>
               {PEQ_KINDS.map((k) => <option key={k.id} value={k.id}>{k.label}</option>)}
             </select>
             <div>
-              <div className="flex justify-between text-[11px] text-white/45"><span>Freq</span><span className="tabular-nums text-white/80">{fmtHz(b.freq)} Hz</span></div>
+              <div className="flex justify-between text-[11.5px] text-white/65"><span>Freq</span><span className="tabular-nums text-white/80">{fmtHz(b.freq)} Hz</span></div>
               <Slider label={`Band ${i + 1} frequency`} min={0} max={1} step={0.002} value={logF(b.freq)} onChange={(v) => onBand(i, { freq: Math.round(20 * Math.pow(1000, v)) })} />
             </div>
             <div className={usesGain(b) ? "" : "pointer-events-none opacity-30"}>
-              <div className="flex justify-between text-[11px] text-white/45"><span>Gain</span><span className="tabular-nums text-white/80">{b.gainDb > 0 ? "+" : ""}{b.gainDb.toFixed(1)} dB</span></div>
+              <div className="flex justify-between text-[11.5px] text-white/65"><span>Gain</span><span className="tabular-nums text-white/80">{b.gainDb > 0 ? "+" : ""}{b.gainDb.toFixed(1)} dB</span></div>
               <Slider label={`Band ${i + 1} gain`} min={-18} max={18} step={0.5} value={b.gainDb} onChange={(v) => onBand(i, { gainDb: v })} />
             </div>
             <div>
-              <div className="flex justify-between text-[11px] text-white/45"><span>Q</span><span className="tabular-nums text-white/80">{b.q.toFixed(2)}</span></div>
+              <div className="flex justify-between text-[11.5px] text-white/65"><span>Q</span><span className="tabular-nums text-white/80">{b.q.toFixed(2)}</span></div>
               <Slider label={`Band ${i + 1} Q`} min={0} max={1} step={0.005} value={Math.log(b.q / 0.1) / Math.log(100)} onChange={(v) => onBand(i, { q: Math.round(0.1 * Math.pow(100, v) * 100) / 100 })} />
             </div>
           </div>

@@ -34,9 +34,9 @@ export function LyricsView({ lyrics, height }: { lyrics: Lyrics | null | undefin
     return (
       <div className="grid place-items-center text-center" style={{ height }}>
         <div className="max-w-[340px]">
-          <FileText className="mx-auto h-6 w-6 text-white/30" />
+          <FileText className="mx-auto h-6 w-6 text-white/60" />
           <div className="mt-2 text-[13.5px] font-medium text-white/70">No lyrics for this song</div>
-          <div className="mt-1 text-[12px] leading-relaxed text-white/40">Put a <b className="text-white/60">.lrc</b> file with the same name next to the song for synced lyrics, or add lyrics to its tags.</div>
+          <div className="mt-1 text-[12px] leading-relaxed text-white/65">Put a <b className="text-white/60">.lrc</b> file with the same name next to the song for synced lyrics, or add lyrics to its tags.</div>
         </div>
       </div>
     );
@@ -61,7 +61,7 @@ export function LyricsView({ lyrics, height }: { lyrics: Lyrics | null | undefin
               onClick={() => l.t != null && seek(l.t)}
               className={`lyric-line lyric-${state} block w-full origin-left text-left font-display`}
             >
-              {l.text || <span className="text-white/25">♪</span>}
+              {l.text || <span className="text-white/55">♪</span>}
             </button>
           );
         })}

@@ -49,6 +49,9 @@ fn saved(app: &AppHandle) -> HashMap<String, String> {
     map
 }
 
+/// Shortcuts another program is holding, from the last time they were registered.
+static TAKEN: parking_lot::Mutex<Vec<(String, String)>> = parking_lot::Mutex::new(Vec::new());
+
 fn register(app: &AppHandle, bindings: &HashMap<String, String>) -> HashMap<String, String> {
     let gs = app.global_shortcut();
     let _ = gs.unregister_all();
@@ -64,7 +67,10 @@ fn register(app: &AppHandle, bindings: &HashMap<String, String>) -> HashMap<Stri
                     ids.insert(sc.id(), action.clone());
                 }
                 Err(e) => {
-                    errors.insert(action.clone(), format!("{accel} is in use by another app ({e})"));
+                    errors.insert(action.clone(), {
+                        log::info!("{accel}: {e}");
+                        format!("{accel} is already used by another app. Pick a different combination.")
+                    });
                 }
             },
             Err(e) => {
@@ -73,6 +79,7 @@ fn register(app: &AppHandle, bindings: &HashMap<String, String>) -> HashMap<Stri
         }
     }
     *app.state::<AppState>().shortcut_map.lock() = ids;
+    *TAKEN.lock() = errors.iter().map(|(a, e): (&String, &String)| (a.clone(), e.clone())).collect();
     errors
 }
 
@@ -96,6 +103,7 @@ pub fn shortcuts_get(app: AppHandle) -> Value {
     json!({
         "enabled": s.setting_bool("globalShortcuts", true),
         "bindings": saved(&app),
+        "errors": TAKEN.lock().iter().cloned().collect::<HashMap<_, _>>(),
         "defaults": ACTIONS.iter().map(|(a, k)| (a.to_string(), k.to_string())).collect::<HashMap<_, _>>(),
     })
 }

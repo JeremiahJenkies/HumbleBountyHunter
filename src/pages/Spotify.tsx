@@ -11,7 +11,7 @@ const err = (e: unknown) => toast(String((e as Error)?.message ?? e), "error", 7
 
 /** Spotify asks for a clear credit and a link back wherever its content is shown. */
 function OnSpotify({ url, label = "Open in Spotify" }: { url: string; label?: string }) {
-  return <button className="inline-flex items-center gap-1 text-[11.5px] text-white/50 hover:text-white" onClick={(e) => { e.stopPropagation(); openUrl(url); }}>{label} <ExternalLink className="h-3 w-3" /></button>;
+  return <button className="inline-flex items-center gap-1 text-[11.5px] text-white/70 hover:text-white" onClick={(e) => { e.stopPropagation(); openUrl(url); }}>{label} <ExternalLink className="h-3 w-3" /></button>;
 }
 
 function Setup() {
@@ -27,7 +27,7 @@ function Setup() {
   return (
     <div className="glass max-w-2xl rounded-3xl p-6">
       <h2 className="section-title">Connect your Spotify</h2>
-      <p className="mt-1 text-[12.5px] text-white/50">Needs Spotify Premium. Spotify gives each person their own free key for this, so there's a one-time setup of about two minutes.</p>
+      <p className="mt-1 text-[12.5px] text-white/70">Needs Spotify Premium. Spotify gives each person their own free key for this, so there's a one-time setup of about two minutes.</p>
       <ol className="mt-5 space-y-4 [counter-reset:s]">
         <li className={step}><span>Open <button className="text-accent2 underline" onClick={() => openUrl("https://developer.spotify.com/dashboard")}>Spotify's developer dashboard</button>, sign in and choose <b>Create app</b>. Any name works.</span></li>
         <li className={step}><span>As <b>Redirect URI</b> use <code className="select-text rounded bg-black/40 px-1.5 py-0.5">{uri}</code> <button className="icon-btn inline-flex h-6 w-6" aria-label="Copy redirect address" onClick={() => navigator.clipboard.writeText(uri).then(() => toast("Copied", "success"))}><Copy className="h-3 w-3" /></button><br />and tick <b>Web API</b> and <b>Web Playback SDK</b>.</span></li>
@@ -37,7 +37,7 @@ function Setup() {
         <input className="input font-mono" placeholder="Client ID" aria-label="Spotify Client ID" value={id} onChange={(e) => setId(e.target.value)} spellCheck={false} />
         <button className="btn-primary h-10 shrink-0" disabled={busy || !id.trim()}>{busy ? <><Loader2 className="h-4 w-4 animate-spin" /> Waiting for your browser…</> : "Connect"}</button>
       </form>
-      <p className="mt-4 text-[12px] text-white/40">You sign in on Spotify's own page. HumbleBountyHunter never sees your password. Spotify's songs play as they are: speed, pitch and effects work on your own files only.</p>
+      <p className="mt-4 text-[12px] text-white/65">You sign in on Spotify's own page. HumbleBountyHunter never sees your password. Spotify's songs play as they are: speed, pitch and effects work on your own files only.</p>
     </div>
   );
 }
@@ -55,10 +55,10 @@ function Rows({ tracks, context }: { tracks: SpTrack[]; context?: string }) {
               <Artwork src={t.image} title={t.name} size={40} rounded="rounded" />
               <span className="absolute inset-0 grid place-items-center rounded bg-black/50 opacity-0 transition group-hover:opacity-100"><Play className="h-4 w-4" fill="currentColor" /></span>
             </button>
-            <div className="min-w-0"><div className={`truncate text-[13.5px] font-medium ${now === t.uri ? "text-accent2" : ""}`}>{t.name}</div><div className="truncate text-[12px] text-white/50">{t.artists}</div></div>
-            <div className="truncate text-[12px] text-white/45">{t.album}</div>
+            <div className="min-w-0"><div className={`truncate text-[13.5px] font-medium ${now === t.uri ? "text-accent2" : ""}`}>{t.name}</div><div className="truncate text-[12px] text-white/70">{t.artists}</div></div>
+            <div className="truncate text-[12px] text-white/65">{t.album}</div>
             <span className="opacity-0 transition focus-within:opacity-100 group-hover:opacity-100"><OnSpotify url={t.url} /></span>
-            <div className="text-right text-[12px] tabular-nums text-white/45">{fmtTime(t.durationMs / 1000)}</div>
+            <div className="text-right text-[12px] tabular-nums text-white/65">{fmtTime(t.durationMs / 1000)}</div>
           </div>
         );
       })}
@@ -77,7 +77,7 @@ function Grid({ lists, open }: { lists: SpList[]; open: (l: SpList) => void }) {
             <button aria-label={`Play ${l.name}`} onClick={() => play({ context: l.uri })} className="absolute bottom-2 right-2 grid h-10 w-10 place-items-center rounded-full bg-white text-ink-900 opacity-0 shadow-lg transition focus-visible:opacity-100 group-hover:opacity-100"><Play className="ml-0.5 h-4 w-4" fill="currentColor" /></button>
           </div>
           <div className="mt-2 truncate text-[13px] font-semibold">{l.name}</div>
-          <div className="truncate text-[12px] text-white/45">{[l.by, l.count != null && `${l.count} songs`].filter(Boolean).join(" · ")}</div>
+          <div className="truncate text-[12px] text-white/65">{[l.by, l.count != null && `${l.count} songs`].filter(Boolean).join(" · ")}</div>
         </div>
       ))}
     </div>
@@ -146,23 +146,23 @@ function Browser() {
         <div className="mb-5 flex items-end gap-5">
           <Artwork src={open.image} title={open.name} size={128} rounded="rounded-lg" />
           <div className="min-w-0">
-            <button className="mb-2 inline-flex items-center gap-1 text-[12.5px] text-white/50 hover:text-white" onClick={() => reset(() => setOpen(null))}><ArrowLeft className="h-3.5 w-3.5" /> Back</button>
+            <button className="mb-2 inline-flex items-center gap-1 text-[12.5px] text-white/70 hover:text-white" onClick={() => reset(() => setOpen(null))}><ArrowLeft className="h-3.5 w-3.5" /> Back</button>
             <h2 className="truncate font-display text-[26px] font-semibold">{open.name}</h2>
-            <p className="text-[12.5px] text-white/50">{open.by}</p>
+            <p className="text-[12.5px] text-white/70">{open.by}</p>
             <div className="mt-3 flex items-center gap-3"><button className="btn-primary" onClick={() => play({ context: open.uri })}><Play className="h-4 w-4" fill="currentColor" /> Play</button><OnSpotify url={open.url} /></div>
           </div>
         </div>
       ) : (
         <div className="mb-5 flex flex-wrap items-center gap-2">
           {(["playlists", "liked", "albums", "search"] as Tab[]).map((t) => <button key={t} className={`chip h-8 ${tab === t ? "chip-on" : ""}`} onClick={() => reset(() => setTab(t))}>{{ playlists: "Playlists", liked: "Liked songs", albums: "Albums", search: "Search" }[t]}</button>)}
-          {tab === "search" && <div className="relative min-w-[240px] flex-1"><Search className="pointer-events-none absolute left-3 top-2.5 h-4 w-4 text-white/35" /><input autoFocus className="input h-9 pl-9" placeholder="Search Spotify" aria-label="Search Spotify" value={q} onChange={(e) => { setOffset(0); setQ(e.target.value); }} /></div>}
+          {tab === "search" && <div className="relative min-w-[240px] flex-1"><Search className="pointer-events-none absolute left-3 top-2.5 h-4 w-4 text-white/60" /><input autoFocus className="input h-9 pl-9" placeholder="Search Spotify" aria-label="Search Spotify" value={q} onChange={(e) => { setOffset(0); setQ(e.target.value); }} /></div>}
         </div>
       )}
       {note && <p className="mb-4 text-[13px] text-white/60" role="status">{note}</p>}
       {tab === "search" && !open && !term && <Empty icon={<Search className="h-6 w-6" />} title="Search Spotify's songs and albums" />}
       {lists.length > 0 && !open && <div className="mb-6"><Grid lists={lists} open={(l) => reset(() => setOpen(l))} /></div>}
       {tracks.length > 0 && <Rows tracks={tracks} context={open?.uri} />}
-      {loading && <div className="grid place-items-center py-8"><Loader2 className="h-5 w-5 animate-spin text-white/40" /></div>}
+      {loading && <div className="grid place-items-center py-8"><Loader2 className="h-5 w-5 animate-spin text-white/65" /></div>}
       {!loading && !note && !lists.length && !tracks.length && loadedKey === key && (tab !== "search" || term) && <Empty icon={<Search className="h-6 w-6" />} title="Nothing here yet" />}
       {more && !loading && <div className="flex justify-center py-4"><button className="btn" onClick={() => setOffset((o) => o + (open ? 50 : PAGE[tab]))}>Show more</button></div>}
     </>
@@ -206,7 +206,7 @@ export function SpotifyBar() {
     <footer className="glass relative z-20 mx-3 mb-3 grid h-[84px] shrink-0 grid-cols-[minmax(0,1fr)_minmax(0,1.3fr)_minmax(0,1fr)] items-center gap-6 rounded-[26px] px-5" aria-label="Spotify player">
       <div className="flex min-w-0 items-center gap-3">
         <Artwork src={t?.image} title={t?.name} size={52} rounded="rounded" />
-        <div className="min-w-0"><div className="truncate text-[13.5px] font-semibold">{t?.name ?? "Spotify"}</div><div className="truncate text-[12px] text-white/50">{t?.artists}</div>{t && <OnSpotify url={t.url} label="Playing from Spotify" />}</div>
+        <div className="min-w-0"><div className="truncate text-[13.5px] font-semibold">{t?.name ?? "Spotify"}</div><div className="truncate text-[12px] text-white/70">{t?.artists}</div>{t && <OnSpotify url={t.url} label="Playing from Spotify" />}</div>
       </div>
       <div className="flex flex-col items-center gap-1">
         <div className="flex items-center gap-2">
@@ -216,9 +216,9 @@ export function SpotifyBar() {
           <button className="icon-btn" aria-label="Next" onClick={s.next}><SkipForward className="h-4 w-4" fill="currentColor" /></button>
           <button className={`icon-btn ${repeat !== "off" ? "text-accent2" : ""}`} aria-label={`Repeat: ${repeat}`} onClick={s.cycleRepeat}>{repeat === "track" ? <Repeat1 className="h-4 w-4" /> : <Repeat className="h-4 w-4" />}</button>
         </div>
-        <div className="flex w-full items-center gap-3 text-[11.5px] tabular-nums text-white/45"><span className="w-10 text-right">{fmtTime(pos / 1000)}</span><Slider label="Seek" min={0} max={Math.max(1, t?.durationMs ?? 1)} step={1000} value={pos} onChange={setPos} onCommit={s.seek} /><span className="w-10">{fmtTime((t?.durationMs ?? 0) / 1000)}</span></div>
+        <div className="flex w-full items-center gap-3 text-[11.5px] tabular-nums text-white/65"><span className="w-10 text-right">{fmtTime(pos / 1000)}</span><Slider label="Seek" min={0} max={Math.max(1, t?.durationMs ?? 1)} step={1000} value={pos} onChange={setPos} onCommit={s.seek} /><span className="w-10">{fmtTime((t?.durationMs ?? 0) / 1000)}</span></div>
       </div>
-      <div className="flex items-center justify-end gap-2"><Devices /><Volume2 className="h-4 w-4 text-white/50" /><div className="w-24"><Slider label="Spotify volume" min={0} max={1} value={s.volume} onChange={(v) => useSpotify.setState({ volume: v })} onCommit={s.setVolume} /></div></div>
+      <div className="flex items-center justify-end gap-2"><Devices /><Volume2 className="h-4 w-4 text-white/70" /><div className="w-24"><Slider label="Spotify volume" min={0} max={1} value={s.volume} onChange={(v) => useSpotify.setState({ volume: v })} onCommit={s.setVolume} /></div></div>
     </footer>
   );
 }
