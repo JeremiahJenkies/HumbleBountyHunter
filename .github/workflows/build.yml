@@ -32,7 +32,9 @@ jobs:
       - name: Install JS dependencies
         run: npm ci
 
+      # bash stops at the first failure; PowerShell would only report the last command.
       - name: Interface tests and type-check
+        shell: bash
         run: |
           npm test
           npx tsc -b
@@ -50,7 +52,11 @@ jobs:
       - name: Live library look-up
         working-directory: src-tauri
         shell: bash
-        run: cargo test --release -p sonora --lib live_ -- --ignored --nocapture || echo "::warning::Live library look-up FAILED (see this step's log). The build goes on without it."
+        run: |
+          if ! cargo test --release -p sonora --lib live_ -- --ignored --nocapture; then
+            echo "::warning::Live library look-up FAILED (see this step's log). The build goes on without it."
+            curl -sS -m 20 -i -A "HumbleBountyHunter-CI ( https://github.com/JeremiahJenkies/HumbleBountyHunter )" "https://musicbrainz.org/ws/2/recording?query=recording:hopes&limit=1&fmt=json" | head -c 1500 || true
+          fi
 
       - name: Build installer
         shell: bash

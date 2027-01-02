@@ -33,7 +33,7 @@ describe("themes", () => {
     expect(t.loader?.layers?.[0]).toMatchObject({ class: "ab", count: 60 });
   });
   it("keeps docs/THEMES.md the same as the in-app instructions", () => {
-    expect(readFileSync("docs/THEMES.md", "utf8")).toContain(THEME_GUIDE);
+    expect(readFileSync("docs/THEMES.md", "utf8").replace(/\r\n/g, "\n")).toContain(THEME_GUIDE);
   });
   it("documents every loader type in the guide", () => {
     for (const k of ["logo", "code-rain", "bars", "orbit", "custom", "none"]) expect(THEME_GUIDE).toContain(`"${k}"`);
