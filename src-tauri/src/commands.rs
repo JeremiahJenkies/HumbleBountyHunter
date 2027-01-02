@@ -694,21 +694,77 @@ pub async fn clip_export(app: AppHandle, s: S<'_>, track_id: i64, start: f64, en
     .map_err(|e| AppError::msg(e.to_string()))?
 }
 
-/// Queue the following track for gapless playback (local files only).
+/// Queue the following track: gapless, or blended in when that is on (local files only).
 #[tauri::command]
-pub fn player_set_next(s: S, track_id: Option<i64>) -> AppResult<bool> {
-    let next = match track_id {
-        Some(id) => db::get_track(&s.db.lock(), id)?
-            .filter(|t| t.source == "local")
-            .and_then(|t| t.path)
-            .filter(|p| Path::new(p).exists())
-            .map(|p| (id as u64, PathBuf::from(p))),
-        None => None,
-    };
-    let queued = next.is_some();
-    let loudness = track_id.and_then(|id| crate::loudness::for_track(&s, id));
-    s.engine.set_next_with(next, loudness);
-    Ok(queued)
+pub fn player_set_next(app: AppHandle, track_id: Option<i64>, current: Option<i64>) -> bool {
+    crate::mixing::arm(&app, current, track_id)
+}
+
+/// Songs in the public library.
+#[tauri::command]
+pub async fn community_list() -> AppResult<Vec<crate::community::Shared>> {
+    crate::community::list().await
+}
+
+/// Download a song of the public library. Looked up again here, so only listed songs are fetched.
+#[tauri::command]
+pub async fn community_get(app: AppHandle, s: S<'_>, id: String, format: crate::convert::Format) -> AppResult<()> {
+    let x = crate::community::list().await?.into_iter().find(|x| x.id == id).ok_or_else(|| AppError::msg("This song isn't in the public library any more."))?;
+    let meta = crate::community::meta(&x);
+    s.jobs.add(&app, x.title, crate::downloads::Work::Url { url: x.url, ext: x.ext }, meta, format);
+    Ok(())
+}
+
+/// Make the package for sharing a song, show it, and open the form it belongs in.
+#[tauri::command]
+pub async fn community_package(app: AppHandle, share: crate::community::Share) -> AppResult<String> {
+    use tauri_plugin_opener::OpenerExt;
+    let title = share.title.clone();
+    let app2 = app.clone();
+    let out = blocking(move || {
+        let s = app2.state::<AppState>();
+        let dir = dirs::download_dir().unwrap_or_else(|| s.data_dir.join("shared"));
+        crate::community::package(&s, &share, &dir)
+    })
+    .await?;
+    let _ = app.opener().reveal_item_in_dir(&out);
+    let form: String = url::form_urlencoded::Serializer::new(format!("{}/issues/new?", crate::community::REPO)).append_pair("template", "share-a-song.yml").append_pair("title", &format!("Song: {title}")).finish();
+    app.opener().open_url(form, None::<&str>).map_err(|e| AppError::msg(e.to_string()))?;
+    Ok(out.to_string_lossy().into_owned())
+}
+
+/// The part of a song people remember: [from, to) seconds.
+#[tauri::command]
+pub async fn song_main_part(app: AppHandle, track_id: i64, secs: f64) -> AppResult<(f64, f64)> {
+    blocking(move || crate::mixing::main_part(&app.state::<AppState>(), track_id, secs)).await
+}
+
+/// A part for a mix ("main", "random" or "whole"), cut on the beat.
+#[tauri::command]
+pub async fn mix_cut(app: AppHandle, track_id: i64, kind: String, secs: f64) -> AppResult<crate::mixing::Cut> {
+    blocking(move || crate::mixing::cut(&app.state::<AppState>(), track_id, &kind, secs)).await
+}
+
+/// Draw a mix into a new song in the library. Emits `mix-progress` (0–1).
+#[tauri::command]
+pub async fn mix_make(app: AppHandle, title: String, parts: Vec<crate::mixing::MixPart>, format: crate::convert::Format) -> AppResult<i64> {
+    blocking(move || crate::mixing::make(&app, &title, &parts, format)).await
+}
+
+/// More songs for the radio of a song, leaving out the ones already played or queued.
+#[tauri::command]
+pub async fn library_radio(app: AppHandle, seed: i64, leave_out: Vec<i64>, limit: usize) -> AppResult<Vec<crate::recommend::Pick>> {
+    blocking(move || crate::recommend::radio(&app.state::<AppState>().db.lock(), seed, &leave_out.into_iter().collect(), limit.min(100), db::now())).await
+}
+
+/// Which of these songs are in the library.
+#[tauri::command]
+pub async fn library_find(app: AppHandle, wanted: Vec<crate::mixing::Wanted>) -> AppResult<Vec<Option<i64>>> {
+    blocking(move || crate::mixing::find_in_library(&app.state::<AppState>().db.lock(), &wanted)).await
+}
+
+async fn blocking<T: Send + 'static>(f: impl FnOnce() -> AppResult<T> + Send + 'static) -> AppResult<T> {
+    tauri::async_runtime::spawn_blocking(f).await.map_err(|e| AppError::msg(e.to_string()))?
 }
 
 #[tauri::command]
@@ -1167,13 +1223,15 @@ pub fn open_mini(app: &AppHandle, on_top: bool) -> AppResult<()> {
     }
     WebviewWindowBuilder::new(app, "mini", WebviewUrl::App("index.html#mini".into()))
         .title("HumbleBountyHunter mini player")
-        .inner_size(380.0, 112.0)
-        .min_inner_size(300.0, 96.0)
+        .inner_size(460.0, 124.0)
+        .min_inner_size(340.0, 116.0)
         .max_inner_size(720.0, 220.0)
         .decorations(false)
         .transparent(true)
         .resizable(true)
         .always_on_top(on_top)
+        // On the Mac this is what lets it float over a game in its own full-screen space.
+        .visible_on_all_workspaces(true)
         .skip_taskbar(false)
         .shadow(true)
         // Every window must use the same WebView2 options, or the second one fails to open.

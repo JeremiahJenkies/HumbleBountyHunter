@@ -1204,3 +1204,223 @@ fn ab_loop_works_up_to_the_end_of_the_file_and_at_other_speeds() {
     let (x, ended) = render_all(&mut p, 10.0);
     assert!(!ended && rms(&x[x.len() - 48_000..]) > 0.05);
 }
+
+// ---------------------------------------------------------------- blending songs together
+
+use sonora_engine::blend::{plan, Blend, Options};
+
+/// A drum loop: a kick on every beat and a bright hit in between, `lead` seconds of silence first.
+fn beat_file(name: &str, bpm: f64, rate: u32, secs: f64, lead: f64, hz: f64) -> PathBuf {
+    let p = tmp(name);
+    write_wav16(&p, rate, (secs * rate as f64) as usize, |i| {
+        let t = i as f64 / rate as f64 - lead;
+        if t < 0.0 { return (0.0, 0.0); }
+        let b = 60.0 / bpm;
+        let (k, h) = (t % b, (t + b / 2.0) % b);
+        let n = ((i as u32).wrapping_mul(2_654_435_761) >> 16) as f64 / 32768.0 - 1.0;
+        let v = (0.5 * (t * hz * std::f64::consts::TAU).sin() * (-k * 16.0).exp() + 0.25 * n * (-k * 120.0).exp() + 0.06 * n * (-h * 80.0).exp()) as f32;
+        (v, v)
+    });
+    p
+}
+
+fn blend_load(p: &OfflinePlayer, a: &Path, b: &Path, start: f64, bl: Blend) {
+    p.params.set_volume(1.0);
+    p.params.set_normalize(false);
+    p.load(LoadRequest { path: a.into(), track: 1, start_secs: start, locked: false, autoplay: true, loudness: None });
+    p.set_next_blended(Some((2, b.into())), None, Some(bl));
+}
+
+#[test]
+fn crossfade_overlaps_two_songs_without_clicks_or_gaps() {
+    for (ra, rb) in [(48_000, 48_000), (44_100, 48_000), (48_000, 44_100)] {
+        let (a, b) = (sine_file(300.0, ra, 12.0), sine_file(500.0, rb, 12.0));
+        let mut p = OfflinePlayer::new(OUT_RATE);
+        blend_load(&p, &a, &b, 0.0, Blend { out_at: 8.0, in_at: 2.0, secs: 3.0, rate: 1.0, beats: false, gain: 1.0 });
+        let (mut out, mut pos, mut changed) = (vec![], vec![], vec![]);
+        let mut buf = vec![0f32; 480 * 2];
+        for k in 0..2000 {
+            p.render(&mut buf);
+            out.extend(buf.chunks_exact(2).map(|f| f[0]));
+            pos.push((p.status().track, p.status().position));
+            let e = p.events();
+            if e.iter().any(|e| matches!(e, EngineEvent::TrackChanged { track: 2 })) { changed.push(k); }
+            if e.iter().any(|e| matches!(e, EngineEvent::Ended { track: 2 })) { break; }
+        }
+        // 8 s + 10 s left of the second song.
+        assert!((out.len() as f32 / 48_000.0 - 18.0).abs() < 0.1, "{ra}->{rb}: {} s", out.len() as f32 / 48_000.0);
+        assert_eq!(changed.len(), 1);
+        assert!((changed[0] as i32 - 950).abs() <= 3, "switches half-way through the overlap: {changed:?}");
+        let at = |s: f64| pos[(s * 100.0) as usize];
+        assert_eq!(at(9.0).0, 1);
+        assert!((at(9.0).1 - 9.0).abs() < 0.05 && (at(10.5).1 - 4.5).abs() < 0.05 && (at(14.0).1 - 8.0).abs() < 0.05, "{:?} {:?} {:?}", at(9.0), at(10.5), at(14.0));
+        let sec = |s: f32, e: f32| &out[(s * 48_000.0) as usize..(e * 48_000.0) as usize];
+        assert!((measure_freq(sec(6.0, 7.5)) - 300.0).abs() < 1.0);
+        assert!((measure_freq(sec(11.5, 14.0)) - 500.0).abs() < 1.0);
+        let level = rms(sec(6.0, 7.0));
+        for s in 0..30 {
+            let r = rms(sec(8.0 + s as f32 * 0.1, 8.1 + s as f32 * 0.1)) / level;
+            assert!((0.8..1.25).contains(&r), "level stays even: {r} at {s}");
+        }
+        // Loudest slope of both sines together is under 0.05 a sample.
+        assert!(max_step(sec(0.1, 17.5)) < 0.06, "{ra}->{rb}: click {}", max_step(sec(0.1, 17.5)));
+    }
+}
+
+#[test]
+fn auto_mix_lines_up_the_beats_and_returns_to_the_songs_own_tempo() {
+    let a = beat_file("mix_a.wav", 120.0, 44_100, 60.0, 0.0, 60.0);
+    let b = beat_file("mix_b.wav", 125.0, 48_000, 60.0, 0.73, 90.0);
+    let bl = plan(&a, &b, Options { secs: 8.0, bpm: Some((120.0, 125.0)), ..Default::default() }).unwrap().unwrap();
+    assert!(bl.beats, "{bl:?}");
+    assert!((bl.rate - 0.96).abs() < 0.002, "{bl:?}");
+    assert!((bl.secs - 8.0).abs() < 0.05, "four bars at 120: {bl:?}");
+    // Both ends on a beat.
+    let off = |t: f64, bpm: f64, lead: f64| { let b = 60.0 / bpm; let x = (t - lead).rem_euclid(b); x.min(b - x) };
+    assert!(off(bl.out_at, 120.0, 0.0) < 0.012, "{bl:?}");
+    assert!(off(bl.in_at, 125.0, 0.73) < 0.012, "{bl:?}");
+    assert!((bl.in_at - 0.73).abs() < 0.03, "skips the silence: {bl:?}");
+
+    let mut p = OfflinePlayer::new(OUT_RATE);
+    let start = bl.out_at - 4.0;
+    blend_load(&p, &a, &b, start, bl);
+    let out = render_secs(&mut p, 30.0);
+    one_steady_beat(&out, 11.5);
+
+    // Queued too late, with the overlap already under way: shorter, but still on the beat.
+    let mut p = OfflinePlayer::new(OUT_RATE);
+    p.params.set_volume(1.0);
+    p.params.set_normalize(false);
+    p.load(LoadRequest { path: a.clone(), track: 1, start_secs: start, locked: false, autoplay: true, loudness: None });
+    std::thread::sleep(std::time::Duration::from_millis(300));
+    p.set_next_blended(Some((2, b.clone())), None, Some(bl));
+    one_steady_beat(&render_secs(&mut p, 30.0), 11.5);
+}
+
+/// 120 bpm for the first `until` seconds, 125 after 19 s.
+fn one_steady_beat(out: &[f32], until: f64) {
+    // Kicks: the loudest moment of every beat.
+    let env: Vec<f32> = out.chunks(48).map(rms).collect();
+    let mut hits = vec![];
+    // (Two different basses together ripple at 30 Hz, so only the biggest peak near each beat counts.)
+    for i in 200..env.len() - 200 {
+        if env[i] > 0.09 && env[i - 200..i + 200].iter().all(|v| *v <= env[i]) { hits.push(i as f64 / 1000.0); }
+    }
+    let gaps = |f: f64, t: f64| -> Vec<f64> { hits.windows(2).filter(|w| w[0] >= f && w[1] <= t).map(|w| w[1] - w[0]).collect() };
+    let during = gaps(0.5, until);
+    assert!(during.len() > 18, "{hits:?}");
+    assert!(during.iter().all(|g| (g - 0.5).abs() < 0.03), "one steady beat through the blend: {during:?}");
+    let later = gaps(19.0, 29.0);
+    let mean = later.iter().sum::<f64>() / later.len() as f64;
+    assert!((mean - 0.48).abs() < 0.002, "back to 125 bpm: {mean}");
+}
+
+#[test]
+fn plans_fall_back_to_a_plain_fade_when_tempos_are_far_apart() {
+    let a = beat_file("far_a.wav", 90.0, 44_100, 40.0, 0.0, 60.0);
+    let b = beat_file("far_b.wav", 120.0, 44_100, 40.0, 2.0, 60.0);
+    let bl = plan(&a, &b, Options { secs: 6.0, bpm: Some((90.0, 120.0)), ..Default::default() }).unwrap().unwrap();
+    assert!(!bl.beats && bl.rate == 1.0);
+    assert!((bl.in_at - 2.0).abs() < 0.05, "{bl:?}");
+    assert!((bl.out_at + bl.secs - 40.0).abs() < 0.8, "{bl:?}");
+    // Highlights: leave and join where asked.
+    let bl = plan(&a, &b, Options { secs: 4.0, bpm: None, leave_at: Some(25.0), join_at: Some(12.0) }).unwrap().unwrap();
+    assert!((bl.out_at - 21.0).abs() < 1e-6 && bl.in_at == 12.0);
+    let tiny = sine_file(440.0, 48_000, 1.0);
+    assert!(plan(&tiny, &b, Options { secs: 6.0, ..Default::default() }).unwrap().is_none());
+}
+
+/// The decoder is already on the next song while the last seconds of this one are heard: seeking
+/// must still move the song you hear, and the blend must happen again afterwards.
+#[test]
+fn seeking_during_a_blend_stays_in_the_song_you_hear() {
+    let (a, b) = (sine_file(300.0, 48_000, 12.0), sine_file(500.0, 48_000, 12.0));
+    let bl = Blend { out_at: 8.0, in_at: 0.0, secs: 3.0, rate: 1.0, beats: false, gain: 1.0 };
+    for blend in [Some(bl), None] {
+        let mut p = OfflinePlayer::new(OUT_RATE);
+        p.params.set_volume(1.0);
+        load(&p, &a);
+        p.set_next_blended(Some((2, b.clone())), None, blend);
+        render_secs(&mut p, 9.0);
+        std::thread::sleep(std::time::Duration::from_millis(100)); // let it decode ahead
+        p.seek(3.0);
+        let x = render_secs(&mut p, 2.0);
+        assert_eq!(p.status().track, 1, "still the first song");
+        assert!((p.status().position - 5.0).abs() < 0.1);
+        assert!((measure_freq(&x[48_000..]) - 300.0).abs() < 1.0);
+        render_secs(&mut p, 9.0);
+        assert_eq!(p.status().track, 2, "and it still runs into the next one");
+        // Now in the second song: seek inside it.
+        p.seek(2.0);
+        let x = render_secs(&mut p, 2.0);
+        assert_eq!(p.status().track, 2);
+        assert!((measure_freq(&x[48_000..]) - 500.0).abs() < 1.0);
+    }
+}
+
+#[test]
+fn finds_the_chorus() {
+    // Quiet verses, and a louder chorus (its own chords) at 20–36 s and 56–72 s.
+    let p = tmp("chorus.wav");
+    write_wav16(&p, 44_100, 44_100 * 90, |i| {
+        let t = i as f64 / 44_100.0;
+        let chorus = (20.0..36.0).contains(&t) || (56.0..72.0).contains(&t);
+        let bar = (t / 2.0) as usize;
+        let root = if chorus { [261.6, 392.0, 440.0, 349.2][bar % 4] } else { [146.8, 164.8, 185.0, 220.0, 155.6][bar * 7 % 5] };
+        let amp = if chorus { 0.24 } else { 0.07 };
+        let v = [1.0, 1.26, 1.5].iter().map(|k| (t * root * k * std::f64::consts::TAU).sin()).sum::<f64>() * amp;
+        (v as f32, v as f32)
+    });
+    let (from, to) = sonora_engine::features::main_part(&p, 15.0, None).unwrap();
+    assert!((to - from - 15.0).abs() < 1e-6);
+    assert!((from - 20.0).abs() <= 1.5 || (from - 56.0).abs() <= 1.5, "{from}");
+}
+
+// ---------------------------------------------------------------- mixing parts of songs
+
+use sonora_engine::mixdown::{length, render as mix_render, Part};
+
+fn part(path: PathBuf, from: f64, to: f64, at: f64) -> Part {
+    Part { path, from, to, speed: 1.0, keep_pitch: false, loudness: None, gain_db: 0.0, at, fade_in: 0.0, fade_out: 0.0 }
+}
+fn mixed(parts: &[Part]) -> Vec<f32> {
+    let mut v = vec![];
+    mix_render::<sonora_engine::EngineError>(parts, OUT_RATE, |b, _| { v.extend(b.chunks_exact(2).map(|f| f[0])); Ok(()) }).unwrap();
+    v
+}
+
+#[test]
+fn a_mix_puts_every_part_exactly_where_it_belongs() {
+    // One click at second 5 of a silent file: wherever the part goes, the click goes.
+    let click = tmp("click.wav");
+    write_wav16(&click, 48_000, 48_000 * 10, |i| if (240_000..240_010).contains(&i) { (0.8, 0.8) } else { (0.0, 0.0) });
+    for (speed, keep) in [(1.0f32, false), (0.8, false), (1.25, false), (0.8, true), (1.25, true)] {
+        let mut p = part(click.clone(), 4.0, 8.0, 1.5);
+        p.speed = speed;
+        p.keep_pitch = keep;
+        let v = mixed(&[p.clone()]);
+        assert!((v.len() as f64 / 48_000.0 - length(&[p])).abs() < 1e-3);
+        let at = v.iter().enumerate().max_by(|a, b| a.1.abs().total_cmp(&b.1.abs())).unwrap().0 as f64 / 48_000.0;
+        let want = 1.5 + 1.0 / speed as f64;
+        assert!((at - want).abs() < if keep { 0.015 } else { 0.001 }, "speed {speed} keep {keep}: {at} not {want}");
+    }
+}
+
+#[test]
+fn mixes_overlap_layer_and_never_clip() {
+    let (a, b) = (sine_file(300.0, 44_100, 12.0), sine_file(500.0, 48_000, 12.0));
+    let mut one = part(a.clone(), 2.0, 8.0, 0.0);
+    let mut two = part(b.clone(), 1.0, 7.0, 4.0);
+    one.fade_out = 2.0;
+    two.fade_in = 2.0;
+    let v = mixed(&[one, two]);
+    assert!((v.len() as f32 / 48_000.0 - 10.0).abs() < 0.01);
+    assert!((measure_freq(&v[24_000..160_000]) - 300.0).abs() < 1.0);
+    assert!((measure_freq(&v[320_000..440_000]) - 500.0).abs() < 1.0);
+    assert!(max_step(&v) < 0.07, "{}", max_step(&v));
+    let mut loud: Vec<Part> = [a.clone(), b, a].into_iter().map(|p| part(p, 0.0, 3.0, 0.0)).collect();
+    for p in &mut loud { p.gain_db = 6.0; }
+    let v = mixed(&loud);
+    assert!(v.iter().all(|x| x.abs() <= 0.9), "limited to -1 dB");
+    assert!(mix_render::<sonora_engine::EngineError>(&[part(tmp("nothing.wav"), 0.0, 2.0, 0.0)], OUT_RATE, |_, _| Ok(())).is_err());
+}

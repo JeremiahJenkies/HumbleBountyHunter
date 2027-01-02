@@ -5184,10 +5184,11 @@ dependencies = [
 
 [[package]]
 name = "sonora"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "base64 0.22.1",
  "blake3",
+ "crc32fast",
  "dirs 6.0.0",
  "discord-rich-presence",
  "flacenc",
@@ -5200,6 +5201,7 @@ dependencies = [
  "log",
  "mp3lame-encoder",
  "notify",
+ "objc2",
  "parking_lot",
  "qrcode",
  "rand 0.8.8",

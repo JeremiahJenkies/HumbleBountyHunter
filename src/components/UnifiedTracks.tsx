@@ -49,7 +49,7 @@ export function TrackShelf({ tracks }: { tracks: UnifiedTrack[] }) {
             <Artwork src={t.artwork} title={t.title} size={164} rounded="rounded-2xl" className="shadow-lg" />
             {canPlay(t) && (
               <button onClick={() => play(tracks, i)} aria-label={`Play ${t.title}`}
-                className="absolute bottom-2 right-2 grid h-10 w-10 translate-y-1 place-items-center rounded-full bg-white text-ink-900 opacity-0 shadow-lg transition group-hover:translate-y-0 group-hover:opacity-100">
+                className="absolute bottom-2 right-2 play-btn h-10 w-10 opacity-0 !transition-opacity group-hover:opacity-100">
                 <Play className="ml-0.5 h-4 w-4" fill="currentColor" />
               </button>
             )}

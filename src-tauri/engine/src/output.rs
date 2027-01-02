@@ -23,6 +23,14 @@ fn flush_denormals() {
         use std::arch::x86_64::{_mm_getcsr, _mm_setcsr};
         _mm_setcsr(_mm_getcsr() | 0x8040);
     }
+    // Apple silicon: the FZ bit of the floating-point control register does both.
+    #[cfg(target_arch = "aarch64")]
+    unsafe {
+        let mut fpcr: u64;
+        std::arch::asm!("mrs {}, fpcr", out(reg) fpcr, options(nomem, nostack));
+        fpcr |= 1 << 24;
+        std::arch::asm!("msr fpcr, {}", in(reg) fpcr, options(nomem, nostack));
+    }
 }
 use crate::EngineError;
 
@@ -181,10 +189,32 @@ where
                 }
             },
             move |err| {
-                log::error!("audio stream error: {err}");
-                let _ = lost.try_send(());
+                if must_reopen(err.kind()) {
+                    log::error!("audio stream error: {err}");
+                    let _ = lost.try_send(());
+                } else {
+                    log::debug!("audio stream: {err}");
+                }
             },
             None,
         )
         .map_err(|e| EngineError::Device(e.to_string()))
+}
+
+/// Whether the sound device has to be opened again. After a hiccup the stream simply carries on, and
+/// reopening it would turn a tiny gap into one you can hear.
+fn must_reopen(kind: cpal::ErrorKind) -> bool {
+    !matches!(kind, cpal::ErrorKind::Xrun | cpal::ErrorKind::RealtimeDenied)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::must_reopen;
+    use cpal::ErrorKind::*;
+
+    #[test]
+    fn a_hiccup_does_not_reopen_the_device() {
+        assert!(!must_reopen(Xrun) && !must_reopen(RealtimeDenied));
+        assert!(must_reopen(DeviceNotAvailable) && must_reopen(StreamInvalidated) && must_reopen(DeviceChanged));
+    }
 }

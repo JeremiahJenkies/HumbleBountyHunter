@@ -1,7 +1,7 @@
 // Virtualised track table: handles libraries of any size, multi-select, context menu, drag-free.
 import { useVirtualizer } from "@tanstack/react-virtual";
-import { ExternalLink, Heart, ListEnd, ListPlus, ListStart, MoreHorizontal, Pencil, Play, User } from "lucide-react";
-import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { ExternalLink, Heart, Layers, Radio, ListEnd, ListPlus, ListStart, MoreHorizontal, Pencil, Play, User } from "lucide-react";
+import { memo, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { type Track } from "../lib/api";
 import { fmtAgo, fmtTime } from "../lib/format";
@@ -11,6 +11,20 @@ import { useUi } from "../store/ui";
 import { Artwork, Badge, ContextMenu, QualityBadge, type MenuItem } from "./ui";
 
 export interface Column { key: string; label: string; width: string; render: (t: Track, i: number) => ReactNode; sort?: string }
+
+interface RowActions { click: (e: React.MouseEvent, i: number) => void; play: (i: number) => void; menu: (e: React.MouseEvent, i: number) => void }
+const Row = memo(function Row({ t, index, start, height, grid, columns, selected, on }: { t?: Track; index: number; start: number; height: number; grid: string; columns: Column[]; selected: boolean; on: RowActions }) {
+  return (
+    <div
+      className={`track-row group absolute left-0 right-0 top-0 grid items-center gap-3 rounded-xl px-3 text-[13px] ${selected ? "on" : ""}`}
+      style={{ height, transform: `translateY(${start}px)`, gridTemplateColumns: grid }}
+      onClick={(e) => on.click(e, index)} onDoubleClick={() => on.play(index)} onContextMenu={(e) => on.menu(e, index)}
+      role="row" aria-selected={selected}
+    >
+      {t ? columns.map((c) => <div key={c.key} className="min-w-0 truncate">{c.render(t, index)}</div>) : <div className="skeleton col-span-full h-4 rounded" />}
+    </div>
+  );
+});
 
 export interface TrackListProps {
   /** Total rows (may exceed loaded rows: missing rows are fetched on demand). */
@@ -52,7 +66,7 @@ export function TrackList(props: TrackListProps) {
     count,
     getScrollElement: () => props.scrollElement?.() ?? parentRef.current,
     estimateSize: () => rowH,
-    overscan: 12,
+    overscan: 8,
   });
   const items = v.getVirtualItems();
   const first = items[0]?.index ?? 0;
@@ -134,6 +148,21 @@ export function TrackList(props: TrackListProps) {
     }
   };
 
+  // One unchanging handler for all rows, so scrolling doesn't redraw the ones already there.
+  const acts = useRef<RowActions>({ click, play: onPlay, menu: () => {} });
+  acts.current = {
+    click,
+    play: (i) => { if (getRow(i)) onPlay(i); },
+    menu: (e, i) => {
+      e.preventDefault();
+      const t = getRow(i);
+      if (!t) return;
+      if (!selected.has(t.id)) setSelected(new Set([t.id]));
+      setMenu({ x: e.clientX, y: e.clientY, t, i });
+    },
+  };
+  const act = useMemo<RowActions>(() => ({ click: (e, i) => acts.current.click(e, i), play: (i) => acts.current.play(i), menu: (e, i) => acts.current.menu(e, i) }), []);
+
   const menuItems = (t: Track, i: number): MenuItem[] => {
     const ids = selected.has(t.id) && selected.size > 1 ? [...selected] : [t.id];
     const many = ids.length > 1;
@@ -143,6 +172,8 @@ export function TrackList(props: TrackListProps) {
       { label: "Play next", icon: <ListStart className="h-4 w-4" />, onClick: () => p.enqueue(ids, true) },
       { label: "Add to queue", icon: <ListEnd className="h-4 w-4" />, onClick: () => p.enqueue(ids) },
       { label: "Add to playlist…", icon: <ListPlus className="h-4 w-4" />, onClick: () => useUi.setState({ dialog: { kind: "addToPlaylist", trackIds: ids } }) },
+      ...(t.source === "local" && !many ? [{ label: "Start a radio from this song", icon: <Radio className="h-4 w-4" />, onClick: () => void p.startRadio(t.id) }] : []),
+      ...(t.source === "local" ? [{ label: "Add to the mixer", icon: <Layers className="h-4 w-4" />, onClick: () => void import("../pages/Mix").then((m) => m.addToMix(ids)) }] : []),
       { divider: true, label: "" },
       { label: t.favourite ? "Remove from favourites" : "Add to favourites", icon: <Heart className="h-4 w-4" />, onClick: () => p.toggleFavourite(t.id) },
       ...(t.artistId ? [{ label: `Go to ${t.artist}`, icon: <User className="h-4 w-4" />, onClick: () => useUi.getState().go({ name: "library", tab: "tracks", artistId: t.artistId! }) }] : []),
@@ -181,25 +212,7 @@ export function TrackList(props: TrackListProps) {
           {items.map((it) => {
             const t = getRow(it.index);
             return (
-              <div
-                key={it.key}
-                className={`group absolute left-0 right-0 grid items-center gap-3 rounded-xl px-3 text-[13px] transition-colors ${
-                  t && selected.has(t.id) ? "bg-accent/[0.14]" : "hover:bg-white/[0.045]"
-                }`}
-                style={{ top: 0, height: rowH, transform: `translateY(${it.start}px)`, gridTemplateColumns: grid }}
-                onClick={(e) => click(e, it.index)}
-                onDoubleClick={() => t && onPlay(it.index)}
-                onContextMenu={(e) => {
-                  e.preventDefault();
-                  if (!t) return;
-                  if (!selected.has(t.id)) setSelected(new Set([t.id]));
-                  setMenu({ x: e.clientX, y: e.clientY, t, i: it.index });
-                }}
-                role="row"
-                aria-selected={t ? selected.has(t.id) : false}
-              >
-                {t ? columns.map((c) => <div key={c.key} className="min-w-0 truncate">{c.render(t, it.index)}</div>) : <div className="skeleton col-span-full h-4 rounded" />}
-              </div>
+              <Row key={it.key} t={t} index={it.index} start={it.start} height={rowH} grid={grid} columns={columns} selected={!!t && selected.has(t.id)} on={act} />
             );
           })}
         </div>

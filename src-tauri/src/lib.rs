@@ -26,6 +26,8 @@ mod names;
 mod recommend;
 mod fixer;
 mod clip;
+mod mixing;
+mod community;
 mod tray;
 
 use std::path::PathBuf;
@@ -405,6 +407,14 @@ pub fn run() {
             commands::song_sounds_clear,
             commands::player_set_loop,
             commands::clip_export,
+            commands::community_list,
+            commands::community_get,
+            commands::community_package,
+            commands::mix_cut,
+            commands::mix_make,
+            commands::song_main_part,
+            commands::library_radio,
+            commands::library_find,
             commands::library_folders,
             commands::library_add_folders,
             commands::library_remove_folder,
@@ -497,6 +507,11 @@ pub fn run() {
         .build(tauri::generate_context!())
         .expect("error while running HumbleBountyHunter")
         .run(|app, event| {
+            // Clicking the Dock icon brings back a window that was closed or unloaded.
+            #[cfg(target_os = "macos")]
+            if let tauri::RunEvent::Reopen { .. } = event {
+                show_main(app);
+            }
             // Closing the interface in the tray leaves no visible window; keep playing.
             if let tauri::RunEvent::ExitRequested { api, code: None, .. } = event {
                 if !app.state::<AppState>().quitting.load(Relaxed) {

@@ -48,7 +48,7 @@ pub fn start(app: &AppHandle) -> Media {
 }
 
 fn run(app: AppHandle, hwnd: Option<isize>, rx: Receiver<Msg>) {
-    use souvlaki::{MediaControlEvent, MediaControls, MediaMetadata, MediaPlayback, MediaPosition, PlatformConfig, SeekDirection};
+    use souvlaki::{MediaControlEvent, MediaControls, MediaPosition, PlatformConfig, SeekDirection};
     if cfg!(windows) && hwnd.is_none() {
         return;
     }
@@ -96,30 +96,66 @@ fn run(app: AppHandle, hwnd: Option<isize>, rx: Receiver<Msg>) {
         return;
     }
     for msg in rx {
-        let r = match msg {
-            Msg::Track { title, artist, album, cover, duration } => {
-                let cover = cover.map(|c| if c.starts_with("http") { c } else { format!("file://{c}") });
-                controls.set_metadata(MediaMetadata {
-                    title: Some(&title),
-                    artist: artist.as_deref(),
-                    album: album.as_deref(),
-                    cover_url: cover.as_deref(),
-                    duration: (duration > 0.0).then(|| Duration::from_secs_f64(duration)),
-                })
-            }
-            Msg::State { playing, stopped, position } => {
-                let progress = Some(MediaPosition(Duration::from_secs_f64(position.max(0.0))));
-                controls.set_playback(if stopped {
-                    MediaPlayback::Stopped
-                } else if playing {
-                    MediaPlayback::Playing { progress }
-                } else {
-                    MediaPlayback::Paused { progress }
-                })
-            }
-        };
+        // The Mac's frameworks hand out temporary objects that are freed when this pool ends.
+        #[cfg(target_os = "macos")]
+        let r = objc2::rc::autoreleasepool(|_| update(&mut controls, msg));
+        #[cfg(not(target_os = "macos"))]
+        let r = update(&mut controls, msg);
         if let Err(e) = r {
             log::debug!("media controls update: {e:?}");
         }
+    }
+}
+
+/// Address of a cover for the system. The Mac needs a properly written one ("Application Support"
+/// has a space in it) and doesn't forgive a picture that isn't there.
+fn cover_url(c: String) -> Option<String> {
+    if c.starts_with("http") {
+        Some(c)
+    } else if cfg!(windows) {
+        Some(format!("file://{c}"))
+    } else {
+        std::path::Path::new(&c).exists().then(|| url::Url::from_file_path(&c).ok().map(String::from)).flatten()
+    }
+}
+
+fn update(controls: &mut souvlaki::MediaControls, msg: Msg) -> Result<(), souvlaki::Error> {
+    use souvlaki::{MediaMetadata, MediaPlayback, MediaPosition};
+    match msg {
+        Msg::Track { title, artist, album, cover, duration } => {
+            let cover = cover.and_then(cover_url);
+            controls.set_metadata(MediaMetadata {
+                title: Some(&title),
+                artist: artist.as_deref(),
+                album: album.as_deref(),
+                cover_url: cover.as_deref(),
+                duration: (duration > 0.0).then(|| Duration::from_secs_f64(duration)),
+            })
+        }
+        Msg::State { playing, stopped, position } => {
+            let progress = Some(MediaPosition(Duration::from_secs_f64(position.max(0.0))));
+            controls.set_playback(if stopped {
+                MediaPlayback::Stopped
+            } else if playing {
+                MediaPlayback::Playing { progress }
+            } else {
+                MediaPlayback::Paused { progress }
+            })
+        }
+    }
+}
+
+#[cfg(all(test, not(windows)))]
+mod tests {
+    #[test]
+    fn cover_addresses_are_written_properly() {
+        let d = std::env::temp_dir().join("hbh cover é");
+        std::fs::create_dir_all(&d).unwrap();
+        let f = d.join("a b.jpg");
+        std::fs::write(&f, b"x").unwrap();
+        let u = super::cover_url(f.to_string_lossy().into_owned()).unwrap();
+        assert!(u.starts_with("file:///") && u.ends_with("hbh%20cover%20%C3%A9/a%20b.jpg"), "{u}");
+        assert!(super::cover_url("/nowhere/x.jpg".into()).is_none());
+        let _ = std::fs::remove_dir_all(d);
     }
 }

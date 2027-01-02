@@ -10,7 +10,7 @@ import { usePlayer } from "../store/player";
 import { toast, useUi } from "../store/ui";
 import { Artwork, Empty, PageHeader, QualityBadge } from "../components/ui";
 
-const folderOf = (t: Track) => t.path?.replace(/[\\/][^\\/]*$/, "").split(/[\\/]/).slice(-2).join("\\") ?? "";
+const folderOf = (t: Track) => t.path?.replace(/[\\/][^\\/]*$/, "").split(/[\\/]/).slice(-2).join(t.path?.includes("\\") ? "\\" : "/") ?? "";
 
 function Copies({ onCount }: { onCount: (n: number) => void }) {
   const [groups, setGroups] = useState<DuplicateGroup[] | null>(null);

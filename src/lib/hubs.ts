@@ -9,7 +9,7 @@ export function hubs(s: Pick<Settings, "appMode" | "tiktokImport">, soundcloud: 
   const all: Hub[] = [
     { id: "home", label: "Home", tabs: [{ route: { name: "home" }, label: "For you" }, { route: { name: "recent" }, label: "History" }, { route: { name: "wrapped" }, label: "Wrapped" }] },
     { id: "search", label: "Search", tabs: [
-      { route: { name: "search" }, label: "Search" }, { route: { name: "discover" }, label: "Discover" }, { route: { name: "getmusic" }, label: "Get Music" },
+      { route: { name: "search" }, label: "Search" }, { route: { name: "discover" }, label: "Discover" }, { route: { name: "getmusic" }, label: "Get Music" }, { route: { name: "community" }, label: "Community" },
       ...(soundcloud ? [{ route: { name: "soundcloud" } as Route, label: "SoundCloud" }] : []),
     ] },
     { id: "library", label: "Library", tabs: [
@@ -18,7 +18,7 @@ export function hubs(s: Pick<Settings, "appMode" | "tiktokImport">, soundcloud: 
       { route: { name: "tidy" }, label: "Tidy up" },
     ] },
     { id: "spotify", label: "Spotify", tabs: [{ route: { name: "spotify" }, label: "Spotify" }] },
-    { id: "sound", label: "Sound", tabs: [{ route: { name: "viral" }, label: "Viral Audio" }, { route: { name: "equalizer" }, label: "Equalizer" }] },
+    { id: "sound", label: "Sound", tabs: [{ route: { name: "viral" }, label: "Viral Audio" }, { route: { name: "equalizer" }, label: "Equalizer" }, { route: { name: "mix" }, label: "Mixer" }] },
     { id: "settings", label: "Settings", tabs: [{ route: { name: "settings" }, label: "Settings" }] },
   ];
   return all.filter((h) => h.id !== "spotify" || s.appMode === "spotify");

@@ -1,0 +1,25 @@
+name: Share a song
+description: Add a song you made, or one that is free to share, to the public library
+title: "Song: "
+labels: ["song"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Only share music you made yourself, or music whose licence lets everyone share it. Songs from Spotify, YouTube or an album you bought can't go here, even if you changed their speed.
+  - type: textarea
+    id: package
+    attributes:
+      label: The package
+      description: Drag the .zip that HumbleBountyHunter made into this box and wait until it has uploaded.
+    validations:
+      required: true
+  - type: checkboxes
+    id: rights
+    attributes:
+      label: Rights
+      options:
+        - label: I made this song, or its licence allows everyone to share it, and the licence in the package is right.
+          required: true
+        - label: I understand that anyone can listen to it, download it and pass it on.
+          required: true

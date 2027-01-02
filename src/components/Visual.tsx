@@ -218,7 +218,7 @@ export function WaveSeek({ trackId, height = 72 }: { trackId: number | null; hei
   useEffect(() => {
     const c = ref.current!;
     const ctx = c.getContext("2d")!;
-    let raf = 0;
+    let raf = 0, last = "";
     const a1 = cssColor("--accent"), a2 = cssColor("--accent2");
     const draw = () => {
       const r = c.getBoundingClientRect();
@@ -226,22 +226,27 @@ export function WaveSeek({ trackId, height = 72 }: { trackId: number | null; hei
       if (c.width !== Math.round(r.width * dpr)) c.width = Math.round(r.width * dpr);
       if (c.height !== Math.round(r.height * dpr)) c.height = Math.round(r.height * dpr);
       const W = c.width, H = c.height;
-      ctx.clearRect(0, 0, W, H);
       const st = usePlayer.getState();
       const dur = st.status.duration ?? st.current?.duration ?? 0;
       const prog = dur > 0 ? livePosition(st) / dur : 0;
       const p = peaks ?? new Array(160).fill(0.08);
       const n = Math.min(p.length, Math.floor(W / (3 * dpr)));
       const bw = W / n;
+      // Only draw when another bar fills up (or the size changes), not on every frame.
+      const key = `${W}x${H}:${Math.ceil(prog * n)}`;
+      if (key === last) { raf = requestAnimationFrame(draw); return; }
+      last = key;
+      ctx.clearRect(0, 0, W, H);
       const grad = ctx.createLinearGradient(0, 0, W, 0);
       grad.addColorStop(0, `rgb(${a1.join(",")})`);
+      grad.addColorStop(0.5, "rgb(255,120,210)");
       grad.addColorStop(1, `rgb(${a2.join(",")})`);
       for (let i = 0; i < n; i++) {
         const v = p[Math.floor((i * p.length) / n)];
         const h = Math.max(2 * dpr, v * H * 0.9);
         const x = i * bw;
         const played = i / n < prog;
-        ctx.fillStyle = played ? grad : hover != null && i / n < hover ? "rgba(255,255,255,0.32)" : "rgba(255,255,255,0.16)";
+        ctx.fillStyle = played ? grad : hover != null && i / n < hover ? "rgba(255,255,255,0.45)" : "rgba(255,255,255,0.26)";
         roundRect(ctx, x + bw * 0.18, (H - h) / 2, bw * 0.64, h, Math.min(bw * 0.32, 3 * dpr));
         ctx.fill();
       }

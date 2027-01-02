@@ -1,4 +1,3 @@
-import { motion } from "framer-motion";
 import { lazy, Suspense, useEffect, useState } from "react";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { api, isTauri, thumbSrc, on } from "./lib/api";
@@ -7,13 +6,16 @@ import { BUILTIN_PACKS, usePackUi } from "./lib/packs";
 import { EQ_PRESETS, fmtSpeed } from "./lib/format";
 import { usePlayer } from "./store/player";
 import { useUpdates } from "./store/updates";
-import { applyAppearance, artBackgroundOn, coverAccentOn, useUi, type Route } from "./store/ui";
+import { applyAppearance, artBackgroundOn, coverAccentOn, orbsOn, useUi, type Route } from "./store/ui";
 import { accentsFrom } from "./lib/colour";
 import { soundChosen } from "./lib/songSound";
 import { HubTabs, Sidebar, TitleBar } from "./components/Chrome";
 import { PlayerBar } from "./components/PlayerBar";
 import { Dialogs, MiniPlayer, QueuePanel } from "./components/Overlays";
 import { Toasts } from "./components/ui";
+import { Glow } from "./components/Glow";
+import { enableDragging, shortcutLabel } from "./lib/platform";
+import { Scene } from "./components/Scene";
 import { markLoop } from "./components/LoopClip";
 import { Loader } from "./components/Loader";
 import { Welcome } from "./components/Welcome";
@@ -29,6 +31,8 @@ const NowPlayingPage = lazy(() => import("./pages/NowPlaying").then((m) => ({ de
 const ViralAudioPage = lazy(() => import("./pages/ViralAudio").then((m) => ({ default: m.ViralAudioPage })));
 const DiscoverPage = lazy(() => import("./pages/Discover").then((m) => ({ default: m.DiscoverPage })));
 const SearchPage = lazy(() => import("./pages/Search").then((m) => ({ default: m.SearchPage })));
+const MixPage = lazy(() => import("./pages/Mix").then((m) => ({ default: m.MixPage })));
+const CommunityPage = lazy(() => import("./pages/Community").then((m) => ({ default: m.CommunityPage })));
 const TikTokPage = lazy(() => import("./pages/TikTok").then((m) => ({ default: m.TikTokPage })));
 const WrappedPage = lazy(() => import("./pages/Wrapped").then((m) => ({ default: m.WrappedPage })));
 const SettingsPage = lazy(() => import("./pages/Settings").then((m) => ({ default: m.SettingsPage })));
@@ -41,6 +45,7 @@ import { registerPackHooks } from "./lib/packs";
 import { toast } from "./store/ui";
 
 function useKeyboard() {
+  useEffect(enableDragging, []);
   useEffect(() => {
     // Playlist-linked Audio Packs (applied when that playlist plays, undone when you leave it).
     // Phone remote: queue-aware commands run in this player so the queue stays right.
@@ -94,7 +99,7 @@ function useKeyboard() {
   useEffect(() => {
     const k = (e: KeyboardEvent) => {
       // The way back from a theme that went wrong, whatever has the focus.
-      if (e.ctrlKey && e.shiftKey && e.key === "Backspace") {
+      if ((e.ctrlKey || e.metaKey) && e.shiftKey && e.key === "Backspace") {
         e.preventDefault();
         useUi.getState().setSetting("themeName", null);
         toast("Theme turned off", "info");
@@ -148,6 +153,8 @@ function Page({ route }: { route: Route }) {
     case "favourites": return <FavouritesPage />;
     case "recent": return <RecentPage />;
     case "equalizer": return <EqualizerPage />;
+    case "mix": return <MixPage />;
+    case "community": return <CommunityPage />;
     case "viral": return <ViralAudioPage />;
     case "search": return <SearchPage initial={route.q} />;
     case "tiktok": return <TikTokPage />;
@@ -178,12 +185,21 @@ function settleIn() {
     if (s.themeName && s.background === "artwork" && !s.themeTweaks.includes("background")) setSetting("themeTweaks", [...useUi.getState().settings.themeTweaks, "background"]);
     if (done.length && s.appMode) toast(`New in 0.7: ${done.join(", ")}. You can change any of it in Settings.`, "info", 9000);
   }
+  if (!useUi.getState().settings.tuned08) {
+    setSetting("tuned08", true);
+    // The new look for everyone once. Lite mode keeps its plain background.
+    const now = useUi.getState().settings;
+    if (!orbsOn(now) && !now.liteMode) {
+      setSetting("background", "orbs"); // counts as a choice on top of a theme, so its colours stay
+      if (now.appMode) toast("New look: orbs in the colours of your music. Settings → Appearance → Background changes it back.", "info", 8000);
+    }
+  }
   // Shortcuts another program holds can't work here: say so once instead of failing silently.
   api.shortcuts().then((c) => {
     const taken = c.enabled ? Object.keys(c.errors ?? {}) : [];
-    const note = taken.map((a) => c.bindings[a]).sort().join(", ");
+    const note = taken.map((a) => shortcutLabel(c.bindings[a])).sort().join(", ");
     if (note && note !== useUi.getState().settings.shortcutNote) {
-      toast(`${note.replace(/Digit|Key/g, "")} ${taken.length > 1 ? "are" : "is"} used by another app. Pick other keys in Settings → Gaming & shortcuts.`, "info", 9000);
+      toast(`${note} ${taken.length > 1 ? "are" : "is"} used by another app. Pick other keys in Settings → Gaming & shortcuts.`, "info", 9000);
     }
     if (note !== useUi.getState().settings.shortcutNote) setSetting("shortcutNote", note);
   }).catch(() => {});
@@ -197,7 +213,7 @@ function MainApp() {
     const id = window.setTimeout(() => (window as { gc?: () => void }).gc?.(), 2500);
     return () => window.clearTimeout(id);
   }, [route]);
-  const fullHeight = ["library", "playlist", "favourites", "settings", "recent", "equalizer", "soundcloud", "viral", "search", "discover", "tiktok", "wrapped", "profile", "spotify", "getmusic", "tidy"].includes(route.name);
+  const fullHeight = ["library", "playlist", "favourites", "settings", "recent", "equalizer", "soundcloud", "viral", "search", "discover", "tiktok", "wrapped", "profile", "spotify", "getmusic", "tidy", "mix", "community"].includes(route.name);
   useKeyboard();
   useEffect(() => {
     (async () => {
@@ -233,21 +249,19 @@ function MainApp() {
     <div className="app-bg relative flex h-full flex-col overflow-clip">
       {!asked && <Welcome />}
       <ArtBackground />
+      <OrbBackground />
       <DiscordBridge />
       <TitleBar />
-      <div className="relative flex min-h-0 flex-1">
+      <div className="relative mt-3.5 flex min-h-0 flex-1 gap-3.5 px-3.5">
         <Sidebar />
-        <main className="glass app-main relative mb-3 mr-3 flex min-w-0 flex-1 flex-col overflow-hidden rounded-[26px]">
+        <main className="app-sheet app-main flex min-w-0 flex-1 flex-col overflow-hidden">
           <HubTabs />
-          <motion.div
+          <div
             key={JSON.stringify(route)}
-            initial={{ opacity: 0 }}
-            animate={{ opacity: 1 }}
-            transition={{ duration: 0.12, ease: "easeOut" }}
-            className={`min-h-0 flex-1 px-8 pt-5 ${fullHeight ? "flex flex-col pb-4" : "overflow-y-auto pb-10"}`}
+            className={`page-in min-h-0 flex-1 px-8 pt-5 ${fullHeight ? "flex flex-col pb-4" : "overflow-y-auto pb-10"}`}
           >
             <Suspense fallback={null}><Page route={route} /></Suspense>
-          </motion.div>
+          </div>
           <QueuePanel />
         </main>
       </div>
@@ -275,7 +289,22 @@ function ArtBackground() {
   // Heavily blurred anyway: a small thumbnail looks the same and costs a fraction of the memory.
   const src = thumbSrc(art, 96);
   if (!on || !src) return null;
-  return <div className="app-art-bg" style={{ backgroundImage: `url("${src}")` }} />;
+  return <Glow src={src} className="app-art-bg" />;
+}
+
+/** "Orbs" background, in the accent colours in use (the cover's, a theme's or your own). */
+function OrbBackground() {
+  const settings = useUi((s) => s.settings), cover = useUi((s) => s.cover);
+  const on = orbsOn(settings);
+  const [look, setLook] = useState<{ a: string; b: string; bg: string } | null>(null);
+  useEffect(() => {
+    if (!on) { setLook(null); return; }
+    const c = getComputedStyle(document.documentElement);
+    const next = { a: c.getPropertyValue("--accent").trim(), b: c.getPropertyValue("--accent2").trim(), bg: c.getPropertyValue("--bg").trim() };
+    setLook((l) => (l && l.a === next.a && l.b === next.b && l.bg === next.bg ? l : next));
+  }, [on, settings, cover]);
+  if (!on || !look) return null;
+  return <Scene accent={look.a} accent2={look.b} bg={look.bg} blur={settings.glassBlur} zoom={settings.fontScale} />;
 }
 
 /** Keeps Discord Rich Presence in step with playback (only sends when something changes). */

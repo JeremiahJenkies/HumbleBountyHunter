@@ -2,7 +2,7 @@
 
 HumbleBountyHunter (renamed from SONORA in 0.4.0; internal crate names, the app identifier
 `app.sonora.player` and data paths keep the old name on purpose so libraries carry over) is a
-Windows desktop music player: Rust audio engine (`src-tauri/engine`), Tauri 2 backend
+Windows and macOS desktop music player: Rust audio engine (`src-tauri/engine`), Tauri 2 backend
 (`src-tauri/src`), React + TypeScript + Tailwind UI (`src`), SQLite library. Releases are built by
 `.github/workflows/build.yml` and published to GitHub Releases of the public repo
 JeremiahJenkies/HumbleBountyHunter, with a signed `latest.json` for the in-app updater (the
@@ -69,6 +69,32 @@ To make a theme or loading animation, follow `docs/THEMES.md`. Inject theme CSS 
 Navigation is six places with tabs (`src/lib/hubs.ts`). New pages become a tab, not a sidebar item,
 and stay hidden until they have something to show. Text is never fainter than `text-white/60`.
 Floating panels inside the player bar use `.popover` (blur doesn't work inside a blurred parent).
+
+Look: three `.app-sheet`s (sidebar, page, player bar) with `.glass` panes on them. Live blur
+(`backdrop-filter`, `filter: blur`) only on things that float (`.glass-strong`): a blur behind moving
+content costs frames everywhere. The orb scene (`components/Scene.tsx`) is drawn
+once, sharp for the window and blurred for the sheets, which show the blurred copy at the same spot
+through a fixed background; `lib/veil.ts` picks how dark the frost must be for 65% white text to keep
+4.5:1. Don't put text straight on the scene. Light from covers goes through `components/Glow.tsx`, blurred once.
+Anything that follows the playhead uses `usePlayhead` and writes to the page directly; never
+re-render components for it, and select only what you need from `usePlayer`.
+
+## Mac
+
+Mac-only window settings: `src-tauri/tauri.macos.conf.json` (it replaces the whole `windows` list, so
+repeat changes there). Interface differences go through `src/lib/platform.ts` (wording, shortcuts,
+dragging). WebKit has no canvas `filter`: blur with `drawBlurred` (`src/lib/blur.ts`).
+
+## Blending and mixes
+
+- `engine/src/blend.rs` plans an overlap (`plan`) and plays the incoming song into the ending one on
+  the decoder thread (`Incoming`). The audio thread knows nothing about it.
+- `src-tauri/src/mixing.rs`: `arm` queues the next song at once and adds the blend when it is
+  planned. Interface and tray playback both use it.
+- `engine/src/mixdown.rs` draws mixes offline; `src/lib/mix.ts` decides where every part goes.
+- Public library: `src-tauri/src/community.rs`, `.github/workflows/community.yml`,
+  `scripts/community_add.py`. Only own or freely licensed songs; the owner approves each one. Never
+  add a way to share other people's music without that check.
 
 ## Sound memory
 

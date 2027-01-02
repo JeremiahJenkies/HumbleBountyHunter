@@ -74,7 +74,7 @@ pub enum PathKind {
 }
 
 /// Static normalisation gain for a track of known integrated loudness.
-fn gain_for(lufs: f32) -> f32 {
+pub(crate) fn gain_for(lufs: f32) -> f32 {
     (TARGET_LUFS - lufs).clamp(NORM_MAX_CUT_DB, NORM_MAX_BOOST_DB)
 }
 
@@ -347,6 +347,11 @@ impl Renderer {
     #[cfg(test)]
     pub(crate) fn has_tapes(&self) -> bool {
         self.fx.has_tapes()
+    }
+
+    /// Frames the finished sound comes out after the song position it belongs to.
+    pub(crate) fn output_lag(&self) -> usize {
+        self.limiter.lookahead()
     }
 
     pub fn out_rate(&self) -> u32 {

@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>NSLocalNetworkUsageDescription</key>
+  <string>To let your phone control the music and send songs over your Wi-Fi, when you turn that on.</string>
+  <key>NSDownloadsFolderUsageDescription</key>
+  <string>To add music from your Downloads folder to your library.</string>
+  <key>NSDocumentsFolderUsageDescription</key>
+  <string>To add music from your Documents folder to your library.</string>
+  <key>NSDesktopFolderUsageDescription</key>
+  <string>To add music from your Desktop to your library.</string>
+  <key>NSRemovableVolumesUsageDescription</key>
+  <string>To add music from this drive to your library.</string>
+</dict>
+</plist>

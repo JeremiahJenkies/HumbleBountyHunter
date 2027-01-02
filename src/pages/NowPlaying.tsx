@@ -7,43 +7,53 @@ import { SleepButton } from "../components/SleepButton";
 import { EQ_LABELS, EQ_PRESETS, fmtTime, PRESET_BASE } from "../lib/format";
 import { BUILTIN_PACKS, matchPack, usePackUi, type AudioPack } from "../lib/packs";
 import { applyPack } from "../lib/applyPack";
-import { DEFAULT_PEQ, heardSpeed, usePlayer } from "../store/player";
+import { DEFAULT_PEQ, heardSpeed, livePosition, usePlayer } from "../store/player";
 import { quality } from "../lib/quality";
 import { BAND_COLORS, EqGraph, fmtHz, usesGain } from "../components/EqGraph";
 import type { PeqBand, PeqKind } from "../lib/api";
-import { useEffect, useState, type CSSProperties } from "react";
+import { useEffect, useRef, useState, type CSSProperties } from "react";
+import { useShallow } from "zustand/react/shallow";
 import { useUi } from "../store/ui";
-import { useLivePosition } from "../components/PlayerBar";
+import { Glow } from "../components/Glow";
+import { usePlayhead } from "../components/PlayerBar";
 import { SpeedControl } from "../components/SpeedControl";
 import { BandMeters, Visualiser, WaveSeek, type VizMode } from "../components/Visual";
 import { Artwork, Badge, Empty, PageHeader, Slider, Toggle } from "../components/ui";
 
+/** Time played, written straight to the page. */
+function Elapsed({ speed }: { speed: number }) {
+  const ref = useRef<HTMLSpanElement>(null);
+  const show = (pos: number) => { const x = fmtTime(pos / speed); if (ref.current && ref.current.textContent !== x) ref.current.textContent = x; };
+  usePlayhead(show, 15);
+  useEffect(() => show(livePosition()));
+  return <span ref={ref} />;
+}
+
 export function NowPlayingPage() {
-  const p = usePlayer();
+  const p = usePlayer(useShallow(({ status, statusAt: _a, listened: _l, lastPos: _p, ...s }) => ({ ...s, state: status.state, duration: status.duration })));
   const { settings, setSetting, go } = useUi();
   const t = p.current;
-  const pos = useLivePosition(30);
   const pal = useArtPalette(t?.artwork);
   const lyrics = useLyrics(t?.id);
   // Lyrics first when the song has them (unless you picked the visualiser yourself).
   const view = settings.npPanel === "visualiser" || (settings.npPanel === "auto" && !lyrics?.lines.length) ? "visualiser" : "lyrics";
   if (!t) return <Empty icon={<Play className="h-7 w-7" />} title="Nothing playing" body="Pick a track from your library or SoundCloud." />;
-  const playing = p.status.state === "playing";
-  const dur = p.status.duration ?? t.duration;
+  const playing = p.state === "playing";
+  const dur = p.duration ?? t.duration;
   const vars = (pal ? { "--np-a": pal.primary.join(" "), "--np-b": pal.secondary.join(" ") } : {}) as CSSProperties;
   return (
     <div className="relative" style={vars}>
       <div aria-hidden className="pointer-events-none absolute -inset-10 -z-10 overflow-hidden">
-        <div className="np-blob" style={{ left: "-12%", top: "-22%", backgroundColor: pal ? `rgb(${pal.primary.join(" ")})` : "rgb(var(--accent))" }} />
-        <div className="np-blob" style={{ right: "-18%", top: "18%", backgroundColor: pal ? `rgb(${pal.secondary.join(" ")})` : "rgb(var(--accent2))" }} />
+        <div className="np-blob" style={{ left: "-12%", top: "-22%", ["--c" as string]: pal ? `rgb(${pal.primary.join(" ")})` : "rgb(var(--accent))" }} />
+        <div className="np-blob" style={{ right: "-18%", top: "18%", ["--c" as string]: pal ? `rgb(${pal.secondary.join(" ")})` : "rgb(var(--accent2))" }} />
       </div>
       {settings.ambientArtwork && thumbSrc(t.artwork, 192) && (
-        <div className="ambient -z-10" style={{ backgroundImage: `url("${thumbSrc(t.artwork, 192)}")`, backgroundSize: "cover", backgroundPosition: "center" }} />
+        <Glow src={thumbSrc(t.artwork, 96)} className="ambient -z-10" />
       )}
       <div className="grid grid-cols-[minmax(300px,420px)_minmax(0,1fr)] gap-8">
         <div>
           <div className="relative">
-            <div className="rounded-[28px] transition-shadow duration-1000" style={{ boxShadow: `0 40px 90px -34px rgb(${pal ? pal.primary.join(" ") : "var(--accent)"} / 0.65), 0 30px 60px -30px rgba(0,0,0,0.9)` }}>
+            <div className="frame !rounded-[34px] !p-3">
               <Artwork src={t.artwork} title={t.album ?? t.title} size="100%" rounded="rounded-[28px]" className="aspect-square" />
             </div>
             {t.source === "jamendo" && p.info?.sourceUrl && (
@@ -82,7 +92,7 @@ export function NowPlayingPage() {
         <div className="min-w-0 space-y-5">
           <div className="glass rounded-3xl p-5">
             <WaveSeek trackId={t.id} height={84} />
-            <div className="mt-2 flex justify-between text-[12px] tabular-nums text-white/65"><span>{fmtTime(pos / heardSpeed(p))}</span><span>{fmtTime(dur / heardSpeed(p))}</span></div>
+            <div className="mt-2 flex justify-between text-[12px] tabular-nums text-white/65"><Elapsed speed={heardSpeed(p)} /><span>{fmtTime(dur / heardSpeed(p))}</span></div>
             <div className="mt-3 flex items-center justify-between">
               <div className="flex items-center gap-1">
                 <button className={`icon-btn ${p.shuffle ? "text-accent2" : ""}`} aria-label="Shuffle" onClick={p.toggleShuffle}><Shuffle className="h-4 w-4" /></button>
@@ -90,7 +100,7 @@ export function NowPlayingPage() {
               </div>
               <div className="flex items-center gap-3">
                 <button className="icon-btn h-11 w-11" aria-label="Previous" onClick={p.previous}><SkipBack className="h-5 w-5" fill="currentColor" /></button>
-                <button className="grid h-14 w-14 place-items-center rounded-full bg-gradient-to-br from-accent to-accent2 shadow-glow transition hover:scale-105 active:scale-95" aria-label={playing ? "Pause" : "Play"} onClick={p.toggle}>
+                <button className="play-btn h-[62px] w-[62px]" aria-label={playing ? "Pause" : "Play"} onClick={p.toggle}>
                   {playing ? <Pause className="h-6 w-6" fill="currentColor" /> : <Play className="ml-1 h-6 w-6" fill="currentColor" />}
                 </button>
                 <button className="icon-btn h-11 w-11" aria-label="Next" onClick={() => p.next()}><SkipForward className="h-5 w-5" fill="currentColor" /></button>

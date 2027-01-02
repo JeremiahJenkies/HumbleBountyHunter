@@ -36,6 +36,9 @@ export function initSongSound(h: Hooks, saved: SongSound | null, startSpeed: num
   base = saved?.params ? { ...saved, params: { ...saved.params, ...(startSpeed != null ? { speed: startSpeed } : {}) } } : snapshot(h.params());
 }
 
+/** Is the app itself changing the sound right now? */
+export const isQuiet = () => quiet > 0;
+
 /** Run `f` without its sound changes counting as the listener's choice. */
 export function quietly<T>(f: () => T): T {
   quiet++;
@@ -70,17 +73,23 @@ export function soundChosen(keys?: string[]) {
   }, 500);
 }
 
-/** Put a song's own sound on, just before it plays. */
-export async function useSoundOf(id: number): Promise<void> {
+/** Put a song's own sound on, just before it plays. `speed` replaces its speed (Match my speed). */
+export async function useSoundOf(id: number, speed: number | null = null): Promise<void> {
   flush();
-  if (!hooks || !hooks.enabled() || playlistSoundOn()) return;
+  if (!hooks) return;
+  if (!hooks.enabled() || playlistSoundOn()) {
+    const h = hooks;
+    if (speed != null && Math.abs(h.params().speed - speed) > 1e-3) quietly(() => h.set({ speed }));
+    return;
+  }
   let own = known.get(id);
   if (own === undefined) {
     own = (await api.songSoundGet(id).catch(() => null)) ?? null;
     if (known.size > 500) known.clear();
     known.set(id, own);
   }
-  const want = own ?? base;
+  const found = own ?? base;
+  const want = found && speed != null ? { ...found, params: { ...found.params, speed } } : found;
   changed();
   if (!want || sameSound(want.params, hooks.params())) return;
   usePackUi.setState({ packId: want.packId, intensity: want.intensity });

@@ -8,6 +8,7 @@ import { hubOf, hubs, onTab, type Hub } from "../lib/hubs";
 import { useUi } from "../store/ui";
 import { useUpdates } from "../store/updates";
 import { period, toUnix, tzOffsetMin } from "../lib/periods";
+import { appKey, isMac } from "../lib/platform";
 import { Avatar, DEFAULT_PROFILE } from "../pages/Profile";
 import { Artwork } from "./ui";
 
@@ -45,8 +46,8 @@ export function TitleBar() {
   }, []);
 
   return (
-    <header className="drag relative z-30 flex h-14 shrink-0 items-center gap-4 pl-5 pr-2" onDoubleClick={() => win?.toggleMaximize()}>
-      <div className="flex w-[212px] items-center gap-2.5">
+    <header className={`app-sheet app-top drag mx-3.5 mt-3 flex h-[54px] shrink-0 items-center gap-4 pr-2 ${isMac ? "pl-[88px]" : "pl-4"}`} onDoubleClick={() => win?.toggleMaximize()}>
+      <div className={`flex shrink-0 items-center gap-2.5 ${isMac ? "w-auto pr-2" : "w-[206px]"}`}>
         <Logo />
         <span className="font-display text-[15px] font-semibold tracking-tight text-white/90">Humble<span className="grad-text">BountyHunter</span></span>
       </div>
@@ -69,7 +70,7 @@ export function TitleBar() {
           className="input h-9 rounded-full pl-10 pr-16 text-[13px]"
           aria-label="Search"
         />
-        <button className="no-drag absolute right-2 top-1/2 flex -translate-y-1/2 items-center gap-1 rounded-full border border-white/10 bg-white/[0.04] px-2 py-0.5 text-[11.5px] text-white/65 hover:text-white/70" title="Command palette: jump anywhere, run any action" onClick={() => window.dispatchEvent(new Event("open-command-palette"))}>Ctrl K</button>
+        <button className="no-drag absolute right-2 top-1/2 flex -translate-y-1/2 items-center gap-1 rounded-full border border-white/10 bg-white/[0.04] px-2 py-0.5 text-[11.5px] text-white/65 hover:text-white/70" title="Command palette: jump anywhere, run any action" onClick={() => window.dispatchEvent(new Event("open-command-palette"))}>{appKey("K")}</button>
         {focus && (search.trim().length > 1 || settings.searchHistory.length > 0) && route.name !== "search" && (
           <div className="glass-strong absolute left-0 right-0 top-11 z-50 overflow-hidden rounded-2xl border border-white/[0.08] p-1.5 shadow-2xl">
             {search.trim().length > 1 && (
@@ -106,10 +107,12 @@ export function TitleBar() {
           <Gamepad2 className="h-3.5 w-3.5" /> Gaming Mode
         </button>
         <button className="icon-btn" title="Mini player" onClick={() => api.miniOpen(settings.miniOnTop)}><PictureInPicture2 className="h-4 w-4" /></button>
+        {!isMac && <>
         <div className="mx-1 h-5 w-px bg-white/10" />
         <button className="icon-btn rounded-lg" aria-label="Minimise" onClick={() => win?.minimize()}><Minus className="h-4 w-4" /></button>
         <button className="icon-btn rounded-lg" aria-label="Maximise" onClick={() => win?.toggleMaximize()}><Square className="h-3.5 w-3.5" /></button>
         <button className="icon-btn rounded-lg hover:!bg-rose-500/80" aria-label="Close" onClick={() => win?.close()}><X className="h-4 w-4" /></button>
+        </>}
       </div>
     </header>
   );
@@ -167,12 +170,12 @@ export function HubTabs() {
   const ready = useWrappedReady();
   if (!hub || hub.tabs.length < 2) return null;
   return (
-    <div className="flex shrink-0 gap-6 border-b border-white/[0.07] px-8 pt-3" role="tablist" aria-label={hub.label}>
+    <div className="mx-7 mt-4 flex w-fit max-w-full shrink-0 gap-0.5 rounded-full border border-white/[0.09] bg-black/25 p-1" role="tablist" aria-label={hub.label}>
       {hub.tabs.map((t) => {
         const on = onTab(t, route);
         return (
           <button key={t.label} role="tab" aria-selected={on} onClick={() => go(t.route)}
-            className={`relative -mb-px flex h-10 items-center gap-2 border-b-2 text-[13.5px] font-medium transition-colors ${on ? "border-accent2 text-white" : "border-transparent text-white/60 hover:text-white"}`}>
+            className={`tab ${on ? "on" : ""}`}>
             {t.label}
             {t.route.name === "wrapped" && ready && <span className="h-1.5 w-1.5 rounded-full bg-accent2" aria-label="New Wrapped ready" />}
           </button>
@@ -196,7 +199,7 @@ export function Sidebar() {
   }, [libraryVersion]);
 
   return (
-    <nav className="flex w-[232px] shrink-0 flex-col gap-0.5 overflow-hidden px-3 pb-3" aria-label="Main">
+    <nav className="app-sheet app-side flex w-[226px] shrink-0 flex-col gap-1 overflow-hidden p-3" aria-label="Main">
       {list.map((h) => {
         const Icon = ICONS[h.id];
         const on = hub?.id === h.id && route.name !== "playlist";
@@ -204,11 +207,10 @@ export function Sidebar() {
           <button
             key={h.id}
             onClick={() => go(hub?.id === h.id || h.id === "home" ? h.tabs[0].route : last.current[h.id] ?? h.tabs[0].route)}
-            className={`group relative flex h-11 items-center gap-3 rounded-xl px-3 text-[14px] font-medium transition-colors ${on ? "bg-white/[0.08] text-white" : "text-white/70 hover:bg-white/[0.05] hover:text-white"}`}
+            className={`nav-item ${on ? "on" : ""}`}
             aria-current={on ? "page" : undefined}
           >
-            {on && <span className="absolute left-0 top-3 h-5 w-[3px] rounded-full bg-gradient-to-b from-accent to-accent2" />}
-            <Icon className={`h-[18px] w-[18px] ${on ? "text-accent2" : ""}`} />
+            <i><Icon className="h-4 w-4" /></i>
             {h.label}
             {h.id === "home" && ready && <span className="ml-auto h-1.5 w-1.5 rounded-full bg-accent2" aria-label="New Wrapped ready" />}
           </button>

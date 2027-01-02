@@ -1,5 +1,6 @@
 // Bottom transport bar with progress, volume, speed and queue.
 import { AudioLines, ChevronUp, Heart, ListOrdered, Loader2, Lock, Maximize2, Music, Pause, Play, Repeat, Repeat1, Shuffle, SkipBack, SkipForward, Volume1, Volume2, VolumeX } from "lucide-react";
+import { useShallow } from "zustand/react/shallow";
 import { lazy, Suspense, useEffect, useRef, useState } from "react";
 import { fmtSpeed, fmtTime } from "../lib/format";
 import { forgetSound, hasOwnSound, onSongSound } from "../lib/songSound";
@@ -7,6 +8,7 @@ import { fromPos, snap, SNAPS, toPos } from "../lib/speed";
 import { heardSpeed, livePosition, usePlayer } from "../store/player";
 import { useUi } from "../store/ui";
 import { LoopClip } from "./LoopClip";
+import { BlendButton } from "./BlendPanel";
 import { Artwork, Badge, Slider, Toggle } from "./ui";
 const SoundPresets = lazy(() => import("../pages/NowPlaying").then((m) => ({ default: m.SoundPresets })));
 
@@ -35,23 +37,61 @@ export function useLivePosition(fps = 30): number {
   return p;
 }
 
+/** Runs `draw` with the playhead every frame while music plays, and once after every seek. It
+ *  moves things directly, so a playing song doesn't re-render any component. */
+export function usePlayhead(draw: (pos: number) => void, fps = 60) {
+  const f = useRef(draw);
+  f.current = draw;
+  useEffect(() => {
+    let raf = 0, last = 0;
+    const tick = (t: number) => {
+      if (t - last > 1000 / fps - 2) { last = t; f.current(livePosition()); }
+      raf = requestAnimationFrame(tick);
+    };
+    const arrange = () => {
+      const on = usePlayer.getState().status.state === "playing" && !document.hidden;
+      if (on && !raf) raf = requestAnimationFrame(tick);
+      if (!on) { cancelAnimationFrame(raf); raf = 0; f.current(livePosition()); }
+    };
+    arrange();
+    const un = usePlayer.subscribe((s, was) => { if (s.statusAt !== was.statusAt || s.status.state !== was.status.state || s.current !== was.current) arrange(); });
+    document.addEventListener("visibilitychange", arrange);
+    return () => { un(); cancelAnimationFrame(raf); raf = 0; document.removeEventListener("visibilitychange", arrange); };
+  }, [fps]);
+}
+
 export function ProgressBar() {
-  const pos = useLivePosition(60);
   const dur = usePlayer((s) => s.status.duration ?? s.current?.duration ?? 0);
   const seek = usePlayer((s) => s.seek);
   const loop = usePlayer((s) => s.loop);
   // Times are what you hear: a 1:50 song lasts 2:10 at 0.85x.
   const speed = usePlayer(heardSpeed);
-  const [drag, setDrag] = useState<number | null>(null);
-  const ref = useRef<HTMLDivElement>(null);
-  const frac = drag ?? (dur ? pos / dur : 0);
+  const drag = useRef<number | null>(null);
+  const ref = useRef<HTMLDivElement>(null), fill = useRef<HTMLDivElement>(null), head = useRef<HTMLDivElement>(null), time = useRef<HTMLSpanElement>(null);
+  const shown = useRef({ x: -1, dur: 0, speed: 1 }), width = useRef(1000);
+  useEffect(() => { const ro = new ResizeObserver(([e]) => { width.current = e.contentRect.width; }); ro.observe(ref.current!); return () => ro.disconnect(); }, []);
+  const draw = (pos: number) => {
+    const x = drag.current ?? (dur ? Math.min(1, pos / dur) : 0);
+    // Less than half a pixel can't be seen: leave the screen alone.
+    if (Math.abs(x - shown.current.x) * width.current < 0.5 && shown.current.dur === dur && shown.current.speed === speed && x !== 0) return;
+    shown.current = { x, dur, speed };
+    if (fill.current) fill.current.style.transform = `scaleX(${x})`;
+    if (head.current) head.current.style.transform = `translateX(${x * 100}%)`;
+    const t = fmtTime((x * dur) / speed);
+    if (time.current && time.current.textContent !== t) {
+      time.current.textContent = t;
+      ref.current?.setAttribute("aria-valuenow", String(Math.round((x * dur) / speed)));
+    }
+  };
+  usePlayhead(draw, 30);
+  useEffect(() => draw(livePosition()));
   const at = (x: number) => {
     const r = ref.current!.getBoundingClientRect();
     return Math.min(1, Math.max(0, (x - r.left) / r.width));
   };
   return (
-    <div className="flex w-full items-center gap-3 text-[11.5px] tabular-nums text-white/70">
-      <span className="w-11 text-right">{fmtTime((drag != null ? drag * dur : pos) / speed)}</span>
+    <div className="flex w-full items-center gap-3 text-[11.5px] tabular-nums text-white/75">
+      <span ref={time} className="w-11 text-right" />
       <div
         ref={ref}
         className="group relative h-4 flex-1 cursor-pointer"
@@ -59,33 +99,29 @@ export function ProgressBar() {
         aria-label="Seek"
         aria-valuemin={0}
         aria-valuemax={Math.round(dur / speed)}
-        aria-valuenow={Math.round(pos / speed)}
         tabIndex={0}
         onPointerDown={(e) => {
-          (e.target as HTMLElement).setPointerCapture(e.pointerId);
-          setDrag(at(e.clientX));
+          (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
+          drag.current = at(e.clientX);
+          draw(0);
         }}
-        onPointerMove={(e) => drag != null && setDrag(at(e.clientX))}
+        onPointerMove={(e) => { if (drag.current != null) { drag.current = at(e.clientX); draw(0); } }}
         onPointerUp={(e) => {
-          if (drag != null && dur) seek(at(e.clientX) * dur);
-          setDrag(null);
+          if (drag.current != null && dur) seek(at(e.clientX) * dur);
+          drag.current = null;
         }}
+        onPointerCancel={() => { drag.current = null; }}
         onKeyDown={(e) => {
-          if (e.key === "ArrowRight") seek(pos + 5);
-          if (e.key === "ArrowLeft") seek(pos - 5);
+          if (e.key === "ArrowRight") seek(livePosition() + 5);
+          if (e.key === "ArrowLeft") seek(livePosition() - 5);
         }}
       >
-        <div className="absolute inset-x-0 top-1/2 h-1 -translate-y-1/2 rounded-full bg-white/[0.1] transition-all group-hover:h-1.5">
-          <div className="h-full rounded-full bg-gradient-to-r from-accent to-accent2" style={{ width: `${frac * 100}%` }} />
-        </div>
+        <div className="absolute inset-x-0 top-1/2 h-1.5 -translate-y-1/2 overflow-hidden rounded-full bg-white/[0.14] shadow-[inset_0_1px_2px_rgb(0_0_0/0.5)]"><div ref={fill} className="prog-fill" /></div>
         {loop.a != null && dur > 0 && (
-          <div className="pointer-events-none absolute top-1/2 h-3 -translate-y-1/2 rounded-[3px] border-x-2 border-white/90 bg-white/15" aria-hidden
+          <div className="pointer-events-none absolute top-1/2 h-3.5 -translate-y-1/2 rounded-[3px] border-x-2 border-white/90 bg-white/20" aria-hidden
             style={{ left: `${(loop.a / dur) * 100}%`, width: loop.b != null ? `${((loop.b - loop.a) / dur) * 100}%` : 0 }} />
         )}
-        <div
-          className="absolute top-1/2 h-3 w-3 -translate-x-1/2 -translate-y-1/2 rounded-full bg-white opacity-0 shadow transition-opacity group-hover:opacity-100"
-          style={{ left: `${frac * 100}%` }}
-        />
+        <div ref={head} className="prog-head" />
       </div>
       <span className="w-11" title={speed !== 1 ? `${fmtTime(dur)} at normal speed` : undefined}>{fmtTime(dur / speed)}</span>
     </div>
@@ -93,15 +129,19 @@ export function ProgressBar() {
 }
 
 export function PlayerBar() {
-  const p = usePlayer();
+  // Only what the bar shows: the four status updates a second don't redraw it.
+  const p = usePlayer(useShallow((s) => ({
+    current: s.current, params: s.params, info: s.info, shuffle: s.shuffle, repeat: s.repeat, loading: s.loading, state: s.status.state, buffering: s.status.buffering,
+    toggleFavourite: s.toggleFavourite, toggleShuffle: s.toggleShuffle, previous: s.previous, toggle: s.toggle, next: s.next, cycleRepeat: s.cycleRepeat, setParams: s.setParams,
+  })));
   const go = useUi((s) => s.go);
-  const playing = p.status.state === "playing";
+  const playing = p.state === "playing";
   const t = p.current;
   const vol = p.params.muted ? 0 : p.params.volume;
   const VolIcon = vol === 0 ? VolumeX : vol < 0.5 ? Volume1 : Volume2;
 
   return (
-    <footer className="glass-strong relative z-20 grid h-[96px] shrink-0 grid-cols-[minmax(200px,1fr)_minmax(300px,1.3fr)_300px] items-center gap-6 border-t border-white/[0.06] px-5">
+    <footer className="app-sheet app-bar mx-3.5 my-3.5 grid h-[94px] shrink-0 grid-cols-[minmax(190px,1fr)_minmax(290px,1.3fr)_312px] items-center gap-6 px-5">
       <div className="flex min-w-0 items-center gap-3.5">
         {t ? (
           <>
@@ -128,17 +168,17 @@ export function PlayerBar() {
 
       <div className="flex flex-col items-center gap-1.5">
         <div className="flex items-center gap-2">
-          <button className={`icon-btn ${p.shuffle ? "text-accent2" : ""}`} aria-pressed={p.shuffle} aria-label="Shuffle" onClick={p.toggleShuffle}><Shuffle className="h-4 w-4" /></button>
+          <button className={`icon-btn ${p.shuffle ? "icon-on" : ""}`} aria-pressed={p.shuffle} aria-label="Shuffle" onClick={p.toggleShuffle}><Shuffle className="h-4 w-4" /></button>
           <button className="icon-btn" aria-label="Previous" onClick={p.previous}><SkipBack className="h-[18px] w-[18px]" fill="currentColor" /></button>
           <button
-            className="mx-1 grid h-11 w-11 place-items-center rounded-full bg-white text-ink-900 shadow-[0_6px_24px_-6px_rgba(255,255,255,0.45)] transition hover:scale-105 active:scale-95"
+            className="play-btn mx-2 h-11 w-11"
             aria-label={playing ? "Pause" : "Play"}
             onClick={p.toggle}
           >
-            {p.loading || p.status.buffering && playing ? <Loader2 className="h-5 w-5 animate-spin" /> : playing ? <Pause className="h-5 w-5" fill="currentColor" /> : <Play className="ml-0.5 h-5 w-5" fill="currentColor" />}
+            {p.loading || p.buffering && playing ? <Loader2 className="h-5 w-5 animate-spin" /> : playing ? <Pause className="h-5 w-5" fill="currentColor" /> : <Play className="ml-0.5 h-5 w-5" fill="currentColor" />}
           </button>
           <button className="icon-btn" aria-label="Next" onClick={() => p.next()}><SkipForward className="h-[18px] w-[18px]" fill="currentColor" /></button>
-          <button className={`icon-btn ${p.repeat !== "off" ? "text-accent2" : ""}`} aria-label={`Repeat ${p.repeat}`} onClick={p.cycleRepeat}>
+          <button className={`icon-btn ${p.repeat !== "off" ? "icon-on" : ""}`} aria-label={`Repeat ${p.repeat}`} onClick={p.cycleRepeat}>
             {p.repeat === "one" ? <Repeat1 className="h-4 w-4" /> : <Repeat className="h-4 w-4" />}
           </button>
         </div>
@@ -157,6 +197,7 @@ export function PlayerBar() {
             >
               <AudioLines className="h-3.5 w-3.5" />{p.params.bypass ? "Original" : "A/B"}
             </button>
+            <BlendButton />
             <LoopClip />
             <QueueButton />
           </div>
@@ -175,7 +216,7 @@ export function PlayerBar() {
 
 function QueueButton() {
   const open = useUi((s) => s.queueOpen);
-  return <button className={`icon-btn ${open ? "text-accent2" : ""}`} aria-pressed={open} aria-label="Queue" title="Queue (Q)" onClick={() => useUi.setState((s) => ({ queueOpen: !s.queueOpen }))}><ListOrdered className="h-4 w-4" /></button>;
+  return <button className={`icon-btn ${open ? "icon-on" : ""}`} aria-pressed={open} aria-label="Queue" title="Queue (Q)" onClick={() => useUi.setState((s) => ({ queueOpen: !s.queueOpen }))}><ListOrdered className="h-4 w-4" /></button>;
 }
 
 /** Speed, always at hand: slider with snap points, pitch lock, and a panel for the rest. */

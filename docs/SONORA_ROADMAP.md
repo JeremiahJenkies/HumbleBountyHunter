@@ -209,3 +209,14 @@ IDs refer to `SONORA_MASTER_SPEC.md`.
 From a full review of 0.6.0: six-place navigation, new Home, speed slider in the player bar, a
 sound per song, A–B loop and clip export, recommendations by tempo/key/energy/skips, merging copies,
 Fix my library, quality labels, grouped history, calmer colours and readable text.
+
+## 0.8.0: mixing, smoother glass (built)
+
+Blended and beat-matched hand-overs, best parts only, one tempo for all songs, radio, mixer with
+parts and layers, chorus finder, Spotify library check, mini player for games, moderated public
+library, new glass design with an orb scene. Interface measured at 4x CPU slowdown without a graphics card: Home and
+Now Playing 15 -> 60 frames a second, library scrolling 16 -> 47.
+
+Also for the Mac: one universal app in a .dmg, built, tested and started on a Mac by CI on every pull request.
+
+Next: share packs by code, full-song export, lyrics timing editor, Wrapped share cards.

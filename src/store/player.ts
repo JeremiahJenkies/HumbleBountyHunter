@@ -3,7 +3,8 @@ import { create } from "zustand";
 import { FX_DEFAULTS, onPlayContext, usePackUi, type PlayContext } from "../lib/packs";
 import { api, type SavedSession, emit, on, type AudioParams, type EngineEvent, type UnifiedTrack, type LoadInfo, type ScTrack, type Status, type Track } from "../lib/api";
 import { clampSpeed, shuffleOrder, stepSpeed } from "../lib/format";
-import { initSongSound, quietly, soundChosen, useSoundOf, type SongSound } from "../lib/songSound";
+import { ramp, speedFor } from "../lib/tempo";
+import { initSongSound, isQuiet, quietly, soundChosen, useSoundOf, type SongSound } from "../lib/songSound";
 import { toast, useUi } from "./ui";
 
 export type Repeat = "off" | "all" | "one";
@@ -38,10 +39,15 @@ interface PlayerState {
   lastPos: number;
   /** A–B loop points in song seconds. It repeats once both are set. */
   loop: { a: number | null; b: number | null };
+  /** The song an endless radio was started from. */
+  radio: { id: number; title: string } | null;
 
   init(): Promise<void>;
   /** `ctx` tells linked sounds where playback came from (e.g. a playlist with an Audio Pack). */
   playTracks(ids: number[], start?: number, startSecs?: number, ctx?: PlayContext): Promise<void>;
+  /** Play on for ever with songs that go with this one. Keeps the song going if it is playing. */
+  startRadio(id: number): Promise<void>;
+  stopRadio(): void;
   /** Play tracks from any provider in one queue (unplayable ones are skipped). */
   playUnified(tracks: UnifiedTrack[], start?: number): Promise<void>;
   playSc(tracks: ScTrack[], start?: number): Promise<void>;
@@ -143,7 +149,49 @@ function flushListen() {
   usePlayer.setState({ listened: 0 });
 }
 
+/** Keep a radio topped up: a handful of fitting songs is always waiting. */
+let topping = false;
+async function topUpRadio() {
+  const s = usePlayer.getState();
+  if (!s.radio || topping || s.order.length - s.pos > 6) return;
+  topping = true;
+  try {
+    // Recent songs may come round again after a while in a small library.
+    const heard = s.order.slice(Math.max(0, s.pos - 60)).map((o) => s.queue[o]);
+    const at = s.current?.id ?? s.radio.id;
+    let more = await api.radio(at, [...heard, s.radio.id], 12);
+    if (!more.length) more = await api.radio(at, s.order.slice(Math.max(0, s.pos - 8)).map((o) => s.queue[o]), 12);
+    const now = usePlayer.getState();
+    if (!now.radio || now.radio.id !== s.radio.id || !more.length) return;
+    const base = now.queue.length;
+    usePlayer.setState({
+      queue: [...now.queue, ...more.map((p) => p.track.id)], order: [...now.order, ...more.map((_, i) => base + i)],
+      tracks: { ...now.tracks, ...Object.fromEntries(more.map((p) => [p.track.id, p.track])) },
+    });
+  } catch { /* the queue simply ends */ } finally { topping = false; }
+}
+
+/** The speed "Match my speed" wants for a song, or null when it is off or the tempo is unknown. */
+function targetSpeed(id: number): number | null {
+  return speedFor(usePlayer.getState().tracks[id]?.bpm, useUi.getState().settings.targetBpm);
+}
+/** What the engine said about the coming blend, so the speed can change along with it. */
+let blend: { track: number; secs: number; beats: boolean } | null = null;
+let glide: number | undefined;
+function glideTo(to: number, wait: number, secs: number) {
+  window.clearInterval(glide);
+  const from = usePlayer.getState().params.speed, t0 = performance.now() + wait * 1000;
+  if (Math.abs(from - to) < 1e-3) return;
+  glide = window.setInterval(() => {
+    const t = (performance.now() - t0) / (secs * 1000);
+    if (t < 0) return;
+    quietly(() => usePlayer.getState().setParams({ speed: ramp(from, to, t) }));
+    if (t >= 1) window.clearInterval(glide);
+  }, 60);
+}
+
 async function syncNext() {
+  await topUpRadio();
   const s = usePlayer.getState();
   const ni = nextOrderIndex(s);
   const { useSleep } = await import("./sleep");
@@ -153,7 +201,7 @@ async function syncNext() {
   await ensureTracks(s.order.slice(s.pos, s.pos + 60).map((o) => s.queue[o]).concat(id != null ? [id] : []));
   const t = id != null ? usePlayer.getState().tracks[id] : undefined;
   pruneTracks();
-  await api.setNext(t && t.source === "local" ? t.id : null).catch(() => false);
+  await api.setNext(t && t.source === "local" ? t.id : null, s.current?.source === "local" ? s.current.id : null).catch(() => false);
 }
 
 function announce(t: Track | null) {
@@ -164,7 +212,7 @@ function announce(t: Track | null) {
 
 function sessionNow() {
   const s = usePlayer.getState();
-  return { queue: s.queue.slice(0, 5000), order: s.order.slice(0, 5000), pos: s.pos, shuffle: s.shuffle, repeat: s.repeat, position: livePosition(s) };
+  return { queue: s.queue.slice(0, 5000), order: s.order.slice(0, 5000), pos: s.pos, shuffle: s.shuffle, repeat: s.repeat, position: livePosition(s), radio: s.radio };
 }
 
 /** Save the session now (before an update restarts the app). */
@@ -181,6 +229,7 @@ function saveSession() {
 }
 
 async function loadAt(orderIndex: number, autoplay = true, startSecs = 0) {
+  window.clearInterval(glide);
   flushListen();
   dropLoop();
   const s = usePlayer.getState();
@@ -189,7 +238,10 @@ async function loadAt(orderIndex: number, autoplay = true, startSecs = 0) {
   await ensureTracks([id]);
   const t = usePlayer.getState().tracks[id];
   usePlayer.setState({ pos: orderIndex, current: t ?? null, loading: true, lastPos: startSecs });
-  await useSoundOf(id);
+  await useSoundOf(id, targetSpeed(id));
+  // "Best parts only": every song starts where its main part does.
+  const parts = useUi.getState().settings.mainPartsSecs;
+  if (parts > 0 && startSecs === 0 && autoplay && t?.source === "local") startSecs = (await api.mainPart(id, parts).catch(() => [0, 0]))[0];
   try {
     const info = await api.load(id, startSecs, autoplay);
     usePlayer.setState({ info, loading: false });
@@ -227,6 +279,7 @@ export const usePlayer = create<PlayerState>((set, get) => ({
   listened: 0,
   lastPos: 0,
   loop: { a: null, b: null },
+  radio: null,
 
   async init() {
     if (get().ready) return;
@@ -259,10 +312,18 @@ export const usePlayer = create<PlayerState>((set, get) => ({
         const ni = nextOrderIndex(s);
         if (ni != null && s.queue[s.order[ni]] === e.track) {
           set({ pos: ni, current: s.tracks[e.track] ?? null, info: { trackId: e.track, locked: false, lockReason: null, preview: false, licence: null }, lastPos: 0 });
-          void useSoundOf(e.track);
+          const speed = targetSpeed(e.track), now = get().params.speed;
+          if (speed != null && blend?.track === e.track && blend.beats) {
+            // The new song was bent to the old tempo; it drifts back to its own over six seconds
+            // once the overlap ends. Change the speed in step, so the beat you hear never moves.
+            void useSoundOf(e.track, now).then(() => glideTo(speed, blend!.secs / 2 / now, 6 / now));
+          } else void useSoundOf(e.track, speed);
           announce(get().current);
           syncNext();
           saveSession();
+        } else if (ni != null) {
+          // The queue changed in the very last moment: play what it says now.
+          await loadAt(ni, true);
         }
       } else if (e.type === "error") {
         logAudioEvent(`Error: ${e.message}`);
@@ -272,6 +333,7 @@ export const usePlayer = create<PlayerState>((set, get) => ({
         toast(`Audio output: ${e.name} · ${(e.rate / 1000).toFixed(1)} kHz`, "info", 3000);
       }
     });
+    on<{ track: number; secs: number; beats: boolean }>("blend-planned", (b) => { blend = b; });
     // Media keys, headset buttons and the Windows media overlay.
     on<{ action: string; secs: number | null }>("media-control", ({ action, secs }) => {
       const p = get();
@@ -295,6 +357,7 @@ export const usePlayer = create<PlayerState>((set, get) => ({
       if (a === "next") p.next();
       else if (a === "previous") p.previous();
       else if (a === "toggle") p.toggle();
+      else if (a.startsWith("speed:")) p.setParams({ speed: Number(a.slice(6)) || 1 });
       else if (a === "hello") announce(p.current);
     });
     // Tray-only playback: save the queue at once when the interface is about to be unloaded.
@@ -316,7 +379,7 @@ export const usePlayer = create<PlayerState>((set, get) => ({
       }, (all["baseSound"] as SongSound | undefined) ?? null, handed ? null : settings.defaultSpeed);
       const sess = handed ?? (all["session"] as SavedSession | undefined);
       if (sess && sess.queue?.length) {
-        set({ queue: sess.queue, order: sess.order?.length === sess.queue.length ? sess.order : sess.queue.map((_, i) => i), pos: Math.min(sess.pos ?? 0, sess.queue.length - 1), shuffle: !!sess.shuffle, repeat: sess.repeat ?? "off" });
+        set({ queue: sess.queue, order: sess.order?.length === sess.queue.length ? sess.order : sess.queue.map((_, i) => i), pos: Math.min(sess.pos ?? 0, sess.queue.length - 1), shuffle: !!sess.shuffle, repeat: sess.repeat ?? "off", radio: sess.radio ?? null });
         const restored = get();
         await ensureTracks(restored.order.slice(Math.max(0, restored.pos - 20), restored.pos + 200).map((o) => restored.queue[o]));
         const st = get();
@@ -347,9 +410,32 @@ export const usePlayer = create<PlayerState>((set, get) => ({
     quietly(() => onPlayContext(ctx ?? null));
     const shuffle = get().shuffle;
     const order = shuffle ? shuffleOrder(ids.length, start) : ids.map((_, i) => i);
-    set({ queue: ids, order, pos: shuffle ? 0 : start });
+    set({ queue: ids, order, pos: shuffle ? 0 : start, radio: null });
     ensureTracks(order.slice(0, 200).map((i) => ids[i]));
     await loadAt(shuffle ? 0 : start, true, startSecs);
+  },
+
+  async startRadio(id) {
+    const s = get();
+    const t = s.tracks[id] ?? (await api.track(id));
+    if (!t) return;
+    if (s.current?.id === id && s.status.state === "playing") {
+      set({ queue: [id], order: [0], pos: 0, shuffle: false, radio: { id, title: t.title } });
+      await syncNext();
+      saveSession();
+    } else {
+      if (s.shuffle) set({ shuffle: false });
+      await get().playTracks([id]);
+      set({ radio: { id, title: t.title } });
+      await syncNext();
+    }
+    const n = get().order.length - 1;
+    if (n > 0) toast(`Radio started from “${t.title}”`, "success", 2600);
+    else { set({ radio: null }); toast("Your library has no other songs for a radio yet.", "info"); }
+  },
+
+  stopRadio() {
+    set({ radio: null });
   },
 
   async playUnified(tracks, start = 0) {
@@ -505,6 +591,14 @@ export const usePlayer = create<PlayerState>((set, get) => ({
 
   setParams(p) {
     if (p.speed != null) p.speed = clampSpeed(p.speed);
+    if (p.speed != null && !isQuiet()) {
+      // Moving the slider yourself takes over from "Match my speed".
+      window.clearInterval(glide);
+      if (useUi.getState().settings.targetBpm > 0) {
+        useUi.getState().setSetting("targetBpm", 0);
+        toast("Match my speed is off: you changed the speed yourself.", "info", 2600);
+      }
+    }
     set((s) => ({ params: { ...s.params, ...p } }));
     soundChosen(Object.keys(p));
     pendingParams = { ...pendingParams, ...p };
@@ -564,4 +658,21 @@ export const usePlayer = create<PlayerState>((set, get) => ({
 /** Re-arm (or clear) the gapless hand-over after something that affects it changed. */
 export function refreshNext() {
   void syncNext();
+}
+
+/** Blending, best parts or target tempo changed: use it from the song that is playing. */
+export async function useMixing(change: Partial<Pick<import("./ui").Settings, "crossfadeSecs" | "autoMix" | "keepAlbums" | "mainPartsSecs" | "targetBpm">>) {
+  const ui = useUi.getState();
+  for (const [k, v] of Object.entries(change)) {
+    await api.setSetting(k, v).catch(() => {});
+    ui.setSetting(k as "targetBpm", v as number);
+  }
+  const s = usePlayer.getState();
+  if (change.targetBpm != null && s.current) {
+    if (change.targetBpm > 0) {
+      const to = targetSpeed(s.current.id);
+      if (to != null) glideTo(to, 0, 1.2);
+    } else await useSoundOf(s.current.id);
+  }
+  if (s.current) await syncNext();
 }

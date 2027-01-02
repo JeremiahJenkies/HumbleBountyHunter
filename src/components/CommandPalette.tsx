@@ -1,3 +1,4 @@
+import { appKey } from "../lib/platform";
 import { AnimatePresence, motion } from "framer-motion";
 import { ArrowRight, Command, Moon, Music2, Play, Search, Zap } from "lucide-react";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
@@ -175,7 +176,7 @@ export function CommandPalette() {
               })}
             </div>
             <div className="flex items-center gap-4 border-t border-white/[0.07] px-4 py-2 text-[11.5px] text-white/60">
-              <span><kbd className="font-sans">↑ ↓</kbd> move</span><span><kbd className="font-sans">↵</kbd> run</span><span className="ml-auto">Ctrl K</span>
+              <span><kbd className="font-sans">↑ ↓</kbd> move</span><span><kbd className="font-sans">↵</kbd> run</span><span className="ml-auto">{appKey("K")}</span>
             </div>
           </motion.div>
         </motion.div>
