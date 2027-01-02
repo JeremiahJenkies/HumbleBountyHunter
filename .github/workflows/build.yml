@@ -84,7 +84,9 @@ jobs:
           if-no-files-found: error
 
   mac:
-    runs-on: macos-15
+    # Intel: GitHub's Apple silicon machines are sometimes all taken for hours. Either kind builds
+    # the app for both.
+    runs-on: macos-15-intel
     steps:
       - uses: actions/checkout@v4
 
