@@ -205,7 +205,7 @@ export function GetMusicPage() {
           <div className="flex gap-1.5" role="tablist">{([["free", "Free music", Search], ["link", "From a link", Link2], ["convert", "Convert & organise", FolderTree]] as const).map(([id, l, Icon]) => <button key={id} role="tab" aria-selected={tab === id} className={`chip h-8 ${tab === id ? "chip-on" : ""}`} onClick={() => setTab(id)}><Icon className="h-3.5 w-3.5" /> {l}</button>)}</div>
           <div className="flex items-center gap-1.5"><span className="label mr-1">Save as</span>{FORMATS.map(([id, l, d]) => <button key={id} title={d} aria-pressed={format === id} className={`chip ${format === id ? "chip-on" : ""}`} onClick={() => setSetting("downloadFormat", id)}>{l}</button>)}</div>
         </div>
-        <button className="mb-5 flex max-w-full items-center gap-2 text-[12px] text-white/65 hover:text-white" onClick={change} title="Change folder"><FolderTree className="h-3.5 w-3.5 shrink-0" /><span className="truncate">{folder}\Artist\Album\01 - Title</span><span className="shrink-0 underline">Change</span></button>
+        <button className="mb-5 flex max-w-full items-center gap-2 text-[12px] text-white/65 hover:text-white" onClick={change} title="Change folder"><FolderTree className="h-3.5 w-3.5 shrink-0" /><span className="truncate">{[folder, "Artist", "Album", "01 - Title"].join(folder.includes("\\") ? "\\" : "/")}</span><span className="shrink-0 underline">Change</span></button>
         <Jobs />
         {tab === "free" ? <FreeMusic format={format} /> : tab === "link" ? <FromLink format={format} /> : <ConvertFiles format={format} />}
       </div>
