@@ -70,6 +70,23 @@ Navigation is six places with tabs (`src/lib/hubs.ts`). New pages become a tab, 
 and stay hidden until they have something to show. Text is never fainter than `text-white/60`.
 Floating panels inside the player bar use `.popover` (blur doesn't work inside a blurred parent).
 
+Look: three `.app-sheet`s (sidebar, page, player bar) with `.glass` panes on them. Live blur
+(`backdrop-filter`, `filter: blur`) only on things that float (`.glass-strong`): a blur behind moving
+content costs frames everywhere. Light from covers goes through `components/Glow.tsx`, blurred once.
+Anything that follows the playhead uses `usePlayhead` and writes to the page directly; never
+re-render components for it, and select only what you need from `usePlayer`.
+
+## Blending and mixes
+
+- `engine/src/blend.rs` plans an overlap (`plan`) and plays the incoming song into the ending one on
+  the decoder thread (`Incoming`). The audio thread knows nothing about it.
+- `src-tauri/src/mixing.rs`: `arm` queues the next song at once and adds the blend when it is
+  planned. Interface and tray playback both use it.
+- `engine/src/mixdown.rs` draws mixes offline; `src/lib/mix.ts` decides where every part goes.
+- Public library: `src-tauri/src/community.rs`, `.github/workflows/community.yml`,
+  `scripts/community_add.py`. Only own or freely licensed songs; the owner approves each one. Never
+  add a way to share other people's music without that check.
+
 ## Sound memory
 
 Every song keeps the sound it was given (`src/lib/songSound.ts`, and `song_sound` in

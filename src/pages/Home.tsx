@@ -9,6 +9,7 @@ import { heardSpeed, livePosition, usePlayer } from "../store/player";
 import { useUi } from "../store/ui";
 import { usePlayhead } from "../components/PlayerBar";
 import { WaveSeek } from "../components/Visual";
+import { Glow } from "../components/Glow";
 import { Artwork, Empty, PageHeader, ScrollRow } from "../components/ui";
 
 export function TrackCard({ t, note, onPlay }: { t: Track; note?: string; onPlay: () => void }) {
@@ -73,7 +74,7 @@ function Continue({ t }: { t: Track }) {
   const light = thumbSrc(t.artwork, 96);
   return (
     <section className="hero glass edge mb-8 rounded-[28px]" aria-label="Continue listening">
-      {light && <div className="hero-light" style={{ backgroundImage: `url("${light}")` }} />}
+      <Glow src={light} className="hero-light" />
       <div className="relative flex items-center gap-8 p-7">
       <button className="relative shrink-0" onClick={() => go({ name: "nowplaying" })} aria-label="Open Now Playing">
         <Artwork src={t.artwork} title={t.album ?? t.title} size={184} rounded="rounded-[20px]" className="relative shadow-[0_24px_60px_-18px_rgb(0_0_0/0.9)] ring-1 ring-white/20" />

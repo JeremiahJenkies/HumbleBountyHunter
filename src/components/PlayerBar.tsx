@@ -68,8 +68,13 @@ export function ProgressBar() {
   const speed = usePlayer(heardSpeed);
   const drag = useRef<number | null>(null);
   const ref = useRef<HTMLDivElement>(null), fill = useRef<HTMLDivElement>(null), head = useRef<HTMLDivElement>(null), time = useRef<HTMLSpanElement>(null);
+  const shown = useRef({ x: -1, dur: 0, speed: 1 }), width = useRef(1000);
+  useEffect(() => { const ro = new ResizeObserver(([e]) => { width.current = e.contentRect.width; }); ro.observe(ref.current!); return () => ro.disconnect(); }, []);
   const draw = (pos: number) => {
     const x = drag.current ?? (dur ? Math.min(1, pos / dur) : 0);
+    // Less than half a pixel can't be seen: leave the screen alone.
+    if (Math.abs(x - shown.current.x) * width.current < 0.5 && shown.current.dur === dur && shown.current.speed === speed && x !== 0) return;
+    shown.current = { x, dur, speed };
     if (fill.current) fill.current.style.transform = `scaleX(${x})`;
     if (head.current) head.current.style.transform = `translateX(${x * 100}%)`;
     const t = fmtTime((x * dur) / speed);
@@ -78,7 +83,7 @@ export function ProgressBar() {
       ref.current?.setAttribute("aria-valuenow", String(Math.round((x * dur) / speed)));
     }
   };
-  usePlayhead(draw);
+  usePlayhead(draw, 30);
   useEffect(() => draw(livePosition()));
   const at = (x: number) => {
     const r = ref.current!.getBoundingClientRect();

@@ -9,6 +9,7 @@ import { ensureTracks, usePlayer } from "../store/player";
 import { toast, useUi } from "../store/ui";
 import { Artwork, Modal, Slider, Toggle } from "./ui";
 import { SmartPlaylistDialog } from "./SmartPlaylist";
+import { Glow } from "./Glow";
 
 export function QueuePanel() {
   const open = useUi((s) => s.queueOpen);
@@ -355,7 +356,7 @@ export function MiniPlayer() {
   const art = thumbSrc(track?.artwork, 96);
   return (
     <div className="drag mini-shell group relative flex h-screen w-screen items-center gap-3.5 overflow-hidden p-3" style={{ opacity }} onWheel={(e) => e.ctrlKey && fade(e.deltaY < 0 ? 0.05 : -0.05)}>
-      {art && <div className="mini-glow" style={{ backgroundImage: `url("${art}")` }} />}
+      <Glow src={art} className="mini-glow" />
       <Artwork src={track?.artwork} title={track?.title} size={82} rounded="rounded-xl" className="relative shadow-lg" />
       <div className="relative min-w-0 flex-1">
         <div className="truncate pr-16 text-[13.5px] font-semibold">{track?.title ?? "HumbleBountyHunter"}</div>

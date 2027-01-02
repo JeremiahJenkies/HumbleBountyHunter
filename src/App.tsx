@@ -13,6 +13,7 @@ import { HubTabs, Sidebar, TitleBar } from "./components/Chrome";
 import { PlayerBar } from "./components/PlayerBar";
 import { Dialogs, MiniPlayer, QueuePanel } from "./components/Overlays";
 import { Toasts } from "./components/ui";
+import { Glow } from "./components/Glow";
 import { markLoop } from "./components/LoopClip";
 import { Loader } from "./components/Loader";
 import { Welcome } from "./components/Welcome";
@@ -275,7 +276,7 @@ function ArtBackground() {
   // Heavily blurred anyway: a small thumbnail looks the same and costs a fraction of the memory.
   const src = thumbSrc(art, 96);
   if (!on || !src) return null;
-  return <div className="app-art-bg" style={{ backgroundImage: `url("${src}")` }} />;
+  return <Glow src={src} className="app-art-bg" />;
 }
 
 /** Keeps Discord Rich Presence in step with playback (only sends when something changes). */
