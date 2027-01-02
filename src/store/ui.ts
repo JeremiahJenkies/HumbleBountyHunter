@@ -17,6 +17,8 @@ export type Route =
   | { name: "recent" }
   | { name: "equalizer" }
   | { name: "viral" }
+  | { name: "mix" }
+  | { name: "community" }
   | { name: "search"; q?: string }
   | { name: "tiktok" }
   | { name: "wrapped" }
@@ -107,6 +109,20 @@ export interface Settings {
   explicitMusic: boolean;
   /** Shortcut problems already mentioned, so the note shows once. */
   shortcutNote: string;
+  /** Seconds two songs overlap (0 = straight after each other). */
+  crossfadeSecs: number;
+  /** Line up the beats while songs overlap. */
+  autoMix: boolean;
+  /** Songs of one album keep following each other exactly as released. */
+  keepAlbums: boolean;
+  /** Play only the best part of every song, this many seconds long (0 = whole songs). */
+  mainPartsSecs: number;
+  /** Every song is played at this tempo (0 = off). */
+  targetBpm: number;
+  /** The mix being put together. */
+  mix: import("../lib/mix").MixProject | null;
+  /** How see-through the mini player is (0.3 to 1). */
+  miniOpacity: number;
   /** The one-time 0.7 set-up (lighter glass, normalisation) has run. */
   tuned07: boolean;
 }
@@ -165,6 +181,13 @@ const DEFAULTS: Settings = {
   previewPacks: true,
   explicitMusic: false,
   shortcutNote: "",
+  crossfadeSecs: 0,
+  autoMix: true,
+  keepAlbums: true,
+  mainPartsSecs: 0,
+  targetBpm: 0,
+  mix: null,
+  miniOpacity: 0.92,
   tuned07: false,
 };
 
@@ -300,6 +323,8 @@ export function applyAppearance(s: Settings) {
   applyTheme(activeTheme(s), s.liteMode, tweaked);
   const cover = useUi.getState().cover;
   if (cover && coverAccentOn(s)) { r.style.setProperty("--accent", cover[0]); r.style.setProperty("--accent2", cover[1]); }
+  // A theme may paint something detailed behind the glass; everything built in is already smooth.
+  r.dataset.detail = !s.liteMode && activeTheme(s)?.css && !tweaked.has("background") ? "on" : "off";
   rememberLoader(activeLoader(s));
   // Whole-interface scale (text, spacing and controls together).
   (document.body.style as CSSStyleDeclaration & { zoom: string }).zoom = String(s.fontScale);

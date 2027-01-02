@@ -1,0 +1,43 @@
+name: Public library
+
+# Runs only when someone who can manage this repository adds a label. Everything that comes from
+# the issue is treated as untrusted data: it reaches the script through a file, never a command line.
+on:
+  issues:
+    types: [labeled]
+
+permissions:
+  contents: write
+  issues: write
+
+concurrency: community
+
+jobs:
+  song:
+    if: github.event.label.name == 'approved' || github.event.label.name == 'remove'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      GH_TOKEN: ${{ github.token }}
+      NUMBER: ${{ github.event.issue.number }}
+      ACTION: ${{ github.event.label.name }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+      - name: Update the library
+        run: |
+          gh release view community >/dev/null 2>&1 || gh release create community --latest=false --title "Public library" --notes "Songs shared through the app. See community/README.md."
+          python3 scripts/community_add.py "$ACTION" "$NUMBER" "$GITHUB_EVENT_PATH"
+      - name: Save the catalogue
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add community/catalog.json
+          git diff --cached --quiet || { git commit -m "Public library: $ACTION #$NUMBER" && git push; }
+      - name: Tell the sender
+        run: |
+          if [ "$ACTION" = approved ]; then gh issue close "$NUMBER" --comment "Thanks! Your song is in the public library now."; else gh issue close "$NUMBER" --comment "This song was taken out of the public library."; fi
+      - name: Something was wrong
+        if: failure()
+        run: gh issue comment "$NUMBER" --body "This couldn't be added automatically. The log of the \"Public library\" action says why."

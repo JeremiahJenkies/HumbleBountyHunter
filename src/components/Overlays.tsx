@@ -1,9 +1,9 @@
 // Queue drawer, dialogs (add to playlist, new playlist, edit track) and the mini player window.
 import { AnimatePresence, motion } from "framer-motion";
 import { getCurrentWindow } from "@tauri-apps/api/window";
-import { Check, GripVertical, Heart, Maximize2, Minus, Search, Pause, Pin, PinOff, Play, Plus, SkipBack, SkipForward, Volume2, X } from "lucide-react";
+import { Check, GripVertical, Heart, Maximize2, Minus, Search, Pause, Pin, PinOff, Play, Plus, Radio, SkipBack, SkipForward, Volume2, X } from "lucide-react";
 import { useEffect, useState } from "react";
-import { api, emit, on, type AudioParams, type HistoryEntry, type Playlist, type Status, type Track } from "../lib/api";
+import { api, emit, on, thumbSrc, type AudioParams, type HistoryEntry, type Playlist, type Status, type Track } from "../lib/api";
 import { fmtSpeed, fmtTime } from "../lib/format";
 import { ensureTracks, usePlayer } from "../store/player";
 import { toast, useUi } from "../store/ui";
@@ -25,6 +25,7 @@ function OpenQueue() {
   const [tab, setTab] = useState<"next" | "history">("next");
   const [history, setHistory] = useState<HistoryEntry[]>([]);
   const current = usePlayer((s) => s.current);
+  const radio = usePlayer((s) => s.radio);
   useEffect(() => { if (open && tab === "history") api.history(30).then(setHistory).catch(() => {}); }, [open, tab, current?.id]);
   const saveQueue = async () => {
     const ids = [current?.id, ...upcoming.map((u) => u.t?.id)].filter((x): x is number => x != null);
@@ -53,6 +54,9 @@ function OpenQueue() {
               <button className="icon-btn" aria-label="Close queue" onClick={() => useUi.setState({ queueOpen: false })}><X className="h-4 w-4" /></button>
             </div>
           </div>
+          {radio && (
+            <div className="mb-3 flex items-center gap-2.5 rounded-2xl bg-accent/15 px-3 py-2 text-[12.5px]"><Radio className="h-4 w-4 shrink-0 text-accent2" /><span className="min-w-0 flex-1 truncate">Radio from “{radio.title}”</span><button className="chip h-6 px-2" onClick={() => usePlayer.getState().stopRadio()}>Stop</button></div>
+          )}
           {current && (
             <>
               <div className="label mb-2">Now playing</div>
@@ -323,12 +327,13 @@ function EditTrack({ open, id, onClose }: { open: boolean; id: number | null; on
   );
 }
 
-/** Compact always-on-top player shown in its own window (index.html#mini). */
+/** Small player in its own window (index.html#mini), for on top of windowed and borderless games. */
 export function MiniPlayer() {
   const [track, setTrack] = useState<Track | null>(null);
   const [status, setStatus] = useState<Status | null>(null);
   const [params, setParams] = useState<AudioParams | null>(null);
   const [onTop, setOnTop] = useState(true);
+  const [opacity, setOpacity] = useState(0.92);
   useEffect(() => {
     document.body.style.background = "transparent";
     const subs = [
@@ -338,38 +343,52 @@ export function MiniPlayer() {
     ];
     api.getParams().then(setParams);
     api.status().then(setStatus);
+    api.settings().then((s) => { if (typeof s.miniOpacity === "number") setOpacity(s.miniOpacity); if (typeof s.miniOnTop === "boolean") setOnTop(s.miniOnTop); }).catch(() => {});
     emit("mini-action", "hello");
     return () => { subs.forEach((p) => p.then((u) => u())); };
   }, []);
-  const playing = status?.state === "playing";
+  const playing = status?.state === "playing", speed = params?.speed ?? 1;
+  const rate = Math.max(0.5, params?.bypass ? 1 : speed);
   const prog = status?.duration ? status.position / status.duration : 0;
+  const setSpeed = (v: number) => { const s = Math.round(Math.min(2, Math.max(0.5, v)) * 100) / 100; setParams((p) => (p ? { ...p, speed: s } : p)); emit("mini-action", `speed:${s}`); api.setParams({ speed: s }); };
+  const fade = (d: number) => { const v = Math.round(Math.min(1, Math.max(0.3, opacity + d)) * 100) / 100; setOpacity(v); api.setSetting("miniOpacity", v).catch(() => {}); };
+  const art = thumbSrc(track?.artwork, 96);
   return (
-    <div className="drag group flex h-screen w-screen items-center gap-3 overflow-hidden rounded-2xl border border-white/10 bg-ink-900/90 p-3 backdrop-blur-xl">
-      <Artwork src={track?.artwork} title={track?.title} size={72} rounded="rounded-xl" className="shadow-lg" />
-      <div className="min-w-0 flex-1">
-        <div className="truncate text-[13.5px] font-semibold">{track?.title ?? "HumbleBountyHunter"}</div>
-        <div className="truncate text-[12px] text-white/70">{track ? track.artist ?? track.scUser ?? "Unknown artist" : "Nothing playing"}</div>
-        <div className="no-drag mt-2 flex items-center gap-1">
+    <div className="drag mini-shell group relative flex h-screen w-screen items-center gap-3.5 overflow-hidden p-3" style={{ opacity }} onWheel={(e) => e.ctrlKey && fade(e.deltaY < 0 ? 0.05 : -0.05)}>
+      {art && <div className="mini-glow" style={{ backgroundImage: `url("${art}")` }} />}
+      <Artwork src={track?.artwork} title={track?.title} size={82} rounded="rounded-xl" className="relative shadow-lg" />
+      <div className="relative min-w-0 flex-1">
+        <div className="truncate pr-16 text-[13.5px] font-semibold">{track?.title ?? "HumbleBountyHunter"}</div>
+        <div className="truncate pr-16 text-[12px] text-white/75">{track ? track.artist ?? track.scUser ?? "Unknown artist" : "Nothing playing"}</div>
+        <div className="no-drag mt-1.5 flex items-center gap-0.5">
           <button className="icon-btn h-8 w-8" aria-label="Previous" onClick={() => emit("mini-action", "previous")}><SkipBack className="h-4 w-4" fill="currentColor" /></button>
-          <button className="grid h-9 w-9 place-items-center rounded-full bg-white text-ink-900" aria-label={playing ? "Pause" : "Play"} onClick={() => emit("mini-action", "toggle")}>
+          <button className="play-btn h-9 w-9" aria-label={playing ? "Pause" : "Play"} onClick={() => emit("mini-action", "toggle")}>
             {playing ? <Pause className="h-4 w-4" fill="currentColor" /> : <Play className="ml-0.5 h-4 w-4" fill="currentColor" />}
           </button>
           <button className="icon-btn h-8 w-8" aria-label="Next" onClick={() => emit("mini-action", "next")}><SkipForward className="h-4 w-4" fill="currentColor" /></button>
-          <span className="ml-1 rounded-full bg-accent/20 px-2 py-0.5 font-display text-[11.5px] font-semibold tabular-nums text-accent2" title="Playback speed">{fmtSpeed(params?.speed ?? 1)}</span>
-          <div className="ml-2 flex min-w-[70px] flex-1 items-center gap-1.5">
+          <div className="ml-auto flex items-center rounded-full border border-white/10 bg-black/30" role="group" aria-label="Speed">
+            <button className="icon-btn h-7 w-7" aria-label="Slower" onClick={() => setSpeed(speed - 0.05)}><Minus className="h-3 w-3" /></button>
+            <button className="w-[46px] text-center font-display text-[12px] font-semibold tabular-nums text-white hover:text-accent2" title="Back to normal speed" onClick={() => setSpeed(1)}>{fmtSpeed(speed)}</button>
+            <button className="icon-btn h-7 w-7" aria-label="Faster" onClick={() => setSpeed(speed + 0.05)}><Plus className="h-3 w-3" /></button>
+          </div>
+          <div className="ml-2 hidden w-[92px] items-center gap-1.5 min-[440px]:flex">
             <Volume2 className="h-3.5 w-3.5 shrink-0 text-white/65" />
             <Slider label="Volume" min={0} max={1} value={params?.volume ?? 0.8} onChange={(v) => { setParams((p) => (p ? { ...p, volume: v } : p)); api.setParams({ volume: v, muted: false }); }} />
           </div>
         </div>
+        <div className="no-drag mt-1.5 flex items-center gap-2 text-[11.5px] tabular-nums text-white/65">
+          <span>{fmtTime((status?.position ?? 0) / rate)}</span>
+          <button className="relative h-3 flex-1" aria-label="Seek" onClick={(e) => { const r = e.currentTarget.getBoundingClientRect(); if (status?.duration) api.seek(((e.clientX - r.left) / r.width) * status.duration); }}>
+            <span className="absolute inset-x-0 top-1 h-1 overflow-hidden rounded-full bg-white/15"><span className="block h-full origin-left bg-gradient-to-r from-accent to-accent2" style={{ transform: `scaleX(${prog})` }} /></span>
+          </button>
+          <span>{fmtTime((status?.duration ?? 0) / rate)}</span>
+        </div>
       </div>
-      <div className="no-drag flex flex-col gap-1 self-start opacity-0 transition group-hover:opacity-100">
-        <button className="icon-btn h-7 w-7" aria-label="Close mini player" onClick={() => getCurrentWindow().close()}><X className="h-3.5 w-3.5" /></button>
-        <button className="icon-btn h-7 w-7" aria-label={onTop ? "Stop keeping on top" : "Keep on top"} onClick={() => { api.miniOnTop(!onTop); setOnTop(!onTop); }}>
-          {onTop ? <PinOff className="h-3.5 w-3.5" /> : <Pin className="h-3.5 w-3.5" />}
-        </button>
+      <div className="no-drag absolute right-1.5 top-1.5 flex opacity-0 transition-opacity focus-within:opacity-100 group-hover:opacity-100">
+        <button className="icon-btn h-7 w-7" aria-label={onTop ? "Stop keeping on top" : "Keep on top"} title={onTop ? "Stays on top of games" : "Keep on top"} onClick={() => { api.miniOnTop(!onTop); setOnTop(!onTop); }}>{onTop ? <Pin className="h-3.5 w-3.5 text-accent2" /> : <PinOff className="h-3.5 w-3.5" />}</button>
         <button className="icon-btn h-7 w-7" aria-label="Open HumbleBountyHunter" onClick={() => api.showMain()}><Maximize2 className="h-3.5 w-3.5" /></button>
+        <button className="icon-btn h-7 w-7" aria-label="Close mini player" onClick={() => getCurrentWindow().close()}><X className="h-3.5 w-3.5" /></button>
       </div>
-      <div className="absolute bottom-0 left-0 h-[3px] bg-gradient-to-r from-accent to-accent2" style={{ width: `${prog * 100}%` }} />
     </div>
   );
 }

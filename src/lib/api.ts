@@ -97,7 +97,7 @@ export interface TrackFileInfo { codec: string; codecLong: string; sampleRate: n
 /** Memory (MB) and CPU (% of the machine) of the app and its interface processes. */
 export interface AppResources { appMb: number; interfaceMb: number; interfaceProcesses: number; cpuPercent: number; interfaceLoaded: boolean }
 /** The queue as saved between runs (and handed over during tray-only playback). */
-export interface SavedSession { queue: number[]; order: number[]; pos: number; shuffle: boolean; repeat: "off" | "all" | "one"; position: number }
+export interface SavedSession { queue: number[]; order: number[]; pos: number; shuffle: boolean; repeat: "off" | "all" | "one"; position: number; radio?: { id: number; title: string } | null }
 export type SearchSort = "relevance" | "popular" | "newest";
 export type SignalPath = "bitExact" | "resampled" | "stretched";
 /** Lyrics from a .lrc file beside the song or its tags. Synced lines carry a start time (s). */
@@ -225,7 +225,13 @@ export const api = {
   toggle: () => invoke<boolean>("player_toggle"),
   stop: () => invoke<void>("player_stop"),
   seek: (secs: number) => invoke<void>("player_seek", { secs }),
-  setNext: (trackId: number | null) => invoke<boolean>("player_set_next", { trackId }),
+  /** Queue the next song: gapless, or blended into `current` when that is on. */
+  setNext: (trackId: number | null, current: number | null = null) => invoke<boolean>("player_set_next", { trackId, current }),
+  mainPart: (trackId: number, secs: number) => invoke<[number, number]>("song_main_part", { trackId, secs }),
+  mixCut: (trackId: number, kind: "main" | "random" | "whole", secs: number) => invoke<{ from: number; to: number; bpm: number | null }>("mix_cut", { trackId, kind, secs }),
+  mixMake: (title: string, parts: object[], format: string) => invoke<number>("mix_make", { title, parts, format }),
+  radio: (seed: number, leaveOut: number[], limit = 15) => invoke<Pick[]>("library_radio", { seed, leaveOut, limit }),
+  findInLibrary: (wanted: { title: string; artist: string | null; secs: number }[]) => invoke<(number | null)[]>("library_find", { wanted }),
   status: () => invoke<Status>("player_status"),
   /** Take back the queue that played from the tray while the interface was unloaded. */
   uiAttach: () => invoke<SavedSession | null>("player_ui_attach"),

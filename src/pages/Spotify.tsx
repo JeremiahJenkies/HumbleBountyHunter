@@ -1,11 +1,12 @@
 // Spotify mode: connect your own Premium account, browse it and play it through Spotify.
 import { openUrl } from "@tauri-apps/plugin-opener";
-import { ArrowLeft, Copy, ExternalLink, Laptop, Loader2, Pause, Play, Repeat, Repeat1, Search, Shuffle, SkipBack, SkipForward, Speaker, Volume2 } from "lucide-react";
+import { ArrowLeft, Copy, ExternalLink, Laptop, ListChecks, Loader2, Pause, Play, Repeat, Repeat1, Search, Shuffle, SkipBack, SkipForward, Speaker, Volume2 } from "lucide-react";
 import { useEffect, useState } from "react";
 import { fmtTime } from "../lib/format";
 import { mapList, mapTracks, spotify, spotifyPosition, useSpotify, type SpDevice, type SpList, type SpTrack } from "../store/spotify";
 import { toast } from "../store/ui";
 import { Artwork, Empty, PageHeader, Slider } from "../components/ui";
+import { SpotifyCheck } from "../components/SpotifyCheck";
 
 const err = (e: unknown) => toast(String((e as Error)?.message ?? e), "error", 7000);
 
@@ -74,7 +75,7 @@ function Grid({ lists, open }: { lists: SpList[]; open: (l: SpList) => void }) {
         <div key={l.uri} className="group">
           <div className="relative">
             <button className="block w-full" aria-label={`Open ${l.name}`} onClick={() => open(l)}><Artwork src={l.image} title={l.name} size="100%" rounded="rounded-lg" className="aspect-square" /></button>
-            <button aria-label={`Play ${l.name}`} onClick={() => play({ context: l.uri })} className="absolute bottom-2 right-2 grid h-10 w-10 place-items-center rounded-full bg-white text-ink-900 opacity-0 shadow-lg transition focus-visible:opacity-100 group-hover:opacity-100"><Play className="ml-0.5 h-4 w-4" fill="currentColor" /></button>
+            <button aria-label={`Play ${l.name}`} onClick={() => play({ context: l.uri })} className="absolute bottom-2 right-2 play-btn h-10 w-10 opacity-0 !transition-opacity focus-visible:opacity-100 group-hover:opacity-100"><Play className="ml-0.5 h-4 w-4" fill="currentColor" /></button>
           </div>
           <div className="mt-2 truncate text-[13px] font-semibold">{l.name}</div>
           <div className="truncate text-[12px] text-white/65">{[l.by, l.count != null && `${l.count} songs`].filter(Boolean).join(" · ")}</div>
@@ -85,6 +86,8 @@ function Grid({ lists, open }: { lists: SpList[]; open: (l: SpList) => void }) {
 }
 
 type Tab = "playlists" | "liked" | "albums" | "search";
+/** Songs of a list, in Spotify's own paths. */
+const songsOf = (l: SpList | null) => (!l ? "/me/tracks" : l.kind === "album" ? `/albums/${l.id}/tracks` : `/playlists/${l.id}/items`);
 const PAGE: Record<Tab, number> = { playlists: 50, liked: 50, albums: 50, search: 10 };
 
 function Browser() {
@@ -137,6 +140,9 @@ function Browser() {
     return () => { live = false; };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [key, offset]);
+  const [check, setCheck] = useState(false);
+  useEffect(() => setCheck(false), [tab, open?.uri]);
+  const canCheck = tab === "liked" || open != null;
   const reset = (f: () => void) => { setOffset(0); f(); };
   const play = useSpotify((s) => s.play);
 
@@ -149,15 +155,17 @@ function Browser() {
             <button className="mb-2 inline-flex items-center gap-1 text-[12.5px] text-white/70 hover:text-white" onClick={() => reset(() => setOpen(null))}><ArrowLeft className="h-3.5 w-3.5" /> Back</button>
             <h2 className="truncate font-display text-[26px] font-semibold">{open.name}</h2>
             <p className="text-[12.5px] text-white/70">{open.by}</p>
-            <div className="mt-3 flex items-center gap-3"><button className="btn-primary" onClick={() => play({ context: open.uri })}><Play className="h-4 w-4" fill="currentColor" /> Play</button><OnSpotify url={open.url} /></div>
+            <div className="mt-3 flex items-center gap-3"><button className="btn-primary" onClick={() => play({ context: open.uri })}><Play className="h-4 w-4" fill="currentColor" /> Play</button><button className={`btn ${check ? "icon-on" : ""}`} aria-pressed={check} onClick={() => setCheck((c) => !c)}><ListChecks className="h-4 w-4" /> Do I have these?</button><OnSpotify url={open.url} /></div>
           </div>
         </div>
       ) : (
         <div className="mb-5 flex flex-wrap items-center gap-2">
           {(["playlists", "liked", "albums", "search"] as Tab[]).map((t) => <button key={t} className={`chip h-8 ${tab === t ? "chip-on" : ""}`} onClick={() => reset(() => setTab(t))}>{{ playlists: "Playlists", liked: "Liked songs", albums: "Albums", search: "Search" }[t]}</button>)}
+          {tab === "liked" && <button className={`btn ml-auto h-8 ${check ? "icon-on" : ""}`} aria-pressed={check} onClick={() => setCheck((c) => !c)}><ListChecks className="h-4 w-4" /> Do I have these?</button>}
           {tab === "search" && <div className="relative min-w-[240px] flex-1"><Search className="pointer-events-none absolute left-3 top-2.5 h-4 w-4 text-white/60" /><input autoFocus className="input h-9 pl-9" placeholder="Search Spotify" aria-label="Search Spotify" value={q} onChange={(e) => { setOffset(0); setQ(e.target.value); }} /></div>}
         </div>
       )}
+      {check && canCheck ? <SpotifyCheck path={songsOf(open)} name={open?.name ?? "Liked songs"} /> : <>
       {note && <p className="mb-4 text-[13px] text-white/60" role="status">{note}</p>}
       {tab === "search" && !open && !term && <Empty icon={<Search className="h-6 w-6" />} title="Search Spotify's songs and albums" />}
       {lists.length > 0 && !open && <div className="mb-6"><Grid lists={lists} open={(l) => reset(() => setOpen(l))} /></div>}
@@ -165,6 +173,7 @@ function Browser() {
       {loading && <div className="grid place-items-center py-8"><Loader2 className="h-5 w-5 animate-spin text-white/65" /></div>}
       {!loading && !note && !lists.length && !tracks.length && loadedKey === key && (tab !== "search" || term) && <Empty icon={<Search className="h-6 w-6" />} title="Nothing here yet" />}
       {more && !loading && <div className="flex justify-center py-4"><button className="btn" onClick={() => setOffset((o) => o + (open ? 50 : PAGE[tab]))}>Show more</button></div>}
+      </>}
     </>
   );
 }
@@ -212,7 +221,7 @@ export function SpotifyBar() {
         <div className="flex items-center gap-2">
           <button className={`icon-btn ${shuffle ? "text-accent2" : ""}`} aria-label="Shuffle" aria-pressed={shuffle} onClick={() => s.setShuffle(!shuffle)}><Shuffle className="h-4 w-4" /></button>
           <button className="icon-btn" aria-label="Previous" onClick={s.previous}><SkipBack className="h-4 w-4" fill="currentColor" /></button>
-          <button className="grid h-10 w-10 place-items-center rounded-full bg-white text-ink-900" aria-label={playing ? "Pause" : "Play"} onClick={s.toggle}>{playing ? <Pause className="h-4 w-4" fill="currentColor" /> : <Play className="ml-0.5 h-4 w-4" fill="currentColor" />}</button>
+          <button className="play-btn h-10 w-10" aria-label={playing ? "Pause" : "Play"} onClick={s.toggle}>{playing ? <Pause className="h-4 w-4" fill="currentColor" /> : <Play className="ml-0.5 h-4 w-4" fill="currentColor" />}</button>
           <button className="icon-btn" aria-label="Next" onClick={s.next}><SkipForward className="h-4 w-4" fill="currentColor" /></button>
           <button className={`icon-btn ${repeat !== "off" ? "text-accent2" : ""}`} aria-label={`Repeat: ${repeat}`} onClick={s.cycleRepeat}>{repeat === "track" ? <Repeat1 className="h-4 w-4" /> : <Repeat className="h-4 w-4" />}</button>
         </div>

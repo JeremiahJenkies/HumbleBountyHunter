@@ -32,7 +32,7 @@ LOADER (shown while the app starts)
 
 CSS YOU CAN USE
 - Variables on :root: --bg (colour), --accent and --accent2 (space-separated RGB, use as rgb(var(--accent) / 0.5)), --glass-blur, --panel-alpha.
-- Classes: .app-bg (window background; add !important to replace it), .glass (main panels), .glass-strong (menus, dialogs), .btn, .btn-primary, .icon-btn, .chip, .chip-on, .input, .section-title, .font-display (headings), .grad-text, .label, nav[aria-label="Main"] (sidebar), footer (player bar), input.slider (sliders).
+- Classes: .app-bg (window background; add !important to replace it), .app-sheet (sidebar, page and player bar), .glass (panels on the page), .glass-strong (menus, dialogs), .btn, .btn-primary, .icon-btn, .chip, .chip-on, .input, .section-title, .font-display (headings), .grad-text, .label, nav[aria-label="Main"] (sidebar), footer (player bar), input.slider (sliders).
 
 RULES
 - No @import, no web addresses, no remote fonts or pictures. Pictures must be data:image/... URLs; prefer CSS gradients or small inline SVG.

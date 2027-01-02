@@ -27,7 +27,7 @@
       }
     ],
     "security": {
-      "csp": "default-src 'self'; script-src 'self' https://sdk.scdn.co; frame-src https://sdk.scdn.co; img-src 'self' asset: http://asset.localhost thumb: http://thumb.localhost https://*.sndcdn.com https://i1.sndcdn.com https://usercontent.jamendo.com https://*.jamendo.com https://i.scdn.co https://*.scdn.co https://*.spotifycdn.com https://archive.org https://*.archive.org data: blob:; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com data:; media-src 'self' https://archive.org https://*.archive.org; connect-src 'self' ipc: http://ipc.localhost https://api.spotify.com https://*.spotify.com wss://*.spotify.com https://*.scdn.co https://*.spotifycdn.com",
+      "csp": "default-src 'self'; script-src 'self' https://sdk.scdn.co; frame-src https://sdk.scdn.co; img-src 'self' asset: http://asset.localhost thumb: http://thumb.localhost https://*.sndcdn.com https://i1.sndcdn.com https://usercontent.jamendo.com https://*.jamendo.com https://i.scdn.co https://*.scdn.co https://*.spotifycdn.com https://archive.org https://*.archive.org data: blob:; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com data:; media-src 'self' https://archive.org https://*.archive.org https://github.com https://*.githubusercontent.com; connect-src 'self' ipc: http://ipc.localhost https://api.spotify.com https://*.spotify.com wss://*.spotify.com https://*.scdn.co https://*.spotifycdn.com",
       "assetProtocol": {
         "enable": true,
         "scope": [

@@ -4,10 +4,10 @@ import { invoke } from "@tauri-apps/api/core";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { open as pick } from "@tauri-apps/plugin-dialog";
 import { ArrowLeft, Check, Download, ExternalLink, FileAudio, FolderOpen, FolderTree, Link2, Loader2, Pause, Play, Search, TriangleAlert, X } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useState } from "react";
 import { on } from "../lib/api";
 import { count, fmtTime } from "../lib/format";
-import { usePlayer } from "../store/player";
+import { usePreview } from "../lib/preview";
 import { toast, useUi } from "../store/ui";
 import { Artwork, Empty, PageHeader, Toggle } from "../components/ui";
 
@@ -54,32 +54,6 @@ function Jobs() {
 }
 
 const GENRES: [string, number][] = [["Lo-fi", 265], ["Hip-Hop", 18], ["Electronic", 195], ["Phonk", 330], ["House", 290], ["Drum and Bass", 345], ["Techno", 220], ["Ambient", 175], ["Chillout", 160], ["Rock", 5], ["Indie", 38], ["Pop", 310], ["Jazz", 45], ["Funk", 28], ["Classical", 240], ["Piano", 210]];
-
-/** Listen before downloading: streams the file from the Internet Archive, unprocessed. */
-function usePreview() {
-  const [url, setUrl] = useState<string | null>(null);
-  const audio = useRef<HTMLAudioElement | null>(null);
-  const stop = () => { audio.current?.pause(); if (audio.current) audio.current.src = ""; audio.current = null; setUrl(null); };
-  useEffect(() => {
-    // The player and a preview never play over each other.
-    const un = usePlayer.subscribe((s, was) => { if (audio.current && s.status.state === "playing" && was.status.state !== "playing") stop(); });
-    return () => { un(); stop(); };
-  }, []);
-  const toggle = (u: string) => {
-    if (url === u) { stop(); return; }
-    stop();
-    const p = usePlayer.getState();
-    if (p.status.state === "playing") p.toggle();
-    const a = new Audio(u);
-    a.volume = Math.min(1, p.params.muted ? 0 : p.params.volume);
-    a.onended = stop;
-    a.onerror = () => { if (audio.current === a) { stop(); toast("That song can't be previewed. You can still download it.", "info"); } };
-    audio.current = a;
-    setUrl(u);
-    a.play().catch(() => {});
-  };
-  return { url, toggle };
-}
 
 function FreeMusic({ format }: { format: Format }) {
   const [q, setQ] = useState("");

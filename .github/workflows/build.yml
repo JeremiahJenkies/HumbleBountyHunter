@@ -4,6 +4,8 @@ on:
   push:
     branches: [main]
     tags: ["v*"]
+    # A new song in the public library isn't a new version of the app.
+    paths-ignore: ["community/**"]
   pull_request:
   workflow_dispatch:
 
@@ -38,6 +40,7 @@ jobs:
         run: |
           npm test
           npx tsc -b
+          python scripts/test_community_add.py
 
       - name: Audio engine tests (Windows)
         working-directory: src-tauri

@@ -27,6 +27,7 @@ mod recommend;
 mod fixer;
 mod clip;
 mod mixing;
+mod community;
 mod tray;
 
 use std::path::PathBuf;
@@ -406,6 +407,9 @@ pub fn run() {
             commands::song_sounds_clear,
             commands::player_set_loop,
             commands::clip_export,
+            commands::community_list,
+            commands::community_get,
+            commands::community_package,
             commands::mix_cut,
             commands::mix_make,
             commands::song_main_part,

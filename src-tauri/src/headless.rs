@@ -36,6 +36,15 @@ pub struct QueueState {
     pub repeat: String,
     #[serde(default)]
     pub position: f64,
+    /// The song an endless radio was started from.
+    #[serde(default)]
+    pub radio: Option<Radio>,
+}
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
+pub struct Radio {
+    pub id: i64,
+    pub title: String,
 }
 
 impl QueueState {
@@ -386,10 +395,28 @@ fn song_sound(app: &AppHandle, id: i64) {
 }
 
 fn arm_next(app: &AppHandle) {
+    top_up_radio(app);
     let h = app.state::<Headless>();
     let next_id = h.state.lock().as_ref().and_then(|q| if q.repeat == "one" { None } else { q.next_index(true).and_then(|i| q.id_at(i)) });
     let current = h.state.lock().as_ref().and_then(|q| q.id_at(q.pos));
     crate::mixing::arm(app, current, next_id);
+}
+
+/// A radio keeps a few fitting songs waiting here too.
+fn top_up_radio(app: &AppHandle) {
+    let h = app.state::<Headless>();
+    let wanted = h.state.lock().as_ref().filter(|q| q.radio.is_some() && q.order.len() < q.pos + 6).and_then(|q| {
+        let from = q.pos.saturating_sub(60);
+        Some((q.id_at(q.pos)?, (from..q.order.len()).filter_map(|i| q.id_at(i)).collect::<std::collections::HashSet<_>>()))
+    });
+    let Some((at, heard)) = wanted else { return };
+    let more = crate::recommend::radio(&app.state::<AppState>().db.lock(), at, &heard, 12, db::now()).unwrap_or_default();
+    if let Some(q) = h.state.lock().as_mut() {
+        for p in more {
+            q.order.push(q.queue.len());
+            q.queue.push(p.track.id);
+        }
+    };
 }
 
 /// Tray tooltip and the mini player follow the song.
@@ -466,7 +493,7 @@ mod tests {
     use super::*;
 
     fn q(len: usize, pos: usize, repeat: &str) -> QueueState {
-        QueueState { queue: (1..=len as i64).collect(), order: (0..len).collect(), pos, shuffle: false, repeat: repeat.into(), position: 0.0 }
+        QueueState { queue: (1..=len as i64).collect(), order: (0..len).collect(), pos, shuffle: false, repeat: repeat.into(), position: 0.0, radio: None }
     }
 
     #[test]

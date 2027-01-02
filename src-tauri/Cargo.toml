@@ -47,6 +47,7 @@ futures = "0.3"
 log = "0.4"
 thiserror = "2"
 dirs = "6"
+crc32fast = "1"
 discord-rich-presence = "1.1.0"
 tiny_http = "0.12"
 qrcode = { version = "0.14", default-features = false, features = ["svg"] }

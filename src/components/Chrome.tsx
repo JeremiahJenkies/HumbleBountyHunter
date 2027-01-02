@@ -167,12 +167,12 @@ export function HubTabs() {
   const ready = useWrappedReady();
   if (!hub || hub.tabs.length < 2) return null;
   return (
-    <div className="flex shrink-0 gap-6 border-b border-white/[0.07] px-8 pt-3" role="tablist" aria-label={hub.label}>
+    <div className="mx-7 mt-4 flex w-fit max-w-full shrink-0 gap-0.5 rounded-full border border-white/[0.09] bg-black/25 p-1" role="tablist" aria-label={hub.label}>
       {hub.tabs.map((t) => {
         const on = onTab(t, route);
         return (
           <button key={t.label} role="tab" aria-selected={on} onClick={() => go(t.route)}
-            className={`relative -mb-px flex h-10 items-center gap-2 border-b-2 text-[13.5px] font-medium transition-colors ${on ? "border-accent2 text-white" : "border-transparent text-white/60 hover:text-white"}`}>
+            className={`tab ${on ? "on" : ""}`}>
             {t.label}
             {t.route.name === "wrapped" && ready && <span className="h-1.5 w-1.5 rounded-full bg-accent2" aria-label="New Wrapped ready" />}
           </button>
@@ -196,7 +196,7 @@ export function Sidebar() {
   }, [libraryVersion]);
 
   return (
-    <nav className="flex w-[232px] shrink-0 flex-col gap-0.5 overflow-hidden px-3 pb-3" aria-label="Main">
+    <nav className="app-sheet app-side flex w-[226px] shrink-0 flex-col gap-1 overflow-hidden p-3" aria-label="Main">
       {list.map((h) => {
         const Icon = ICONS[h.id];
         const on = hub?.id === h.id && route.name !== "playlist";
@@ -204,11 +204,10 @@ export function Sidebar() {
           <button
             key={h.id}
             onClick={() => go(hub?.id === h.id || h.id === "home" ? h.tabs[0].route : last.current[h.id] ?? h.tabs[0].route)}
-            className={`group relative flex h-11 items-center gap-3 rounded-xl px-3 text-[14px] font-medium transition-colors ${on ? "bg-white/[0.08] text-white" : "text-white/70 hover:bg-white/[0.05] hover:text-white"}`}
+            className={`nav-item ${on ? "on" : ""}`}
             aria-current={on ? "page" : undefined}
           >
-            {on && <span className="absolute left-0 top-3 h-5 w-[3px] rounded-full bg-gradient-to-b from-accent to-accent2" />}
-            <Icon className={`h-[18px] w-[18px] ${on ? "text-accent2" : ""}`} />
+            <i><Icon className="h-4 w-4" /></i>
             {h.label}
             {h.id === "home" && ready && <span className="ml-auto h-1.5 w-1.5 rounded-full bg-accent2" aria-label="New Wrapped ready" />}
           </button>

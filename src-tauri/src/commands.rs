@@ -700,6 +700,39 @@ pub fn player_set_next(app: AppHandle, track_id: Option<i64>, current: Option<i6
     crate::mixing::arm(&app, current, track_id)
 }
 
+/// Songs in the public library.
+#[tauri::command]
+pub async fn community_list() -> AppResult<Vec<crate::community::Shared>> {
+    crate::community::list().await
+}
+
+/// Download a song of the public library. Looked up again here, so only listed songs are fetched.
+#[tauri::command]
+pub async fn community_get(app: AppHandle, s: S<'_>, id: String, format: crate::convert::Format) -> AppResult<()> {
+    let x = crate::community::list().await?.into_iter().find(|x| x.id == id).ok_or_else(|| AppError::msg("This song isn't in the public library any more."))?;
+    let meta = crate::community::meta(&x);
+    s.jobs.add(&app, x.title, crate::downloads::Work::Url { url: x.url, ext: x.ext }, meta, format);
+    Ok(())
+}
+
+/// Make the package for sharing a song, show it, and open the form it belongs in.
+#[tauri::command]
+pub async fn community_package(app: AppHandle, share: crate::community::Share) -> AppResult<String> {
+    use tauri_plugin_opener::OpenerExt;
+    let title = share.title.clone();
+    let app2 = app.clone();
+    let out = blocking(move || {
+        let s = app2.state::<AppState>();
+        let dir = dirs::download_dir().unwrap_or_else(|| s.data_dir.join("shared"));
+        crate::community::package(&s, &share, &dir)
+    })
+    .await?;
+    let _ = app.opener().reveal_item_in_dir(&out);
+    let form: String = url::form_urlencoded::Serializer::new(format!("{}/issues/new?", crate::community::REPO)).append_pair("template", "share-a-song.yml").append_pair("title", &format!("Song: {title}")).finish();
+    app.opener().open_url(form, None::<&str>).map_err(|e| AppError::msg(e.to_string()))?;
+    Ok(out.to_string_lossy().into_owned())
+}
+
 /// The part of a song people remember: [from, to) seconds.
 #[tauri::command]
 pub async fn song_main_part(app: AppHandle, track_id: i64, secs: f64) -> AppResult<(f64, f64)> {
@@ -1190,8 +1223,8 @@ pub fn open_mini(app: &AppHandle, on_top: bool) -> AppResult<()> {
     }
     WebviewWindowBuilder::new(app, "mini", WebviewUrl::App("index.html#mini".into()))
         .title("HumbleBountyHunter mini player")
-        .inner_size(380.0, 112.0)
-        .min_inner_size(300.0, 96.0)
+        .inner_size(460.0, 124.0)
+        .min_inner_size(340.0, 116.0)
         .max_inner_size(720.0, 220.0)
         .decorations(false)
         .transparent(true)

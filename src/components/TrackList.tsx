@@ -1,6 +1,6 @@
 // Virtualised track table: handles libraries of any size, multi-select, context menu, drag-free.
 import { useVirtualizer } from "@tanstack/react-virtual";
-import { ExternalLink, Heart, ListEnd, ListPlus, ListStart, MoreHorizontal, Pencil, Play, User } from "lucide-react";
+import { ExternalLink, Heart, Layers, Radio, ListEnd, ListPlus, ListStart, MoreHorizontal, Pencil, Play, User } from "lucide-react";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { type Track } from "../lib/api";
@@ -143,6 +143,8 @@ export function TrackList(props: TrackListProps) {
       { label: "Play next", icon: <ListStart className="h-4 w-4" />, onClick: () => p.enqueue(ids, true) },
       { label: "Add to queue", icon: <ListEnd className="h-4 w-4" />, onClick: () => p.enqueue(ids) },
       { label: "Add to playlist…", icon: <ListPlus className="h-4 w-4" />, onClick: () => useUi.setState({ dialog: { kind: "addToPlaylist", trackIds: ids } }) },
+      ...(t.source === "local" && !many ? [{ label: "Start a radio from this song", icon: <Radio className="h-4 w-4" />, onClick: () => void p.startRadio(t.id) }] : []),
+      ...(t.source === "local" ? [{ label: "Add to the mixer", icon: <Layers className="h-4 w-4" />, onClick: () => void import("../pages/Mix").then((m) => m.addToMix(ids)) }] : []),
       { divider: true, label: "" },
       { label: t.favourite ? "Remove from favourites" : "Add to favourites", icon: <Heart className="h-4 w-4" />, onClick: () => p.toggleFavourite(t.id) },
       ...(t.artistId ? [{ label: `Go to ${t.artist}`, icon: <User className="h-4 w-4" />, onClick: () => useUi.getState().go({ name: "library", tab: "tracks", artistId: t.artistId! }) }] : []),

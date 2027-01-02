@@ -115,7 +115,10 @@ pub fn arm(app: &AppHandle, current: Option<i64>, next: Option<i64>) -> bool {
         std::thread::spawn(move || {
             let s = app.state::<AppState>();
             match plan(&s, cur, id, fade, parts) {
-                Ok(Some(b)) if SEQ.load(Relaxed) == seq => s.engine.set_next_blended(Some((id as u64, path)), loudness, Some(b)),
+                Ok(Some(b)) if SEQ.load(Relaxed) == seq => {
+                    s.engine.set_next_blended(Some((id as u64, path)), loudness, Some(b));
+                    let _ = app.emit("blend-planned", serde_json::json!({ "track": id, "secs": b.secs, "beats": b.beats }));
+                }
                 Ok(_) => {}
                 Err(e) => log::info!("no blend: {e}"),
             }

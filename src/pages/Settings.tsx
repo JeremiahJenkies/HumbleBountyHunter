@@ -1,4 +1,5 @@
 // Settings: audio, appearance, gaming & shortcuts, library, SoundCloud, about.
+import { BlendControls } from "../components/BlendPanel";
 import { openPath, openUrl } from "@tauri-apps/plugin-opener";
 import { disable as autostartOff, enable as autostartOn, isEnabled as autostartIs } from "@tauri-apps/plugin-autostart";
 import { Check, Radio, Smartphone, ExternalLink, FolderOpen, Gamepad2, Info, Keyboard, Library, LogOut, Palette, RefreshCw, Speaker, Trash2 } from "lucide-react";
@@ -105,6 +106,7 @@ function AudioSettings() {
           <span className="text-[12px] text-white/65">0.50x – 2.00x</span>
         </Line>
       </Card>
+      <Card title="From song to song"><div className="max-w-[460px] py-2"><BlendControls /></div></Card>
       <Card title="Quality & level">
         <Line label="Original Audio" desc="Bypass speed, pitch, EQ and effects to compare with the untouched track. Switching is click-free and never saved."><Toggle label="Original Audio" on={p.params.bypass} onChange={(v) => p.setParams({ bypass: v })} /></Line>
         <Line label="Loudness normalisation" desc="Matches every song to −14 LUFS with one fixed gain from the first note (ITU-R BS.1770 measurement, limited to −12 / +6 dB). Songs not measured yet adapt gently while they play."><Toggle label="Normalisation" on={p.params.normalize} onChange={(v) => p.setParams({ normalize: v })} /></Line>
@@ -563,6 +565,7 @@ function GamingSettings() {
         <Line label="Gaming Mode" desc="Also toggled with its shortcut or from the tray icon."><Toggle label="Gaming Mode" on={gaming} onChange={setGaming} /></Line>
         <Line label="Hide window when Gaming Mode starts"><Toggle label="Hide window" on={s.gamingHideWindow} onChange={(v) => setSetting("gamingHideWindow", v)} /></Line>
         <Line label="Open the mini player in Gaming Mode" desc="Handy on a second monitor."><Toggle label="Mini player" on={s.gamingMiniPlayer} onChange={(v) => setSetting("gamingMiniPlayer", v)} /></Line>
+        <Line label="Mini player over games" desc="Works over windowed and borderless games. Games in exclusive fullscreen cover every other window. Hold Ctrl and scroll on the mini player for the same setting."><div className="w-[220px]"><Slider label="How solid the mini player is" min={0.3} max={1} step={0.05} value={s.miniOpacity} onChange={(v) => setSetting("miniOpacity", v)} /></div></Line>
         <Line label="Mini player stays on top"><Toggle label="Always on top" on={s.miniOnTop} onChange={(v) => setSetting("miniOnTop", v)} /></Line>
       </Card>
       <Card title="Background & startup">

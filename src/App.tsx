@@ -1,4 +1,3 @@
-import { motion } from "framer-motion";
 import { lazy, Suspense, useEffect, useState } from "react";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { api, isTauri, thumbSrc, on } from "./lib/api";
@@ -29,6 +28,8 @@ const NowPlayingPage = lazy(() => import("./pages/NowPlaying").then((m) => ({ de
 const ViralAudioPage = lazy(() => import("./pages/ViralAudio").then((m) => ({ default: m.ViralAudioPage })));
 const DiscoverPage = lazy(() => import("./pages/Discover").then((m) => ({ default: m.DiscoverPage })));
 const SearchPage = lazy(() => import("./pages/Search").then((m) => ({ default: m.SearchPage })));
+const MixPage = lazy(() => import("./pages/Mix").then((m) => ({ default: m.MixPage })));
+const CommunityPage = lazy(() => import("./pages/Community").then((m) => ({ default: m.CommunityPage })));
 const TikTokPage = lazy(() => import("./pages/TikTok").then((m) => ({ default: m.TikTokPage })));
 const WrappedPage = lazy(() => import("./pages/Wrapped").then((m) => ({ default: m.WrappedPage })));
 const SettingsPage = lazy(() => import("./pages/Settings").then((m) => ({ default: m.SettingsPage })));
@@ -148,6 +149,8 @@ function Page({ route }: { route: Route }) {
     case "favourites": return <FavouritesPage />;
     case "recent": return <RecentPage />;
     case "equalizer": return <EqualizerPage />;
+    case "mix": return <MixPage />;
+    case "community": return <CommunityPage />;
     case "viral": return <ViralAudioPage />;
     case "search": return <SearchPage initial={route.q} />;
     case "tiktok": return <TikTokPage />;
@@ -197,7 +200,7 @@ function MainApp() {
     const id = window.setTimeout(() => (window as { gc?: () => void }).gc?.(), 2500);
     return () => window.clearTimeout(id);
   }, [route]);
-  const fullHeight = ["library", "playlist", "favourites", "settings", "recent", "equalizer", "soundcloud", "viral", "search", "discover", "tiktok", "wrapped", "profile", "spotify", "getmusic", "tidy"].includes(route.name);
+  const fullHeight = ["library", "playlist", "favourites", "settings", "recent", "equalizer", "soundcloud", "viral", "search", "discover", "tiktok", "wrapped", "profile", "spotify", "getmusic", "tidy", "mix", "community"].includes(route.name);
   useKeyboard();
   useEffect(() => {
     (async () => {
@@ -235,19 +238,16 @@ function MainApp() {
       <ArtBackground />
       <DiscordBridge />
       <TitleBar />
-      <div className="relative flex min-h-0 flex-1">
+      <div className="relative flex min-h-0 flex-1 gap-3 px-3">
         <Sidebar />
-        <main className="glass app-main relative mb-3 mr-3 flex min-w-0 flex-1 flex-col overflow-hidden rounded-[26px]">
+        <main className="app-sheet app-main flex min-w-0 flex-1 flex-col overflow-hidden">
           <HubTabs />
-          <motion.div
+          <div
             key={JSON.stringify(route)}
-            initial={{ opacity: 0 }}
-            animate={{ opacity: 1 }}
-            transition={{ duration: 0.12, ease: "easeOut" }}
-            className={`min-h-0 flex-1 px-8 pt-5 ${fullHeight ? "flex flex-col pb-4" : "overflow-y-auto pb-10"}`}
+            className={`page-in min-h-0 flex-1 px-8 pt-5 ${fullHeight ? "flex flex-col pb-4" : "overflow-y-auto pb-10"}`}
           >
             <Suspense fallback={null}><Page route={route} /></Suspense>
-          </motion.div>
+          </div>
           <QueuePanel />
         </main>
       </div>
