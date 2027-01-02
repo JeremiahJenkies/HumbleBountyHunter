@@ -48,9 +48,9 @@ jobs:
       # Real requests to MusicBrainz and the Cover Art Archive. Informative only: an outage there
       # must not block a build.
       - name: Live library look-up
-        continue-on-error: true
         working-directory: src-tauri
-        run: cargo test --release -p sonora --lib live_ -- --ignored --nocapture
+        shell: bash
+        run: cargo test --release -p sonora --lib live_ -- --ignored --nocapture || echo "::warning::Live library look-up FAILED (see this step's log). The build goes on without it."
 
       - name: Build installer
         shell: bash

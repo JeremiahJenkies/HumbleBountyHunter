@@ -102,8 +102,10 @@ async fn musicbrainz(path: &str, query: &[(&str, &str)]) -> AppResult<Value> {
         let r = http().get(format!("https://musicbrainz.org/ws/2/{path}")).query(query).query(&[("fmt", "json")]).send().await;
         *last = Some(tokio::time::Instant::now());
         let r = r.map_err(|e| AppError::msg(format!("MusicBrainz can't be reached: {e}")))?;
-        if r.status().as_u16() == 503 && attempt < 2 {
-            tokio::time::sleep(Duration::from_secs(2 << attempt)).await;
+        if r.status().as_u16() == 503 {
+            if attempt < 2 {
+                tokio::time::sleep(Duration::from_secs(2 << attempt)).await;
+            }
             continue;
         }
         if !r.status().is_success() {
