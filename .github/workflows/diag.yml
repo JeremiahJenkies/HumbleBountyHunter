@@ -1,20 +1,35 @@
-name: diag
-on: { push: { branches: [diag-musicbrainz] } }
+name: Temporary Mac look
+on:
+  push:
+    branches: [diag-musicbrainz]
+permissions:
+  contents: read
+  actions: read
 jobs:
-  d:
-    runs-on: ubuntu-latest
-    timeout-minutes: 8
+  look:
+    runs-on: macos-15
     steps:
-      - uses: actions/checkout@v4
-      - name: curl matrix
+      - name: Get the built app
+        env: { GH_TOKEN: "${{ github.token }}" }
+        run: gh run download 53317403734 -R ${{ github.repository }} -n HumbleBountyHunter-mac -D dl
+      - name: Look
         run: |
-          APP="HumbleBountyHunter/0.7.0 ( https://github.com/JeremiahJenkies/HumbleBountyHunter )"
-          CI="HumbleBountyHunter-CI ( https://github.com/JeremiahJenkies/HumbleBountyHunter )"
-          REAL='recording:"High Hopes" AND artist:"Panic! At The Disco"'
-          for round in 1 2 3; do for ua in "$APP" "$CI"; do for q in "$REAL" 'recording:hopes'; do
-            printf 'RESULT curl | %s | %s | ' "${ua%% *}" "$q"
-            curl -sS -m 20 -o /tmp/b -w '%{http_code} %{time_total}s\n' -G -A "$ua" --data-urlencode "query=$q" -d limit=15 -d fmt=json https://musicbrainz.org/ws/2/recording
-            grep -q recordings /tmp/b || head -c 300 /tmp/b; sleep 2
-          done; done; done
-      - name: reqwest
-        run: cd diag && cargo run -q
+          hdiutil attach dl/*.dmg -nobrowse -mountpoint /tmp/hbh >/dev/null
+          cp -R /tmp/hbh/HumbleBountyHunter.app /Applications/
+          open -a HumbleBountyHunter; sleep 20
+          show() { screencapture -x s.png; sips -Z 1100 -s format jpeg -s formatOptions 55 s.png --out s.jpg >/dev/null; echo "IMG $1"; base64 -i s.jpg | fold -w 1000 | sed 's/^/B64 /'; echo "END $1"; }
+          show start
+          osascript -e 'tell application "System Events" to tell process "HumbleBountyHunter" to get {position, size, subrole} of every window' || true
+          osascript -e 'tell application "System Events" to keystroke "k" using command down' || true
+          sleep 2; show cmdk
+          osascript -e 'tell application "System Events" to key code 53' || true
+          # Close with the red button, then click the Dock icon again.
+          osascript -e 'tell application "System Events" to tell process "HumbleBountyHunter" to click (first button of window 1 whose subrole is "AXCloseButton")' || true
+          sleep 3; osascript -e 'tell application "System Events" to count windows of process "HumbleBountyHunter"' || true
+          open -a HumbleBountyHunter; sleep 5
+          osascript -e 'tell application "System Events" to count windows of process "HumbleBountyHunter"' || true
+          show reopened
+          ps axo rss,pcpu,comm | grep -iE "humble|sonora|WebContent" | grep -v grep
+          osascript -e 'tell application "HumbleBountyHunter" to quit' || true
+          sleep 3; pgrep -fl "HumbleBountyHunter.app" && echo STILL-RUNNING || echo QUIT-OK
+          ls ~/Library/Logs/DiagnosticReports | tail -3
