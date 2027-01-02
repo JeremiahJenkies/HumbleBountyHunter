@@ -214,7 +214,7 @@ input, textarea, [contenteditable] { user-select: text; }
 
 /* The song in hand on Home: lit by its own cover, which is mirrored in the glass below it. */
 .hero { overflow: hidden; }
-.hero-light { position: absolute; left: -8%; top: -20%; width: 116%; height: 140%; opacity: 0.5; pointer-events: none; -webkit-mask-image: linear-gradient(100deg, #000, rgb(0 0 0 / 0.4) 55%, transparent 92%); mask-image: linear-gradient(100deg, #000, rgb(0 0 0 / 0.4) 55%, transparent 92%); }
+.hero-light { position: absolute; left: -8%; top: -20%; width: 116%; height: 140%; opacity: 0.45; pointer-events: none; -webkit-mask-image: linear-gradient(100deg, #000 8%, rgb(0 0 0 / 0.3) 34%, transparent 88%); mask-image: linear-gradient(100deg, #000 8%, rgb(0 0 0 / 0.3) 34%, transparent 88%); }
 [data-lite="on"] .hero-light { display: none; }
 .mirror { position: absolute; left: 0; right: 0; top: 100%; transform: scaleY(-1) translateY(-4px); height: 100%; opacity: 0.3; -webkit-mask-image: linear-gradient(to top, #000, transparent 24%); mask-image: linear-gradient(to top, #000, transparent 24%); pointer-events: none; }
 

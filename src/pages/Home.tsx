@@ -83,7 +83,7 @@ function Continue({ t }: { t: Track }) {
         <div className="flex items-start gap-5">
           <div className="min-w-0 flex-1">
             <h1 className="truncate font-display text-[34px] font-semibold leading-[1.15] tracking-tight [text-shadow:0_2px_18px_rgb(0_0_0/0.5)]" title={t.title}>{t.title}</h1>
-            <div className="mt-0.5 truncate text-[14px] text-white/70">{t.artist ?? t.scUser ?? "Unknown artist"}</div>
+            <div className="mt-0.5 truncate text-[14px] text-white/85">{t.artist ?? t.scUser ?? "Unknown artist"}</div>
           </div>
           <button className="play-btn h-[60px] w-[60px] shrink-0" aria-label={playing ? "Pause" : "Continue playing"} onClick={toggle}>
             {playing ? <Pause className="h-6 w-6" fill="currentColor" /> : <Play className="ml-1 h-6 w-6" fill="currentColor" />}

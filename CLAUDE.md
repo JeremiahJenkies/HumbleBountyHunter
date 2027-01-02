@@ -72,7 +72,10 @@ Floating panels inside the player bar use `.popover` (blur doesn't work inside a
 
 Look: three `.app-sheet`s (sidebar, page, player bar) with `.glass` panes on them. Live blur
 (`backdrop-filter`, `filter: blur`) only on things that float (`.glass-strong`): a blur behind moving
-content costs frames everywhere. Light from covers goes through `components/Glow.tsx`, blurred once.
+content costs frames everywhere. The orb scene (`components/Scene.tsx`) is drawn
+once, sharp for the window and blurred for the sheets, which show the blurred copy at the same spot
+through a fixed background; `lib/veil.ts` picks how dark the frost must be for 65% white text to keep
+4.5:1. Don't put text straight on the scene. Light from covers goes through `components/Glow.tsx`, blurred once.
 Anything that follows the playhead uses `usePlayhead` and writes to the page directly; never
 re-render components for it, and select only what you need from `usePlayer`.
 

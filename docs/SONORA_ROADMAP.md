@@ -214,7 +214,7 @@ Fix my library, quality labels, grouped history, calmer colours and readable tex
 
 Blended and beat-matched hand-overs, best parts only, one tempo for all songs, radio, mixer with
 parts and layers, chorus finder, Spotify library check, mini player for games, moderated public
-library, new glass design. Interface measured at 4x CPU slowdown without a graphics card: Home and
+library, new glass design with an orb scene. Interface measured at 4x CPU slowdown without a graphics card: Home and
 Now Playing 15 -> 60 frames a second, library scrolling 16 -> 47.
 
 Next: share packs by code, full-song export, lyrics timing editor, Wrapped share cards.
