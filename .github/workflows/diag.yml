@@ -1,26 +1,22 @@
-name: Temporary Mac look
+name: Publish the tested 0.8.0 installers
 on:
   push:
     branches: [diag-musicbrainz]
 permissions:
-  contents: read
+  contents: write
   actions: read
 jobs:
-  look:
-    runs-on: macos-15-intel
-    timeout-minutes: 8
+  publish:
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      SHA: 8389cfce40446acd11ef9267e0e054f46292f6be
     steps:
-      - name: Get the built app
-        env: { GH_TOKEN: "${{ github.token }}" }
-        run: gh run download 53326395901 -R ${{ github.repository }} -n HumbleBountyHunter-mac -D dl
-      - name: Look
-        run: |
-          hdiutil attach dl/*.dmg -nobrowse -mountpoint /tmp/hbh >/dev/null
-          cp -R /tmp/hbh/HumbleBountyHunter.app /Applications/
-          open /Applications/HumbleBountyHunter.app; sleep 20
-          show() { screencapture -x s.png; sips -Z 1100 -s format jpeg -s formatOptions 55 s.png --out s.jpg >/dev/null; echo "IMG $1"; base64 -i s.jpg | fold -w 1000 | sed 's/^/B64 /'; echo "END $1"; }
-          brew install -q cliclick >/dev/null 2>&1
-          win() { osascript -e 'tell application "System Events" to tell process "HumbleBountyHunter" to get {position, size} of window 1' || true; }
-          key() { osascript -e "tell application \"System Events\" to $1"; }
-          cliclick c:763,611; sleep 6
-          cliclick c:375,307; sleep 3; cliclick dc:760,480; sleep 20; show final
+      - run: |
+          gh run download 53326395901 -n HumbleBountyHunter-mac -D mac
+          gh run download 53326395901 -n HumbleBountyHunter-windows -D win
+          gh api "repos/$GH_REPO/contents/docs/release-notes/0.8.0.md?ref=$SHA" -H "Accept: application/vnd.github.raw" > notes.md
+          mapfile -t files < <(find mac win -type f \( -name '*0.8.0*.dmg' -o -name '*0.8.0*.exe' -o -name '*0.8.0*.msi' \))
+          printf '%s\n' "${files[@]}"; [ "${#files[@]}" = 3 ]
+          gh release create v0.8.0 --target "$SHA" --title "HumbleBountyHunter 0.8.0" --notes-file notes.md --latest "${files[@]}"
